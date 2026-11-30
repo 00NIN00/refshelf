@@ -8,7 +8,7 @@
 npm run bundle:prototype
 ```
 
-Результат `dist/refshelf-prototype/`: автономный HTML, README, LICENSE, THIRD_PARTY_NOTICES и SHA256SUMS. В Actions workflow **Prototype bundle (not desktop)** запускается вручную и сохраняет этот пакет как артефакт. Называть его Windows-приложением или установщиком нельзя.
+Результат `dist/refshelf-prototype/`: автономный HTML, README, LICENSE, THIRD_PARTY_NOTICES и SHA256SUMS. Workflow Actions **Prototype bundle (not desktop)** запускается для PR и сохраняет пакет в артефакт `refshelf-prototype`; после слияния доступен ручной запуск с main. [Статус](STATUS.md) указывает фактически проверенное состояние. Называть пакет Windows-приложением или установщиком нельзя.
 
 ## Будущий desktop-релиз: P10 и G6
 
