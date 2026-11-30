@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-09T16:48:18.386Z",
+  "title": "Design System: Personal media library prototype",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Pale sage focus"
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Dark canvas"
+      },
+      "chrome": {
+        "role": "neutral",
+        "displayName": "Navigation and inspector"
+      },
+      "selection-background": {
+        "role": "neutral",
+        "displayName": "Muted gallery selection"
+      },
+      "danger": {
+        "role": "semantic",
+        "displayName": "Destructive action and validation"
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Native operating text",
+        "purpose": "Segoe UI on Windows, system fallback elsewhere."
+      },
+      "title": {
+        "displayName": "Current collection",
+        "purpose": "Single-line page heading."
+      },
+      "file-title": {
+        "displayName": "Selected file",
+        "purpose": "Wrapping inspector filename."
+      },
+      "label": {
+        "displayName": "Compact metadata",
+        "purpose": "Captions, section labels and counts."
+      }
+    },
+    "shadows": [
+      {
+        "name": "popover",
+        "value": "0 12px 40px #0008",
+        "purpose": "Floating menus and filter popovers."
+      },
+      {
+        "name": "dialog",
+        "value": "0 20px 80px #000a",
+        "purpose": "Modal tasks and media preview."
+      },
+      {
+        "name": "inspector-overlay",
+        "value": "-12px 0 30px #0005",
+        "purpose": "Right overlay below the desktop inspector breakpoint."
+      },
+      {
+        "name": "navigation-drawer",
+        "value": "12px 0 30px #0008",
+        "purpose": "Compact navigation over the canvas."
+      },
+      {
+        "name": "toast",
+        "value": "0 8px 30px #0007",
+        "purpose": "Temporary feedback, not a status bar."
+      },
+      {
+        "name": "search-suggestions",
+        "value": "0 12px 35px #0009",
+        "purpose": "Tag autocomplete below main search; import suggestions use a flat inline surface."
+      }
+    ],
+    "motion": [
+      {
+        "name": "overlay-entry",
+        "value": "appear .12s ease-out",
+        "purpose": "Only under prefers-reduced-motion:no-preference; opacity .65 to 1, translateY(3px) to 0."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide-desktop-min",
+        "value": "1650px"
+      },
+      {
+        "name": "inspector-overlay-max",
+        "value": "1150px"
+      },
+      {
+        "name": "navigation-drawer-max",
+        "value": "740px"
+      },
+      {
+        "name": "import-stacking-max",
+        "value": "580px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Light action for importing or completing a task.",
+      "html": "<button class=\"ds-primary\">Добавить медиа</button>",
+      "css": ".ds-primary{font:600 13px 'Segoe UI',system-ui,sans-serif;min-height:32px;padding:6px 11px;border:0;border-radius:6px;background:#e1e5df;color:#202620;cursor:pointer}.ds-primary:hover{background:white}.ds-primary:focus-visible{outline:2px solid var(--accent,#bad2bd);outline-offset:2px}"
+    },
+    {
+      "name": "Ghost action",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet toolbar or secondary action.",
+      "html": "<button class=\"ds-ghost\">Фильтры</button>",
+      "css": ".ds-ghost{font:13px 'Segoe UI',system-ui,sans-serif;min-height:32px;padding:6px 11px;border:0;border-radius:6px;background:none;color:var(--muted,#b4b4b1);cursor:pointer}.ds-ghost:hover{background:var(--hover,#333);color:var(--text,#eeeeec)}.ds-ghost:focus-visible{outline:2px solid var(--accent,#bad2bd);outline-offset:2px}"
+    },
+    {
+      "name": "Outlined action",
+      "kind": "button",
+      "description": "Secondary action that needs a persistent boundary.",
+      "html": "<button class=\"ds-outline\">Демоимпорт</button>",
+      "css": ".ds-outline{font:13px 'Segoe UI',system-ui,sans-serif;min-height:32px;padding:6px 11px;border:1px solid #454545;border-radius:6px;background:none;color:var(--muted,#b4b4b1);cursor:pointer}.ds-outline:hover{background:var(--hover,#333);color:var(--text,#eeeeec)}.ds-outline:focus-visible{outline:2px solid var(--accent,#bad2bd);outline-offset:2px}"
+    },
+    {
+      "name": "Search field",
+      "kind": "input",
+      "description": "Expanding toolbar search with a container focus state.",
+      "html": "<label class=\"ds-search\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"m16 16 5 5\"/></svg><input type=\"search\" aria-label=\"Поиск файлов\" placeholder=\"Поиск по названию и заметкам…\"></label>",
+      "css": ".ds-search{display:flex;align-items:center;gap:8px;min-width:140px;background:#242424;padding:0 10px;height:34px;border:1px solid #3a3a3a;border-radius:6px;color:#a7a7a4}.ds-search svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}.ds-search input{font:13px 'Segoe UI',system-ui,sans-serif;min-width:0;width:100%;height:30px;border:0;padding:0;background:transparent;color:var(--text,#eeeeec);outline:none}.ds-search input::placeholder{color:var(--dim,#969693)}.ds-search:focus-within{border-color:#8b9b8b}"
+    },
+    {
+      "name": "Current navigation row",
+      "kind": "nav",
+      "description": "Collection navigation with a quiet selected state and count.",
+      "html": "<nav aria-label=\"Библиотека\"><button class=\"ds-nav\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/></svg><span>Все файлы</span><span class=\"ds-count\">18</span></button></nav>",
+      "css": ".ds-nav{font:13px 'Segoe UI',system-ui,sans-serif;width:100%;display:flex;align-items:center;gap:10px;text-align:left;min-height:35px;padding:7px 10px;background:#30322f;color:#f5f5f0;border:0;border-radius:6px;cursor:pointer}.ds-nav svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6}.ds-count{margin-left:auto;font-size:12px;color:#d4d7cc;font-variant-numeric:tabular-nums}.ds-nav:hover{background:#292929;color:white}.ds-nav:focus-visible{outline:2px solid var(--accent,#bad2bd);outline-offset:2px}"
+    },
+    {
+      "name": "Included and excluded filter chips",
+      "kind": "chip",
+      "description": "Applied filter terms with readable NOT wording and removal controls.",
+      "html": "<span class=\"ds-chip\">природа<button aria-label=\"Убрать тег природа\">×</button></span> <span class=\"ds-chip ds-exclude\">NOT архитектура<button aria-label=\"Убрать исключённый тег архитектура\">×</button></span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:6px;background:#30352f;border-radius:5px;padding:4px 7px;font:12px 'Segoe UI',system-ui,sans-serif;color:#d4e1d0;max-width:100%}.ds-chip.ds-exclude{background:#3a2c2c;color:#efbbbb}.ds-chip button{display:inline-flex;padding:0;background:none;border:0;border-radius:6px;color:inherit;cursor:pointer}.ds-chip button:focus-visible{outline:2px solid var(--accent,#bad2bd);outline-offset:2px}"
+    },
+    {
+      "name": "Selected media card",
+      "kind": "card",
+      "refersTo": "media-card-selected",
+      "description": "Selection shell; neutral placeholder avoids external media dependencies in this snippet.",
+      "html": "<div class=\"ds-card\" role=\"option\" aria-selected=\"true\" tabindex=\"0\" aria-label=\"Орбиты, GIF\"><div class=\"ds-thumb\"><span class=\"ds-format\">GIF</span></div><div class=\"ds-caption\">Орбиты<span class=\"ds-dot\"></span></div></div>",
+      "css": ".ds-card{position:relative;max-width:220px;padding:4px;border-radius:7px;background:#343a33;outline:1px solid #98b19b;outline-offset:0;cursor:pointer}.ds-card:hover{background:#343a33}.ds-card:focus-visible{outline:2px solid #b8cdbb;outline-offset:2px}.ds-thumb{position:relative;aspect-ratio:4/3;overflow:hidden;border-radius:4px;background:#252525}.ds-format{position:absolute;bottom:7px;left:7px;border-radius:4px;background:#121212cc;color:#f3f3ee;padding:2px 5px;font:10px/15px 'Segoe UI',system-ui,sans-serif;letter-spacing:.4px}.ds-caption{display:flex;align-items:center;gap:6px;padding:9px 4px 5px;color:#eff2e9;font:12px/17px 'Segoe UI',system-ui,sans-serif}.ds-dot{margin-left:auto;width:6px;height:6px;border-radius:50%;background:#8aa891}"
+    }
+  ],
+  "narrative": {
+    "overview": "This is an interactive browser prototype of a personal media library: Windows desktop first, Linux later. The Eagle-inspired direction is an original, flat, dark workspace whose media carries the visual interest. Native Segoe UI is deliberate for this operating surface. No invented brand metaphor or product name is established.",
+    "keyCharacteristics": [
+      "Dense navigation, flexible media canvas, optional file inspector.",
+      "Quiet neutral chrome, muted green selection, restrained borders.",
+      "Grid presentation only; tiles, square and natural proportions are variations.",
+      "No application logo/name in the upper-left and no bottom status bar."
+    ],
+    "rules": [],
+    "dos": [
+      "Do preserve quiet chrome so the media remains dominant.",
+      "Do preserve visible focus, accessible control names, reduced-motion handling and viewport-constrained menus.",
+      "Do keep manual collections as explicit memberships and smart collections as strict saved filters; saved filter edits require their update action.",
+      "Do communicate prototype limits accurately: demo metadata/preferences use browser local storage; imported file data is temporary until reload; window controls simulate native actions."
+    ],
+    "donts": [
+      "Don't add an upper-left app logo/name, a bottom status bar or a list view.",
+      "Don't present this prototype as a real file store or claim Windows/Linux integration, disk scanning, file copying, synchronization or persistence of imported media.",
+      "Don't turn unverified compact-layout behavior or local CSS inconsistencies into permanent design rules. Recheck the actual implementation and rendered state when changing them."
+    ]
+  }
+}

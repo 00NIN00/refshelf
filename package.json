@@ -1,0 +1,25 @@
+{
+  "name": "refshelf-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RefShelf interactive prototype and development foundation",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/00NIN00/refshelf.git"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "start": "node work/serve.cjs",
+    "build": "node work/build.cjs",
+    "check": "node tools/check-project.cjs",
+    "verify": "node tools/verify.cjs",
+    "bundle:prototype": "node tools/bundle-prototype.cjs",
+    "test": "node work/check.cjs && node work/check-enhancements.cjs && node work/check-collections-v3.cjs && node work/check-grid-v2.cjs && node work/check-import-tab.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

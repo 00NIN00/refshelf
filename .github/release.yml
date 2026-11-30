@@ -1,0 +1,8 @@
+changelog:
+  categories:
+    - title: Features
+      labels: ["type:feature"]
+    - title: Fixes
+      labels: ["type:bug"]
+    - title: Other changes
+      labels: ["*"]

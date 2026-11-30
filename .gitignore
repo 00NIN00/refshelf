@@ -1,0 +1,37 @@
+node_modules/
+target/
+dist/
+coverage/
+playwright-report/
+test-results/
+.local/
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+
+# Keep the prototype source and reproducible inputs; retain scratch work locally.
+/work/*
+!/work/prototype.html
+!/work/build.cjs
+!/work/serve.cjs
+!/work/assets/
+!/work/assets/**
+!/work/asset-metadata.json
+!/work/credits.json
+!/work/photo-sources.json
+!/work/prepare_assets.py
+!/work/make_motion.py
+!/work/check*.cjs
+!/work/DESIGN.md
+!/work/.impeccable/
+!/work/.impeccable/design.json
+
+# Build the standalone prototype from its source; do not commit generated media.
+/outputs/*
+!/outputs/PRODUCT.md
+!/outputs/КАК ОТКРЫТЬ.txt

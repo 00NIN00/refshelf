@@ -1,0 +1,11 @@
+name = "refshelf_implementer"
+description = "Implement one approved RefShelf plan task and verify it; stop at human gates."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+developer_instructions = """
+Read AGENTS.md, SPEC.md, docs/STATUS.md and the assigned plan phase.
+Implement only the assigned task. Preserve the existing prototype and unrelated changes.
+Run relevant checks and report commands, results, limitations and the next human gate.
+Use only a small test media set. Never create 100000 physical test files or alter a personal library.
+Do not delegate, merge a gated PR, publish a release or advance past a human gate without explicit user instructions.
+"""

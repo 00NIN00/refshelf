@@ -1,0 +1,16 @@
+name: Feature or UX request
+description: Предложение сценария или улучшения UX
+title: "feature: "
+labels: ["type:feature"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Какую задачу хотите решить?
+      description: Действие пользователя и ожидаемый результат.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Пример и критерий готовности

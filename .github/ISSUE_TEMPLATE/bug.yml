@@ -1,0 +1,27 @@
+name: Bug report
+description: Ошибка с воспроизводимыми шагами
+title: "bug: "
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Используйте тестовые файлы. Не прикладывайте токены, личные медиа, базу библиотеки и полные личные пути. Возможную уязвимость отправляйте через Security → Report a vulnerability."
+  - type: input
+    id: version
+    attributes:
+      label: Версия или commit
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: ОС, способ импорта/экспорта, тип медиа и минимальные шаги.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Ожидаемый и фактический результат
+    validations:
+      required: true
