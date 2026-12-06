@@ -75,7 +75,7 @@ components:
 
 ## Overview
 
-This is an interactive browser prototype of a personal media library: Windows desktop first, Linux later. The Eagle-inspired direction is an original, flat, dark workspace whose media carries the visual interest. Native Segoe UI is deliberate for this operating surface. No invented brand metaphor or product name is established.
+This is the interactive browser prototype of RefShelf: Windows desktop first, Linux later. The Eagle-inspired direction is an original, flat, dark workspace whose media carries the visual interest. Native Segoe UI is deliberate for this operating surface. The product name does not add a logo or name to the upper-left navigation area.
 
 Product requirements, the independent Rust-core/CLI architecture direction and the current prototype-only boundary are recorded in [the project context](../outputs/PRODUCT.md). This design file describes the existing UI; it does not authorize desktop implementation or establish Electron as the owner of library logic.
 
