@@ -1,0 +1,221 @@
+{
+  "date": "2026-12-06",
+  "environment": {
+    "windows_build": "26200",
+    "rust": "1.100.1",
+    "msvc": "14.44.35207",
+    "sdk": "10.0.26100.0",
+    "heif_extensions": "HEIF 1.2.70.0; HEVC 2.5.48.0",
+    "libheif": "1.23.7",
+    "libde265": "1.1.3",
+    "vcpkg_baseline": "0e54c56a29db185d784a3afeb864b8ca822c1866"
+  },
+  "results": [
+    {
+      "capability": "decode",
+      "detail": {
+        "decoded_frames": 1,
+        "first_frame": {
+          "decoded_bytes": 12288,
+          "height": 48,
+          "width": 64
+        }
+      },
+      "limitation": null,
+      "media_type": "jpg",
+      "source": "sample.jpg",
+      "status": "passed",
+      "target": "Windows WIC"
+    },
+    {
+      "capability": "decode",
+      "detail": {
+        "decoded_frames": 1,
+        "first_frame": {
+          "decoded_bytes": 12288,
+          "height": 48,
+          "width": 64
+        }
+      },
+      "limitation": null,
+      "media_type": "png",
+      "source": "sample.png",
+      "status": "passed",
+      "target": "Windows WIC"
+    },
+    {
+      "capability": "decode",
+      "detail": {
+        "decoded_frames": 1,
+        "first_frame": {
+          "decoded_bytes": 12288,
+          "height": 48,
+          "width": 64
+        }
+      },
+      "limitation": null,
+      "media_type": "webp",
+      "source": "sample.webp",
+      "status": "passed",
+      "target": "Windows WIC"
+    },
+    {
+      "capability": "decode",
+      "detail": {
+        "decoded_frames": 48,
+        "first_frame": {
+          "decoded_bytes": 614400,
+          "height": 320,
+          "width": 480
+        }
+      },
+      "limitation": null,
+      "media_type": "gif",
+      "source": "sample.gif",
+      "status": "passed",
+      "target": "Windows WIC"
+    },
+    {
+      "capability": "decode",
+      "detail": {
+        "decoded_frames": 2,
+        "first_frame": {
+          "decoded_bytes": 4372480,
+          "height": 854,
+          "width": 1280
+        }
+      },
+      "limitation": null,
+      "media_type": "heic",
+      "source": "example.heic",
+      "status": "passed",
+      "target": "Windows WIC"
+    },
+    {
+      "capability": "clipboard-roundtrip",
+      "detail": {
+        "files": 2,
+        "isolation": "private window station; external recipient compatibility not tested",
+        "original_bytes": 1172785,
+        "pixels": "Windows synthesized CF_BITMAP and GDI verified red/green pixels",
+        "unicode_paths": true
+      },
+      "limitation": null,
+      "media_type": "mixed",
+      "source": "disposable GIF/MP4 and generated pixels",
+      "status": "passed",
+      "target": "Win32 and Windows GDI"
+    },
+    {
+      "capability": "decode",
+      "detail": {
+        "height": 854,
+        "nonzero_pixels": true,
+        "rgb_bytes": 3279360,
+        "system_wic_used": false,
+        "version": "1.23.7",
+        "width": 1280
+      },
+      "limitation": null,
+      "media_type": "heic",
+      "source": "HEIC fixture",
+      "status": "passed",
+      "target": "Rust C ABI / libheif"
+    },
+    {
+      "capability": "recycle-confirmed",
+      "detail": {
+        "file_name": "refshelf-p01-recycle-19472.txt",
+        "original_removed": true,
+        "verification": "Runner must locate this exact item in system Recycle Bin; absence alone is insufficient",
+        "confirmed_in_system_recycle_bin": true
+      },
+      "limitation": null,
+      "media_type": "text",
+      "source": "disposable sentinel",
+      "status": "passed",
+      "target": "IFileOperation"
+    },
+    {
+      "capability": "native-drag",
+      "source": "physical files",
+      "target": "Windows Forms OLE receiver",
+      "media_type": "gif/mp4",
+      "status": "passed",
+      "limitation": "Same-process WinForms probe; interprocess/target application compatibility not verified",
+      "detail": {
+        "formats": [
+          "FileDrop"
+        ],
+        "files": [
+          {
+            "file": "sample.gif",
+            "length": 44410,
+            "sha256": "7a4da57173abd3d1ac0cf192c07abb649317c4ba782b398253614459c39b12b9"
+          },
+          {
+            "file": "sample.mp4",
+            "length": 1128375,
+            "sha256": "0cd83d944a6ca7822b4a8306cecc60a36e859b041f6702c6a1ad9ead78924451"
+          }
+        ]
+      }
+    },
+    {
+      "capability": "native-drag",
+      "source": "virtual GIF stream",
+      "target": "Windows Forms OLE receiver",
+      "media_type": "gif/mp4",
+      "status": "passed",
+      "limitation": "Same-process WinForms probe; interprocess/target application compatibility not verified",
+      "detail": {
+        "formats": [
+          "FileGroupDescriptorW",
+          "FileContents"
+        ],
+        "length": 44410,
+        "sha256": "7a4da57173abd3d1ac0cf192c07abb649317c4ba782b398253614459c39b12b9"
+      }
+    },
+    {
+      "capability": "video-full-decode",
+      "source": "sample.mp4",
+      "target": "FFmpeg 8.0.1",
+      "media_type": ".mp4",
+      "status": "passed",
+      "limitation": "Developer fixture validation; final Electron/native playback packaging not verified"
+    },
+    {
+      "capability": "video-full-decode",
+      "source": "sample.webm",
+      "target": "FFmpeg 8.0.1",
+      "media_type": ".webm",
+      "status": "passed",
+      "limitation": "Developer fixture validation; final Electron/native playback packaging not verified"
+    },
+    {
+      "capability": "external-import",
+      "source": "Explorer/browser/Telegram",
+      "target": "RefShelf",
+      "media_type": "mixed",
+      "status": "not_tested",
+      "limitation": "Application not implemented; real source matrix pending"
+    },
+    {
+      "capability": "external-export",
+      "source": "RefShelf",
+      "target": "PureRef/Figma/Miro",
+      "media_type": "mixed",
+      "status": "not_tested",
+      "limitation": "Real target programs and multi-process virtual files not verified"
+    },
+    {
+      "capability": "clean-install",
+      "source": "HEIC DLL bundle",
+      "target": "Clean Windows",
+      "media_type": "mixed",
+      "status": "not_tested",
+      "limitation": "MSVC runtime detected as dependency; clean installation not verified"
+    }
+  ]
+}
