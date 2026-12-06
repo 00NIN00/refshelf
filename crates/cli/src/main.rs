@@ -30,8 +30,10 @@ fn main() -> ExitCode {
 
     let result = match action.to_str() {
         Some("init") => Library::init(Path::new(path)).and_then(|library| library.info()),
-        Some("info") => Library::open(Path::new(path)).and_then(|library| library.info()),
-        Some("check") => Library::open(Path::new(path)).and_then(|library| library.check()),
+        Some("info") => Library::open_read_only(Path::new(path)).and_then(|library| library.info()),
+        Some("check") => {
+            Library::open_read_only(Path::new(path)).and_then(|library| library.check())
+        }
         _ => return failure(json, 2, "usage", USAGE),
     };
     let info = match result {

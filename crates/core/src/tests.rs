@@ -1,4 +1,8 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::{Seek, SeekFrom, Write},
+    path::Path,
+};
 
 use rusqlite::Connection;
 use serde_json::json;
@@ -193,11 +197,14 @@ fn daily_snapshots_require_changes_and_keep_ten() {
     );
     let unrelated = store.join(format!("daily-{id}-1-1.sqlite"));
     fs::write(&unrelated, b"unrelated data").unwrap();
-    assert_eq!(
-        db::prepare(root, &id, &[], 33).unwrap_err().code(),
-        ErrorCode::InvalidCatalog
-    );
+    connection
+        .execute_batch("UPDATE library SET revision=33")
+        .unwrap();
+    db::prepare(root, &id, &[], 33).unwrap();
     assert_eq!(fs::read(unrelated).unwrap(), b"unrelated data");
+    assert!(!store.join(format!("daily-{id}-23-23.sqlite")).exists());
+    assert!(store.join(format!("daily-{id}-33-33.sqlite")).exists());
+    assert_eq!(fs::read_dir(store).unwrap().count(), 13);
 }
 
 #[test]
@@ -289,4 +296,84 @@ fn concurrent_opens_publish_one_daily_snapshot() {
         first.join().unwrap();
     });
     assert_eq!(fs::read_dir(root.join("backups")).unwrap().count(), 1);
+}
+
+#[test]
+fn invalid_latest_snapshot_does_not_block_replacement_on_a_later_day() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path();
+    let id = Library::init(root).unwrap().info().unwrap().library_id;
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86_400;
+    let connection = catalog(root);
+    connection
+        .execute_batch("UPDATE library SET revision=1")
+        .unwrap();
+    db::prepare(root, &id, &[], today - 2).unwrap();
+    connection
+        .execute_batch("UPDATE library SET revision=2")
+        .unwrap();
+    db::prepare(root, &id, &[], today - 1).unwrap();
+    drop(connection);
+
+    let backups = root.join("backups");
+    let old_name = format!("daily-{id}-{}-2.sqlite", today - 1);
+    let broken_path = backups.join(&old_name);
+    let copy = Connection::open(&broken_path).unwrap();
+    let page_size: u64 = copy
+        .pragma_query_value(None, "page_size", |row| row.get::<_, u32>(0))
+        .unwrap()
+        .into();
+    let cards_page: u64 = copy
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = 'cards'",
+            [],
+            |row| row.get::<_, u32>(0),
+        )
+        .unwrap()
+        .into();
+    assert!(cards_page > 1);
+    drop(copy);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(&broken_path)
+        .unwrap();
+    file.seek(SeekFrom::Start((cards_page - 1) * page_size))
+        .unwrap();
+    // Invalidate the B-tree page type without touching the manifest, identity or revision.
+    file.write_all(&[0xff]).unwrap();
+    drop(file);
+    let broken =
+        Connection::open_with_flags(&broken_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    assert_eq!(revision(&broken), 2);
+    assert!(db::check(&broken).is_err());
+    drop(broken);
+    let broken_bytes = fs::read(&broken_path).unwrap();
+
+    let collision = db::prepare(root, &id, &[], today - 1).unwrap_err();
+    assert_eq!(collision.code().as_str(), "backup_failed");
+    assert!(collision.to_string().contains(&old_name));
+    assert_eq!(fs::read(&broken_path).unwrap(), broken_bytes);
+
+    Library::open(root).unwrap();
+    let replacement = fs::read_dir(&backups)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path != &broken_path
+                && path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with("-2.sqlite")
+        })
+        .unwrap();
+    let copy = Connection::open(replacement).unwrap();
+    db::check(&copy).unwrap();
+    assert_eq!(revision(&copy), 2);
+    assert_eq!(fs::read(&broken_path).unwrap(), broken_bytes);
 }

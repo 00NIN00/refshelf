@@ -165,7 +165,7 @@ pub(crate) fn prepare(root: &Path, id: &str, migrations: &[&str], day: u64) -> R
         let version = validate(&probe, id, migrations)?;
         if version == latest {
             let (revision, _) = metadata(&probe)?;
-            let daily = daily_snapshots(&folder, id)?;
+            let daily = daily_snapshots(&folder, id, migrations)?;
             if !daily_due(&daily, day, revision) && daily.len() <= DAILY_LIMIT {
                 return Ok(());
             }
@@ -200,22 +200,13 @@ pub(crate) fn prepare(root: &Path, id: &str, migrations: &[&str], day: u64) -> R
     }
 
     let (revision, _) = metadata(&transaction)?;
-    let mut daily = daily_snapshots(&folder, id)?;
+    let mut daily = daily_snapshots(&folder, id, migrations)?;
     if daily_due(&daily, day, revision) {
         let name = format!("daily-{id}-{day}-{revision}.sqlite");
         let path = snapshot(root, &folder, "snapshot-", Some(&name))?;
         daily.push((day, revision, path));
     }
-    for (_, revision, path) in daily.iter().take(daily.len().saturating_sub(DAILY_LIMIT)) {
-        let copy = read_file(path)?;
-        validate(&copy, id, migrations)?;
-        if metadata(&copy)?.0 != *revision {
-            return Err(Error::new(
-                ErrorCode::InvalidCatalog,
-                "Daily snapshot revision does not match its name",
-            ));
-        }
-        drop(copy);
+    for (_, _, path) in daily.iter().take(daily.len().saturating_sub(DAILY_LIMIT)) {
         fs::remove_file(path)?;
     }
     Ok(())
@@ -238,7 +229,11 @@ fn ensure_backup_folder(folder: &Path) -> Result<(), Error> {
     }
 }
 
-fn daily_snapshots(folder: &Path, id: &str) -> Result<Vec<(u64, i64, PathBuf)>, Error> {
+fn daily_snapshots(
+    folder: &Path,
+    id: &str,
+    migrations: &[&str],
+) -> Result<Vec<(u64, i64, PathBuf)>, Error> {
     match fs::symlink_metadata(folder) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => {
@@ -268,12 +263,46 @@ fn daily_snapshots(folder: &Path, id: &str) -> Result<Vec<(u64, i64, PathBuf)>, 
             && entry.file_type()?.is_file()
             && name == format!("{prefix}{day}-{revision}.sqlite").as_str()
             && revision > 0
+            && valid_daily_snapshot(&entry.path(), id, migrations, revision)?
         {
             snapshots.push((day, revision, entry.path()));
         }
     }
     snapshots.sort_unstable();
     Ok(snapshots)
+}
+
+fn valid_daily_snapshot(
+    path: &Path,
+    id: &str,
+    migrations: &[&str],
+    revision: i64,
+) -> Result<bool, Error> {
+    let inspect = || -> Result<bool, Error> {
+        let mut connection = read_file(path)?;
+        let transaction = connection.transaction()?;
+        validate(&transaction, id, migrations)?;
+        if metadata(&transaction)?.0 != revision {
+            return Ok(false);
+        }
+        check(&transaction)?;
+        Ok(true)
+    };
+    match inspect() {
+        Err(error)
+            if matches!(
+                error.code(),
+                ErrorCode::InvalidCatalog
+                    | ErrorCode::IntegrityFailed
+                    | ErrorCode::NewerSchema
+                    | ErrorCode::UnsupportedSchema
+                    | ErrorCode::RecoveryRequired
+            ) =>
+        {
+            Ok(false)
+        }
+        result => result,
+    }
 }
 
 fn daily_due(snapshots: &[(u64, i64, PathBuf)], day: u64, revision: i64) -> bool {
@@ -313,6 +342,15 @@ fn snapshot(
         Some(name) => folder.join(name),
         None => temp.path().with_extension("sqlite"),
     };
-    temp.persist_noclobber(&path).map_err(|error| error.error)?;
+    temp.persist_noclobber(&path).map_err(|error| {
+        Error::new(
+            ErrorCode::BackupFailed,
+            format!(
+                "Could not publish snapshot {} without replacing an existing file: {}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                error.error,
+            ),
+        )
+    })?;
     Ok(path)
 }

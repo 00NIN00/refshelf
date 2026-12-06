@@ -15,6 +15,9 @@ pub enum ErrorCode {
     Busy,
     Storage,
     MigrationFailed,
+    BackupFailed,
+    RecoveryRequired,
+    PartialInit,
 }
 
 impl ErrorCode {
@@ -32,16 +35,21 @@ impl ErrorCode {
             Self::Busy => "busy",
             Self::Storage => "storage_error",
             Self::MigrationFailed => "migration_failed",
+            Self::BackupFailed => "backup_failed",
+            Self::RecoveryRequired => "recovery_required",
+            Self::PartialInit => "partial_init",
         }
     }
 
     pub const fn exit_code(self) -> u8 {
         match self {
-            Self::NotFound | Self::AlreadyExists => 3,
+            Self::NotFound | Self::AlreadyExists | Self::PartialInit => 3,
             Self::IncompatibleFormat | Self::NewerSchema | Self::UnsupportedSchema => 4,
             Self::InvalidCatalog | Self::IntegrityFailed => 5,
             Self::AccessDenied | Self::NoSpace | Self::Busy | Self::Storage => 6,
             Self::MigrationFailed => 7,
+            Self::BackupFailed => 8,
+            Self::RecoveryRequired => 9,
         }
     }
 }
@@ -90,6 +98,15 @@ impl From<io::Error> for Error {
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         use rusqlite::ErrorCode as Sql;
+        if error
+            .sqlite_error()
+            .is_some_and(|error| error.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK)
+        {
+            return Self::new(
+                ErrorCode::RecoveryRequired,
+                "SQLite recovery is required. Keep catalog.sqlite and catalog.sqlite-journal together. Close all clients and follow the recovery instructions in docs/API.md on a copy.",
+            );
+        }
         let code = match error.sqlite_error_code() {
             Some(Sql::DatabaseBusy | Sql::DatabaseLocked) => ErrorCode::Busy,
             Some(Sql::PermissionDenied | Sql::ReadOnly | Sql::AuthorizationForStatementDenied) => {

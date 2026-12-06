@@ -21,7 +21,7 @@ $refshelf = '.\target\debug\refshelf.exe'
 & $refshelf library check $demo --json
 ```
 
-[Формат библиотеки, JSON и коды ошибок](docs/API.md). Проверки Rust:
+`info` и `check` читают библиотеку без изменения файлов и снимков. [Формат библиотеки, JSON и коды ошибок](docs/API.md). Проверки Rust:
 
 ```powershell
 cargo fmt --all --check

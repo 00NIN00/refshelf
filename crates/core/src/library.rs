@@ -38,6 +38,11 @@ struct Manifest {
 
 impl Library {
     pub fn init(path: &Path) -> Result<Self, Error> {
+        let (library, manifest) = Self::prepare_init(path)?;
+        library.publish_manifest(manifest)
+    }
+
+    fn prepare_init(path: &Path) -> Result<(Self, tempfile::NamedTempFile), Error> {
         if let Err(error) = fs::create_dir(path)
             && error.kind() != io::ErrorKind::AlreadyExists
         {
@@ -47,7 +52,7 @@ impl Library {
         if fs::read_dir(&root)?.next().transpose()?.is_some() {
             return Err(Error::new(
                 ErrorCode::AlreadyExists,
-                "Library folder must be empty",
+                "Library folder must be empty. Keep the existing folder and retry in a new empty folder.",
             ));
         }
 
@@ -76,14 +81,43 @@ impl Library {
             .persist_noclobber(root.join(db::CATALOG))
             .map_err(|error| error.error)?;
 
+        Ok((Self { root, id }, metadata))
+    }
+
+    fn publish_manifest(self, manifest: tempfile::NamedTempFile) -> Result<Self, Error> {
         // Publish the manifest last so an incomplete initialization cannot look like a library.
-        metadata
-            .persist_noclobber(root.join(MANIFEST))
-            .map_err(|error| error.error)?;
-        Ok(Self { root, id })
+        manifest.persist_noclobber(self.root.join(MANIFEST)).map_err(|error| {
+            Error::new(
+                ErrorCode::PartialInit,
+                format!(
+                    "Partially initialized library: could not publish library.json: {}. Keep the existing folder and retry in a new empty folder.",
+                    error.error,
+                ),
+            )
+        })?;
+        Ok(self)
     }
 
     pub fn open(path: &Path) -> Result<Self, Error> {
+        let library = Self::from_manifest(path)?;
+        let day = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| Error::new(ErrorCode::Storage, error.to_string()))?
+            .as_secs()
+            / 86_400;
+        db::prepare(&library.root, &library.id, db::MIGRATIONS, day)?;
+        Ok(library)
+    }
+
+    pub fn open_read_only(path: &Path) -> Result<Self, Error> {
+        let library = Self::from_manifest(path)?;
+        let mut connection = db::read(&library.root)?;
+        let transaction = connection.transaction()?;
+        db::validate(&transaction, &library.id, db::MIGRATIONS)?;
+        Ok(library)
+    }
+
+    fn from_manifest(path: &Path) -> Result<Self, Error> {
         let root = root(path)?;
         let path = root.join(MANIFEST);
         match fs::symlink_metadata(&path) {
@@ -126,12 +160,6 @@ impl Library {
         {
             return Err(Error::new(ErrorCode::InvalidCatalog, "Invalid library ID"));
         }
-        let day = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| Error::new(ErrorCode::Storage, error.to_string()))?
-            .as_secs()
-            / 86_400;
-        db::prepare(&root, &id, db::MIGRATIONS, day)?;
         Ok(Self { root, id })
     }
 
@@ -188,4 +216,36 @@ fn root(path: &Path) -> Result<PathBuf, Error> {
         ));
     }
     Ok(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_collision_preserves_data_and_reports_partial_init() {
+        let area = tempfile::tempdir().unwrap();
+        let root = area.path().join("first");
+        let (library, manifest) = Library::prepare_init(&root).unwrap();
+        let external_manifest = root.join(MANIFEST);
+        fs::write(&external_manifest, b"external data").unwrap();
+        let catalog = root.join(db::CATALOG);
+        let catalog_bytes = fs::read(&catalog).unwrap();
+
+        let error = library.publish_manifest(manifest).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::PartialInit);
+        assert!(error.to_string().contains("new empty folder"));
+        assert_eq!(fs::read(&external_manifest).unwrap(), b"external data");
+        assert_eq!(fs::read(&catalog).unwrap(), catalog_bytes);
+
+        fs::remove_file(&external_manifest).unwrap();
+        let blocked = Library::init(&root).unwrap_err();
+        assert_eq!(blocked.code(), ErrorCode::AlreadyExists);
+        assert!(blocked.to_string().contains("new empty folder"));
+        Library::init(&area.path().join("second"))
+            .unwrap()
+            .check()
+            .unwrap();
+        assert_eq!(fs::read(&catalog).unwrap(), catalog_bytes);
+    }
 }

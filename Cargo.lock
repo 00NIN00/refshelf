@@ -169,6 +169,7 @@ name = "refshelf"
 version = "0.1.0"
 dependencies = [
  "refshelf-core",
+ "rusqlite",
  "serde_json",
  "tempfile",
 ]
