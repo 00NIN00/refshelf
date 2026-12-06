@@ -9,7 +9,7 @@ use std::{
 use refshelf_core::{Error, Library};
 use serde_json::json;
 
-const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]";
+const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]";
 
 fn main() -> ExitCode {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -21,18 +21,27 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let [group, action, path] = args.as_slice() else {
+    let [group, action, paths @ ..] = args.as_slice() else {
         return failure(json, 2, "usage", USAGE);
     };
-    if group != "library" || path.is_empty() || path == "--help" || path == "--json" {
+    if group != "library"
+        || paths
+            .iter()
+            .any(|path| path.is_empty() || path == "--help" || path == "--json")
+    {
         return failure(json, 2, "usage", USAGE);
     }
 
-    let result = match action.to_str() {
-        Some("init") => Library::init(Path::new(path)).and_then(|library| library.info()),
-        Some("info") => Library::open_read_only(Path::new(path)).and_then(|library| library.info()),
-        Some("check") => {
+    let result = match (action.to_str(), paths) {
+        (Some("init"), [path]) => Library::init(Path::new(path)).and_then(|library| library.info()),
+        (Some("info"), [path]) => {
+            Library::open_read_only(Path::new(path)).and_then(|library| library.info())
+        }
+        (Some("check"), [path]) => {
             Library::open_read_only(Path::new(path)).and_then(|library| library.check())
+        }
+        (Some("recover"), [source, destination]) => {
+            Library::recover(Path::new(source), Path::new(destination))
         }
         _ => return failure(json, 2, "usage", USAGE),
     };
@@ -41,17 +50,21 @@ fn main() -> ExitCode {
         Err(error) => return core_failure(json, error),
     };
     let mut out = io::stdout().lock();
-    let checked = action == "check";
+    let recovered = action == "recover";
+    let checked = recovered || action == "check";
     let output = if json {
         let mut output = json!(info);
         if checked {
             output["integrity"] = json!("ok");
         }
+        if recovered {
+            output["recovery"] = json!("rolled_back");
+        }
         writeln!(out, "{output}")
     } else {
         writeln!(
             out,
-            "Library {}\nFormat {} | schema {} | API {}\nCatalog revision {}\nSettings {}{}",
+            "Library {}\nFormat {} | schema {} | API {}\nCatalog revision {}\nSettings {}{}{}",
             info.library_id,
             info.format_version,
             info.schema_version,
@@ -59,6 +72,11 @@ fn main() -> ExitCode {
             info.catalog_revision,
             info.settings,
             if checked { "\nIntegrity: ok" } else { "" },
+            if recovered {
+                "\nRecovery: rolled back in the new library"
+            } else {
+                ""
+            },
         )
     };
     match output {

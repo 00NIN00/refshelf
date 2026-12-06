@@ -41,6 +41,14 @@ pub(crate) fn init(path: &Path) -> Result<String, Error> {
     Ok(id)
 }
 
+#[cfg(windows)]
+pub(crate) fn rollback_copy(root: &Path, id: &str) -> Result<(), Error> {
+    let connection = connect(&root.join(CATALOG), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // The first read makes SQLite play back the hot journal before it checks the IDs.
+    validate(&connection, id, MIGRATIONS)?;
+    Ok(())
+}
+
 pub(crate) fn read(root: &Path) -> Result<Connection, Error> {
     read_file(&root.join(CATALOG))
 }

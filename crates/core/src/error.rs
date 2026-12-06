@@ -17,6 +17,9 @@ pub enum ErrorCode {
     MigrationFailed,
     BackupFailed,
     RecoveryRequired,
+    NoRecoveryNeeded,
+    InvalidDestination,
+    UnsupportedPlatform,
     PartialInit,
 }
 
@@ -37,19 +40,27 @@ impl ErrorCode {
             Self::MigrationFailed => "migration_failed",
             Self::BackupFailed => "backup_failed",
             Self::RecoveryRequired => "recovery_required",
+            Self::NoRecoveryNeeded => "no_recovery_needed",
+            Self::InvalidDestination => "invalid_destination",
+            Self::UnsupportedPlatform => "unsupported_platform",
             Self::PartialInit => "partial_init",
         }
     }
 
     pub const fn exit_code(self) -> u8 {
         match self {
-            Self::NotFound | Self::AlreadyExists | Self::PartialInit => 3,
-            Self::IncompatibleFormat | Self::NewerSchema | Self::UnsupportedSchema => 4,
+            Self::NotFound | Self::AlreadyExists | Self::PartialInit | Self::InvalidDestination => {
+                3
+            }
+            Self::IncompatibleFormat
+            | Self::NewerSchema
+            | Self::UnsupportedSchema
+            | Self::UnsupportedPlatform => 4,
             Self::InvalidCatalog | Self::IntegrityFailed => 5,
             Self::AccessDenied | Self::NoSpace | Self::Busy | Self::Storage => 6,
             Self::MigrationFailed => 7,
             Self::BackupFailed => 8,
-            Self::RecoveryRequired => 9,
+            Self::RecoveryRequired | Self::NoRecoveryNeeded => 9,
         }
     }
 }
@@ -104,7 +115,7 @@ impl From<rusqlite::Error> for Error {
         {
             return Self::new(
                 ErrorCode::RecoveryRequired,
-                "SQLite recovery is required. Keep catalog.sqlite and catalog.sqlite-journal together. Close all clients and follow the recovery instructions in docs/API.md on a copy.",
+                "SQLite recovery is required. Keep catalog.sqlite and catalog.sqlite-journal together. Close all clients, then use 'refshelf library recover <source> <new-destination>' on Windows.",
             );
         }
         let code = match error.sqlite_error_code() {
