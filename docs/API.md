@@ -9,6 +9,7 @@
 - `Library::open_read_only(path: &Path) -> Result<Library, Error>` проверяет тот же формат, схему и ID без миграций, снимков и ротации. CLI `info` и `check` используют этот путь.
 - `Library::info(&self) -> Result<LibraryInfo, Error>` читает ID, версии, ревизию и настройки.
 - `Library::check(&self) -> Result<LibraryInfo, Error>` также выполняет `PRAGMA integrity_check` и `PRAGMA foreign_key_check`. Проверка относится к каталогу SQLite. Доступность физических медиа проверят будущие операции каталога.
+- `Library::recover(source: &Path, destination: &Path) -> Result<LibraryInfo, Error>` выполняет откат горячего журнала SQLite в отдельной копии на Windows и возвращает проверенные метаданные этой копии.
 - `Error::code() -> ErrorCode` пригоден для обработки в коде. `ErrorCode::as_str()` и `exit_code()` соответствуют таблице CLI. Версию JSON-контракта задаёт `API_VERSION`. Формат папки и версия SQL меняются независимо от него.
 
 ## Формат папки v1
@@ -31,11 +32,15 @@
 
 Миграция сохраняет отдельный `backups/pre-migration-<library-id>-<from>-to-<to>-<suffix>.sqlite`. SQLite Backup API копирует согласованное состояние под блокировкой записи. Снимок проверяется и публикуется до миграции. Сами шаги, итоговая версия схемы и проверка целостности проходят в одной транзакции. При сбое миграция откатывается, снимок остаётся. Автоматическая ротация применима только к ежедневным файлам. Библиотеки v1 создаются сразу со схемой 1, поэтому миграций опубликованных схем ещё нет. Тест использует реальную SQLite v1 и намеренную ошибку SQL после изменения схемы и данных. [SQLite Backup API](https://www.sqlite.org/backup.html).
 
-Снимки хранят только базу. Для копии самих оригиналов нужна полная папка. Команды восстановления, импорт, поиск, теги и коллекции, работа с источниками, GUI и системные интеграции относятся к дальнейшим этапам.
+Снимки хранят только базу. Для копии самих оригиналов нужна полная папка. Восстановление из снимков, импорт, поиск, теги и коллекции, работа с источниками, GUI и системные интеграции относятся к дальнейшим этапам.
 
 ## Горячий журнал SQLite
 
-`recovery_required` означает, что SQLite обнаружила журнал незавершённой транзакции и для чтения нужен откат. RefShelf сохраняет `catalog.sqlite` и `catalog.sqlite-journal` в исходной папке. Закройте все клиенты, скопируйте всю папку в отдельное место и оставьте каталог и журнал рядом с исходными именами. Для заведомо своей совместимой библиотеки v1 можно открыть **копию** на запись в SQLite, например из папки копии командой `sqlite3 -batch -bail catalog.sqlite "PRAGMA integrity_check;"`. Проверьте копию через `refshelf library check <path> --json` и сохраните оригинал. P02 сообщает ошибку, а откат выполняет внешний SQLite на копии. [Горячие журналы SQLite](https://www.sqlite.org/lockingv3.html#dealing_with_hot_journals).
+`recovery_required` означает, что SQLite обнаружила журнал незавершённой транзакции. Закройте все клиенты, оставьте `catalog.sqlite` и `catalog.sqlite-journal` рядом и запустите `refshelf library recover <source> <new-destination>`. Укажите новую папку вне исходной библиотеки с существующей родительской папкой. Поддерживаются закрытые библиотеки P02 на локальной файловой системе Windows.
+
+RefShelf защищает исходную базу от записи на время операции и копирует обычные файлы папки, включая медиа и снимки. Во время операции оставьте исходную папку без внешних изменений. Ссылки и точки повторной обработки внутри исходной папки отклоняются. SQLite выполняет откат в подготовительной копии, после чего RefShelf проверяет формат, схему, ID, целостность и внешние ключи. Команда публикует назначение только после проверки и копирования файлов. При ошибке папка назначения не публикуется. После принудительного завершения процесса или сбоя удаления рядом с назначением может остаться временная папка `.refshelf-recovery-…`. Сохраните исходную папку целиком. [Горячие журналы SQLite](https://www.sqlite.org/lockingv3.html#dealing_with_hot_journals).
+
+Восстановление поддерживает журнал отката DELETE для одной базы RefShelf. Отсутствие горячего журнала в исправном каталоге даёт `no_recovery_needed`, повреждённые записи журнала дают `invalid_catalog`. Ежедневные снимки копируются как файлы, откат использует журнал текущего каталога.
 
 ## CLI v1
 
@@ -43,6 +48,7 @@
 refshelf library init <path> [--json]
 refshelf library info <path> [--json]
 refshelf library check <path> [--json]
+refshelf library recover <source> <new-destination> [--json]
 ```
 
 Путь обязателен. Для относительного пути отсчёт идёт от текущей папки. При успехе с `--json` stdout содержит один JSON-объект, stderr пуст. Пример `info`:
@@ -58,16 +64,16 @@ refshelf library check <path> [--json]
 }
 ```
 
-`init` выдаёт ту же структуру, `check` дополнительно возвращает `"integrity": "ok"`. При ошибке stdout пуст. При `--json` на stderr выводится объект вида `{"error":{"code":"library_not_found","message":"Library manifest is missing"}}`. Текст `message` предназначен для человека, условие в скрипте следует строить по `code` или коду выхода. Без `--json` вывод и ошибки представлены обычным текстом.
+`init` выдаёт ту же структуру, `check` дополнительно возвращает `"integrity": "ok"`. `recover` добавляет `"integrity": "ok"` и `"recovery": "rolled_back"` к метаданным опубликованной библиотеки. При ошибке stdout пуст. При `--json` на stderr выводится объект вида `{"error":{"code":"library_not_found","message":"Library manifest is missing"}}`. Текст `message` предназначен для человека, условие в скрипте следует строить по `code` или коду выхода. Без `--json` вывод и ошибки представлены обычным текстом.
 
 | Код выхода | `error.code` |
 | --- | --- |
 | 0 | Успех |
 | 2 | `usage` |
-| 3 | `library_not_found`, `already_exists`, `partial_init` |
-| 4 | `incompatible_format`, `newer_schema`, `unsupported_schema` |
+| 3 | `library_not_found`, `already_exists`, `partial_init`, `invalid_destination` |
+| 4 | `incompatible_format`, `newer_schema`, `unsupported_schema`, `unsupported_platform` |
 | 5 | `invalid_catalog`, `integrity_failed` |
 | 6 | `access_denied`, `no_space`, `busy`, `storage_error` |
 | 7 | `migration_failed` |
 | 8 | `backup_failed` |
-| 9 | `recovery_required` |
+| 9 | `recovery_required`, `no_recovery_needed` |

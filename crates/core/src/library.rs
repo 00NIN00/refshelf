@@ -10,6 +10,10 @@ use serde_json::Value;
 
 use crate::{Error, ErrorCode, db};
 
+#[cfg(windows)]
+#[path = "recovery.rs"]
+mod recovery;
+
 pub const API_VERSION: u32 = 1;
 pub const FORMAT_VERSION: u32 = 1;
 const MANIFEST: &str = "library.json";
@@ -115,6 +119,20 @@ impl Library {
         let transaction = connection.transaction()?;
         db::validate(&transaction, &library.id, db::MIGRATIONS)?;
         Ok(library)
+    }
+
+    /// Roll back an interrupted transaction in a new copy of a closed Windows library.
+    pub fn recover(source: &Path, destination: &Path) -> Result<LibraryInfo, Error> {
+        #[cfg(windows)]
+        return recovery::recover(source, destination);
+        #[cfg(not(windows))]
+        {
+            let _ = (source, destination);
+            Err(Error::new(
+                ErrorCode::UnsupportedPlatform,
+                "Recovery requires Windows",
+            ))
+        }
     }
 
     fn from_manifest(path: &Path) -> Result<Self, Error> {

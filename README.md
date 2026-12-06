@@ -2,7 +2,7 @@
 
 A local media library for collecting, tagging, finding and reusing images, GIFs and video. **Current status: interactive HTML prototype and P02 library CLI.**
 
-Этап P02 добавляет независимое Rust-ядро, библиотеку SQLite и команды `refshelf library init/info/check`. Продуктовые решения находятся в [контексте проекта](outputs/PRODUCT.md), оформление — в [описании дизайна](work/DESIGN.md).
+Этап P02 добавляет независимое Rust-ядро, библиотеку SQLite и команды `refshelf library init/info/check/recover`. Продуктовые решения находятся в [контексте проекта](outputs/PRODUCT.md), оформление — в [описании дизайна](work/DESIGN.md).
 
 Для будущей разработки подготовлены [техническое задание](SPEC.md), [словарь](CONTEXT.md) и [отчёт проверки](docs/REVIEW-2026-11-27.md). Исходные восемь вопросов согласованы; в первую версию входит HEIC/HEIF. Реальные системные функции, декодеры и нагрузочные характеристики ещё предстоит реализовать/проверить. Desktop-разработка требует отдельной команды.
 
@@ -21,7 +21,7 @@ $refshelf = '.\target\debug\refshelf.exe'
 & $refshelf library check $demo --json
 ```
 
-`info` и `check` читают библиотеку без изменения файлов и снимков. [Формат библиотеки, JSON и коды ошибок](docs/API.md). Проверки Rust:
+`info` и `check` читают библиотеку без изменения файлов и снимков. При `recovery_required` закройте клиенты и выполните `refshelf library recover <source> <new-destination> --json` на Windows. Откат выполняется в новой проверенной копии библиотеки. [Формат библиотеки, JSON и коды ошибок](docs/API.md). Проверки Rust:
 
 ```powershell
 cargo fmt --all --check
