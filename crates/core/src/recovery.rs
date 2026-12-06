@@ -30,11 +30,12 @@ pub(super) fn recover(source: &Path, destination: &Path) -> Result<LibraryInfo, 
     let source_id = file_id(&source_folder)?;
     let name = destination
         .file_name()
-        .filter(|name| !name.encode_wide().any(|c| matches!(c, 0 | 47 | 58)))
+        .and_then(|name| name.to_str())
+        .filter(|name| valid_destination_name(name))
         .ok_or_else(|| {
             Error::new(
                 ErrorCode::InvalidDestination,
-                "Recovery requires a new folder name",
+                "Recovery requires a valid Windows folder name",
             )
         })?;
     let parent = destination
@@ -98,17 +99,44 @@ pub(super) fn recover(source: &Path, destination: &Path) -> Result<LibraryInfo, 
 
     validate_journal(&copy.root.join(JOURNAL), catalog.metadata()?.len())?;
     db::rollback_copy(&copy.root, &copy.id)?;
+    copy_tree(&source, &copy.root, 0)?;
+    copy_file(&mut manifest, &copy.root.join(MANIFEST))?;
     require_absent(
         &copy.root.join(JOURNAL),
         ErrorCode::InvalidCatalog,
-        "SQLite did not remove the rollback journal",
+        "Recovery copy still contains a rollback journal",
     )?;
-    let info = copy.check()?;
-    copy_tree(&source, &copy.root, 0)?;
-    copy_file(&mut manifest, &copy.root.join(MANIFEST))?;
+    let info = Library::open_read_only(stage.path())?.check()?;
     publish(stage.path(), &destination)?;
     let _ = stage.keep();
     Ok(info)
+}
+
+fn valid_destination_name(name: &str) -> bool {
+    if name.ends_with([' ', '.'])
+        || name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+        || name.bytes().any(|byte| byte < b' ')
+    {
+        return false;
+    }
+
+    // Extended Win32 paths can create names that ordinary CLI paths resolve as devices.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !port.is_some_and(|number| {
+            matches!(
+                number,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
 }
 
 fn guard(path: &Path, directory: bool) -> Result<File, Error> {
@@ -192,7 +220,11 @@ fn copy_tree(source: &Path, destination: &Path, depth: usize) -> Result<(), Erro
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let name = entry.file_name();
-        if depth == 0 && (name == db::CATALOG || name == JOURNAL || name == MANIFEST) {
+        if depth == 0
+            && [db::CATALOG, JOURNAL, MANIFEST]
+                .into_iter()
+                .any(|managed| name.eq_ignore_ascii_case(managed))
+        {
             continue;
         }
         let source = entry.path();

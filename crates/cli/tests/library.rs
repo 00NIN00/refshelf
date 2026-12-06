@@ -194,6 +194,7 @@ fn cli_recovers_committed_catalog_and_media_in_a_new_folder() {
     drop(connection);
     let committed = fs::read(&database).unwrap();
     crash_writer(&database);
+    uppercase_entry(&original, "catalog.sqlite-journal");
     let tracked = [
         "catalog.sqlite",
         "catalog.sqlite-journal",
@@ -356,4 +357,71 @@ fn recovery_refuses_busy_source_aliases_and_partial_copy() {
     );
     assert_eq!(fs::read_dir(area.path()).unwrap().count(), 3);
     result(recover(&source, &new));
+}
+
+#[cfg(windows)]
+fn uppercase_entry(folder: &Path, name: &str) {
+    let intermediate = folder.join("case-change.fixture");
+    fs::rename(folder.join(name), &intermediate).unwrap();
+    fs::rename(&intermediate, folder.join(name.to_ascii_uppercase())).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn recovery_skips_uppercase_control_files_only_at_the_root() {
+    let area = tempfile::tempdir().unwrap();
+    let source = area.path().join("source");
+    let id = result(cli("init", &source))["library_id"].clone();
+    crash_writer(&source.join("catalog.sqlite"));
+    let names = ["catalog.sqlite", "catalog.sqlite-journal", "library.json"];
+    let before = names.map(|name| fs::read(source.join(name)).unwrap());
+    for name in names {
+        uppercase_entry(&source, name);
+        fs::write(source.join("media").join(name.to_ascii_uppercase()), name).unwrap();
+    }
+
+    let destination = area.path().join("recovered");
+    let mut recovered = result(recover(&source, &destination));
+    assert_eq!(
+        recovered
+            .as_object_mut()
+            .unwrap()
+            .remove("recovery")
+            .unwrap(),
+        "rolled_back"
+    );
+    assert_eq!(result(cli("check", &destination)), recovered);
+    assert_eq!(recovered["library_id"], id);
+    assert!(!destination.join("CATALOG.SQLITE-JOURNAL").exists());
+    for (name, contents) in names.into_iter().zip(before) {
+        let uppercase = name.to_ascii_uppercase();
+        assert_eq!(fs::read(source.join(&uppercase)).unwrap(), contents);
+        assert_eq!(
+            fs::read(destination.join("media").join(uppercase)).unwrap(),
+            name.as_bytes()
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn recovery_rejects_unusable_destination_names() {
+    let area = tempfile::tempdir().unwrap();
+    let source = area.path().join("source");
+    result(cli("init", &source));
+    crash_writer(&source.join("catalog.sqlite"));
+    let existing = area.path().join("existing");
+    fs::create_dir(&existing).unwrap();
+    fs::write(existing.join("keep.txt"), b"keep").unwrap();
+
+    for name in ["existing.", "existing ", "NUL.txt", "COM¹", "new:stream"] {
+        error(
+            recover(&source, &area.path().join(name)),
+            3,
+            "invalid_destination",
+        );
+    }
+    assert_eq!(fs::read(existing.join("keep.txt")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(area.path()).unwrap().count(), 2);
+    error(cli("check", &source), 9, "recovery_required");
 }
