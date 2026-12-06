@@ -49,7 +49,7 @@ const sensitivePatterns = [
 ];
 for (const file of candidates) {
   assert.ok(!/^(?:node_modules|\.local|target|dist)\/|(?:^|\/)\.env(?:\.|$)|\.(?:sqlite|db)(?:-|$)/.test(file), 'Private/generated file selected: ' + file);
-  if (!/\.(?:md|cjs|json|ya?ml|toml|py|html|txt|rs|cs|ps1)$/.test(file)) continue;
+  if (!/\.(?:md|cjs|json|ya?ml|toml|py|html|txt|rs|sql|lock|cs|ps1)$/.test(file)) continue;
   const text = read(file);
   for (const [label, pattern] of sensitivePatterns) assert.ok(!pattern.test(text), label + ' found in ' + file);
   if (file.endsWith('.md')) {

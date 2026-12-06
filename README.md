@@ -1,12 +1,33 @@
 # RefShelf
 
-A local media library for collecting, tagging, finding and reusing images, GIFs and video. **Current status: interactive HTML prototype; desktop application not released yet.**
+A local media library for collecting, tagging, finding and reusing images, GIFs and video. **Current status: interactive HTML prototype and P02 library CLI.**
 
-Текущий этап — подготовка публичной разработки. Продуктовые решения находятся в [контексте проекта](outputs/PRODUCT.md), оформление — в [описании дизайна](work/DESIGN.md).
+Этап P02 добавляет независимое Rust-ядро, библиотеку SQLite и команды `refshelf library init/info/check`. Продуктовые решения находятся в [контексте проекта](outputs/PRODUCT.md), оформление — в [описании дизайна](work/DESIGN.md).
 
 Для будущей разработки подготовлены [техническое задание](SPEC.md), [словарь](CONTEXT.md) и [отчёт проверки](docs/REVIEW-2026-11-27.md). Исходные восемь вопросов согласованы; в первую версию входит HEIC/HEIF. Реальные системные функции, декодеры и нагрузочные характеристики ещё предстоит реализовать/проверить. Desktop-разработка требует отдельной команды.
 
 [План, модели и твои проверки](docs/superpowers/plans/2026-11-30-refshelf.md) · [Состояние и следующий шаг](docs/STATUS.md) · [GitHub и задачи](docs/GITHUB.md) · [Участие](CONTRIBUTING.md) · [Релизы](docs/RELEASES.md)
+
+## Собрать и попробовать CLI
+
+На Windows нужны Rustup и MSVC Build Tools с Windows SDK. Проект фиксирует Rust 1.100.1, rustfmt и Clippy. Из корня репозитория в PowerShell:
+
+```powershell
+cargo build --locked -p refshelf
+$demo = Join-Path ([System.IO.Path]::GetTempPath()) "refshelf-$([guid]::NewGuid())"
+$refshelf = '.\target\debug\refshelf.exe'
+& $refshelf library init $demo --json
+& $refshelf library info $demo
+& $refshelf library check $demo --json
+```
+
+[Формат библиотеки, JSON и коды ошибок](docs/API.md). Проверки Rust:
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
 
 ## Открыть прототип
 
@@ -54,7 +75,7 @@ npm run verify
 
 ## Ограничения
 
-Это интерфейсный прототип. Импортированные файлы временные и исчезают после перезагрузки страницы. Настоящее хранилище, системное копирование, синхронизация папок и самостоятельный CLI ещё не реализованы.
+В HTML-прототипе импортированные файлы временные и исчезают после перезагрузки страницы. CLI P02 создаёт и проверяет каталог SQLite. Импорт медиа, синхронизация папок, системное копирование и desktop-приложение относятся к дальнейшим этапам.
 
 Нагрузочные каталоги запланированы как виртуальные карточки в RAM; реальные операции — на небольшом наборе. Массовое создание 100 000 физических файлов исключено.
 
