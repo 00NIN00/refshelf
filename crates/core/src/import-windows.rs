@@ -53,38 +53,38 @@ fn owned_duplicate(
     Ok(Some((Outcome::Duplicate, id, owned)))
 }
 
+struct Candidate {
+    id: String,
+    state: String,
+    external_path: Option<String>,
+}
+
 fn select_card(
     connection: &Connection,
     source: &Path,
     fingerprint: &str,
-) -> Result<Option<(String, Outcome)>, Error> {
+) -> Result<Option<Candidate>, Error> {
     let mut statement = connection.prepare(
         "SELECT id, state, external_path FROM cards WHERE own_path IS NULL AND
             ((state='archived' AND archived_fingerprint=?1) OR
              (state!='archived' AND external_path IS NOT NULL AND fingerprint=?1))
          ORDER BY id",
     )?;
-    let matches: Vec<(String, String, Option<String>)> = statement
+    let matches: Vec<Candidate> = statement
         .query_map([fingerprint], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok(Candidate {
+                id: row.get(0)?,
+                state: row.get(1)?,
+                external_path: row.get(2)?,
+            })
         })?
         .collect::<Result<_, _>>()?;
-    let outcome = |item: &(String, String, Option<String>)| {
-        (
-            item.0.clone(),
-            if item.1 == "archived" {
-                Outcome::Restored
-            } else {
-                Outcome::Promoted
-            },
-        )
-    };
     if matches.len() <= 1 {
-        return Ok(matches.first().map(outcome));
+        return Ok(matches.into_iter().next());
     }
-    let mut exact = matches.iter().filter(|item| {
-        item.1 != "archived"
-            && item.2.as_deref().is_some_and(|path| {
+    let mut exact = matches.into_iter().filter(|item| {
+        item.state != "archived"
+            && item.external_path.as_deref().is_some_and(|path| {
                 let path = Path::new(path);
                 operations::require_windows_disk(path).is_ok()
                     && fs::canonicalize(path).is_ok_and(|path| path == source)
@@ -93,12 +93,60 @@ fn select_card(
     if let Some(item) = exact.next()
         && exact.next().is_none()
     {
-        return Ok(Some(outcome(item)));
+        return Ok(Some(item));
     }
     Err(Error::new(
         ErrorCode::Conflict,
         "Several existing cards match the content; import cannot select one",
     ))
+}
+
+fn guard_external(
+    candidate: &Candidate,
+    expected: &(String, u64),
+    request: &ImportRequest<'_>,
+) -> Result<Option<File>, Error> {
+    let Some(path) = candidate
+        .external_path
+        .as_deref()
+        .filter(|_| candidate.state != "archived")
+    else {
+        return Ok(None);
+    };
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return Err(Error::new(
+            ErrorCode::InvalidCatalog,
+            "External card path is not absolute",
+        ));
+    }
+    let mut file = match identity::open(path) {
+        Ok(file) => file,
+        Err(error) => {
+            if fs::symlink_metadata(path).is_err_and(|metadata_error| {
+                metadata_error.kind() == io::ErrorKind::NotFound
+                    || candidate.state == "source_unavailable"
+            }) {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+    };
+    let initial = identity::stamp(&file)?;
+    if initial.size != expected.1
+        || identity::stream(&mut file, io::sink(), || request.check_cancel())? != *expected
+    {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            format!(
+                "External card {} no longer matches its file: {}",
+                candidate.id,
+                path.display()
+            ),
+        ));
+    }
+    identity::unchanged(path, &file, &initial)?;
+    Ok(Some(file))
 }
 
 fn copy_to_stage(
@@ -191,10 +239,18 @@ pub(super) fn import_one(
     }
     operations::require_assignments(&connection, &request.tags, &request.collections)?;
     let selected = select_card(&connection, &source, &expected.0)?;
+    let _external_guard = match &selected {
+        Some(candidate) => guard_external(candidate, &expected, request)?,
+        None => None,
+    };
     let directory: String =
         connection.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
     let existing = selected.is_some();
-    let (id, status) = selected.unwrap_or_else(|| (directory.clone(), Outcome::Added));
+    let (id, status) = match selected {
+        Some(candidate) if candidate.state == "archived" => (candidate.id, Outcome::Restored),
+        Some(candidate) => (candidate.id, Outcome::Promoted),
+        None => (directory.clone(), Outcome::Added),
+    };
     let media_root = library.root.join("media");
     identity::folder(&media_root)?;
     let target = format!("media/{directory}/{name}");

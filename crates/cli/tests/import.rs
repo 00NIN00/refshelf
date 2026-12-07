@@ -110,7 +110,6 @@ fn same_bytes_skip_owned_without_merging_tags() {
 #[test]
 fn promote_external_keeps_id() {
     let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("library");
     let fingerprints = area.path().join("fingerprints");
     Library::init(&fingerprints).unwrap();
     let source = fixture("orbit.gif").canonicalize().unwrap();
@@ -124,20 +123,22 @@ fn promote_external_keeps_id() {
             .fingerprint
             .unwrap()
     };
-    for archived in [false, true] {
-        let root = if archived {
-            area.path().join("archive")
-        } else {
-            root.clone()
-        };
+    for state in ["available", "source_unavailable", "archived"] {
+        let archived = state == "archived";
+        let root = area.path().join(state);
         let lib = Library::init(&root).unwrap();
         let db = seed_assignments(&root);
         if archived {
             db.execute("INSERT INTO cards(id,name,state,archived_fingerprint) VALUES('seed','Previously seen','archived',?1)",
                 [&fingerprint]).unwrap();
         } else {
-            db.execute("INSERT INTO cards(id,name,state,external_path,fingerprint) VALUES('seed','Previously seen','available',?1,?2)",
-                params![source.to_str().unwrap(), fingerprint]).unwrap();
+            let external = if state == "available" {
+                source.clone()
+            } else {
+                area.path().join("offline.gif")
+            };
+            db.execute("INSERT INTO cards(id,name,state,external_path,fingerprint) VALUES('seed','Previously seen',?1,?2,?3)",
+                params![state, external.to_str().unwrap(), fingerprint]).unwrap();
         }
         label_card(&db, "seed");
         let report = assigned_import(&root, &source);
@@ -542,4 +543,111 @@ fn real_p01_formats_preserve_original_bytes() {
             .catalog_revision,
         0
     );
+}
+
+#[test]
+fn promotion_rejects_replaced_external_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reference, id, _) = owned(&dir.path().join("reference"));
+    let fingerprint = reference.item_info(&id).unwrap().fingerprint.unwrap();
+    let root = dir.path().join("lib");
+    let lib = Library::init(&root).unwrap();
+    let incoming = fixture("orbit.gif");
+    let original = fs::read(&incoming).unwrap();
+    let external = dir.path().join("external.gif");
+    fs::write(&external, &original).unwrap();
+    let conn = seed_assignments(&root);
+    conn.execute(
+        "INSERT INTO cards(id,name,state,external_path,fingerprint) VALUES('outside','external.gif','available',?1,?2)",
+        params![external.to_str().unwrap(), fingerprint],
+    ).unwrap();
+    label_card(&conn, "outside");
+    let before = serde_json::to_value(lib.item_info("outside").unwrap()).unwrap();
+    let revision = lib.info().unwrap().catalog_revision;
+    // Change the first palette color while keeping the GIF valid and the size unchanged.
+    let mut replacement = original.clone();
+    assert_ne!(replacement[10] & 0x80, 0);
+    replacement[13] ^= 1;
+    fs::write(&external, &replacement).unwrap();
+
+    let report = lib.import(ImportRequest {
+        sources: vec![incoming.clone().into()],
+        tags: vec!["new".into()],
+        collections: vec!["new".into()],
+        ..Default::default()
+    });
+    let after = serde_json::to_value(lib.item_info("outside").unwrap()).unwrap();
+    assert_eq!(fs::read(&incoming).unwrap(), original);
+    assert_eq!(fs::read(&external).unwrap(), replacement);
+    assert_eq!(after, before);
+    assert_eq!(lib.info().unwrap().catalog_revision, revision);
+    assert_eq!(report.failed[0].code, "conflict");
+    assert!(report.added.is_empty() && report.promoted.is_empty());
+    assert_eq!(fs::read_dir(root.join("media")).unwrap().count(), 0);
+}
+
+#[test]
+fn rename_rejects_replaced_primary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, own_id, own_path) = owned(&dir.path().join("lib"));
+    let root = dir.path().join("lib");
+    let conn = seed_assignments(&root);
+    let fingerprint = lib.item_info(&own_id).unwrap().fingerprint.unwrap();
+    let external = dir.path().join("external.gif");
+    fs::copy(fixture("orbit.gif"), &external).unwrap();
+    conn.execute(
+        "INSERT INTO cards(id,name,state,external_path,fingerprint) VALUES('outside','external.gif','available',?1,?2)",
+        params![external.to_str().unwrap(), fingerprint],
+    ).unwrap();
+    for (id, path) in [(own_id.as_str(), &own_path), ("outside", &external)] {
+        label_card(&conn, id);
+        let before = serde_json::to_value(lib.item_info(id).unwrap()).unwrap();
+        let revision = lib.info().unwrap().catalog_revision;
+        fs::copy(fixture("pulse.gif"), path).unwrap();
+        let replacement = fs::read(path).unwrap();
+
+        let error = lib.rename(id, "changed").unwrap_err();
+        assert_eq!(error.code().as_str(), "conflict");
+        assert_eq!(fs::read(path).unwrap(), replacement);
+        assert!(!path.with_file_name("changed.gif").exists());
+        assert_eq!(
+            serde_json::to_value(lib.item_info(id).unwrap()).unwrap(),
+            before
+        );
+        assert_eq!(lib.info().unwrap().catalog_revision, revision);
+    }
+}
+
+#[test]
+fn import_json_stays_parseable_with_jpeg_codec_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    Library::init(&root).unwrap();
+    let jpeg = dir.path().join("warning.jpg");
+    let mut bytes = fs::read(fixture("photo-1509316785289-025f5b846b35.jpg")).unwrap();
+    assert!(matches!(&bytes[..4], [0xff, 0xd8, 0xff, 0xe0..=0xef]));
+    // Insert stray bytes after the APP segment so the original JPEG signature stays intact.
+    let next_marker = 4 + usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    assert_eq!(bytes[next_marker], 0xff);
+    bytes.splice(next_marker..next_marker, [0x13, 0x37, 0x2a, 0x42]);
+    fs::write(&jpeg, &bytes).unwrap();
+
+    let output = cli()
+        .arg("import")
+        .arg(&root)
+        .arg(&jpeg)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["failed"].as_array().unwrap().is_empty());
+    let path = report["added"][0]["own_path"].as_str().unwrap();
+    assert_eq!(fs::read(root.join(path)).unwrap(), bytes);
 }

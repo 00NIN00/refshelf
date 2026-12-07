@@ -507,6 +507,19 @@ impl Library {
         let expected = identity::stamp(&file)?;
         let (fingerprint, size) = identity::stream(&mut file, io::sink(), || Ok(()))?;
         identity::unchanged(&old, &file, &expected)?;
+        if current
+            .fingerprint
+            .as_deref()
+            .is_some_and(|stored| stored != fingerprint)
+        {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                format!(
+                    "Card {id} no longer matches its primary file: {}",
+                    old.display()
+                ),
+            ));
+        }
         drop(file);
         let intent = Intent::Rename(RenameIntent {
             id: id.into(),
