@@ -15,8 +15,8 @@ use crate::{Error, ErrorCode};
 pub(crate) const CATALOG: &str = "catalog.sqlite";
 const APP_ID: i32 = i32::from_be_bytes(*b"RFSH");
 const INITIAL_SCHEMA: i64 = 1;
-// Register SQL for the transition from schema 1 to 2 here when schema 2 exists.
-pub(crate) const MIGRATIONS: &[&str] = &[];
+pub(crate) const MIGRATIONS: &[&str] = &[include_str!("schema-v2.sql")];
+pub(crate) const SCHEMA_VERSION: i64 = INITIAL_SCHEMA + MIGRATIONS.len() as i64;
 const DAILY_LIMIT: usize = 10;
 
 fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
@@ -26,12 +26,19 @@ fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
     Ok(connection)
 }
 
-pub(crate) fn init(path: &Path) -> Result<String, Error> {
+pub(crate) fn init(path: &Path, migrations: &[&str]) -> Result<String, Error> {
     let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let transaction = connection.transaction()?;
     transaction.pragma_update(None, "application_id", APP_ID)?;
-    transaction.pragma_update(None, "user_version", INITIAL_SCHEMA)?;
     transaction.execute_batch(include_str!("schema.sql"))?;
+    for migration in migrations {
+        transaction.execute_batch(migration)?;
+    }
+    transaction.pragma_update(
+        None,
+        "user_version",
+        INITIAL_SCHEMA + migrations.len() as i64,
+    )?;
     let id = transaction.query_row(
         "INSERT INTO library(singleton, id) VALUES (1, lower(hex(randomblob(16)))) RETURNING id",
         [],
@@ -51,6 +58,20 @@ pub(crate) fn rollback_copy(root: &Path, id: &str) -> Result<(), Error> {
 
 pub(crate) fn read(root: &Path) -> Result<Connection, Error> {
     read_file(&root.join(CATALOG))
+}
+
+#[cfg(windows)]
+pub(crate) fn write(root: &Path, id: &str) -> Result<Connection, Error> {
+    // Refuse hot journals and incompatible catalogs before opening a writable connection.
+    let connection = read(root)?;
+    if validate(&connection, id, MIGRATIONS)? != SCHEMA_VERSION {
+        return Err(Error::new(
+            ErrorCode::UnsupportedSchema,
+            "Open the library for migration before writing",
+        ));
+    }
+    drop(connection);
+    connect(&root.join(CATALOG), OpenFlags::SQLITE_OPEN_READ_WRITE)
 }
 
 fn read_file(path: &Path) -> Result<Connection, Error> {

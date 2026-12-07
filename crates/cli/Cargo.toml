@@ -10,6 +10,9 @@ publish.workspace = true
 refshelf-core = { path = "../core" }
 serde_json.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Console"] }
+
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile.workspace = true

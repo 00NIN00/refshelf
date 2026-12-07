@@ -21,6 +21,17 @@ pub enum ErrorCode {
     InvalidDestination,
     UnsupportedPlatform,
     PartialInit,
+    ItemNotFound,
+    SourceUnavailable,
+    SourceChanged,
+    InvalidName,
+    Conflict,
+    InvalidAssignment,
+    UnsupportedMedia,
+    InvalidMedia,
+    DecoderUnavailable,
+    Cancelled,
+    FileOperationPending,
 }
 
 impl ErrorCode {
@@ -44,6 +55,17 @@ impl ErrorCode {
             Self::InvalidDestination => "invalid_destination",
             Self::UnsupportedPlatform => "unsupported_platform",
             Self::PartialInit => "partial_init",
+            Self::ItemNotFound => "item_not_found",
+            Self::SourceUnavailable => "source_unavailable",
+            Self::SourceChanged => "source_changed",
+            Self::InvalidName => "invalid_name",
+            Self::Conflict => "conflict",
+            Self::InvalidAssignment => "invalid_assignment",
+            Self::UnsupportedMedia => "unsupported_media",
+            Self::InvalidMedia => "invalid_media",
+            Self::DecoderUnavailable => "decoder_unavailable",
+            Self::Cancelled => "cancelled",
+            Self::FileOperationPending => "file_operation_pending",
         }
     }
 
@@ -60,7 +82,10 @@ impl ErrorCode {
             Self::AccessDenied | Self::NoSpace | Self::Busy | Self::Storage => 6,
             Self::MigrationFailed => 7,
             Self::BackupFailed => 8,
-            Self::RecoveryRequired | Self::NoRecoveryNeeded => 9,
+            Self::RecoveryRequired | Self::NoRecoveryNeeded | Self::FileOperationPending => 9,
+            Self::ItemNotFound | Self::InvalidName | Self::Conflict | Self::InvalidAssignment => 3,
+            Self::UnsupportedMedia | Self::InvalidMedia | Self::DecoderUnavailable => 4,
+            Self::SourceUnavailable | Self::SourceChanged | Self::Cancelled => 6,
         }
     }
 }
@@ -94,6 +119,10 @@ impl std::error::Error for Error {}
 
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
+        #[cfg(windows)]
+        if matches!(error.raw_os_error(), Some(32 | 33)) {
+            return Self::new(ErrorCode::AccessDenied, error.to_string());
+        }
         let code = match error.kind() {
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
                 ErrorCode::AccessDenied
