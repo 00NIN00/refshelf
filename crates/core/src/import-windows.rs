@@ -1,0 +1,373 @@
+use std::{
+    fs::{self, File},
+    io,
+    path::Path,
+};
+
+use rusqlite::{Connection, OptionalExtension};
+
+use super::{ImportInput, ImportRequest, ImportedItem, Outcome};
+use crate::{
+    Error, ErrorCode, Library, db, identity,
+    library::recovery::valid_destination_name,
+    media,
+    operations::{self, ImportIntent, Intent},
+};
+
+fn owned_duplicate(
+    library: &Library,
+    connection: &Connection,
+    fingerprint: &str,
+    size: u64,
+    request: &ImportRequest<'_>,
+) -> Result<Option<ImportedItem>, Error> {
+    let candidate: Option<(String, String, String)> = connection
+        .query_row(
+            "SELECT id, own_path, state FROM cards WHERE fingerprint=?1 AND own_path IS NOT NULL",
+            [fingerprint],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, owned, state)) = candidate else {
+        return Ok(None);
+    };
+    let stale = |message| {
+        Error::new(
+            ErrorCode::Conflict,
+            format!("Own card {id} needs repair: {message}"),
+        )
+    };
+    if state != "available" {
+        return Err(stale("not available".to_owned()));
+    }
+    let path = operations::own_file(library, &owned).map_err(|error| stale(error.to_string()))?;
+    let mut existing = identity::open(&path).map_err(|error| stale(error.to_string()))?;
+    let initial = identity::stamp(&existing)?;
+    if initial.size != size
+        || identity::stream(&mut existing, io::sink(), || request.check_cancel())?
+            != (fingerprint.to_owned(), size)
+    {
+        return Err(stale("its file bytes differ".to_owned()));
+    }
+    identity::unchanged(&path, &existing, &initial)?;
+    Ok(Some((Outcome::Duplicate, id, owned)))
+}
+
+struct Candidate {
+    id: String,
+    state: String,
+    external_path: Option<String>,
+}
+
+fn select_card(
+    connection: &Connection,
+    source: &Path,
+    fingerprint: &str,
+) -> Result<Option<Candidate>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT id, state, external_path FROM cards WHERE own_path IS NULL AND
+            ((state='archived' AND archived_fingerprint=?1) OR
+             (state!='archived' AND external_path IS NOT NULL AND fingerprint=?1))
+         ORDER BY id",
+    )?;
+    let matches: Vec<Candidate> = statement
+        .query_map([fingerprint], |row| {
+            Ok(Candidate {
+                id: row.get(0)?,
+                state: row.get(1)?,
+                external_path: row.get(2)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    if matches.len() <= 1 {
+        return Ok(matches.into_iter().next());
+    }
+    let mut exact = matches.into_iter().filter(|item| {
+        item.state != "archived"
+            && item.external_path.as_deref().is_some_and(|path| {
+                let path = Path::new(path);
+                operations::require_windows_disk(path).is_ok()
+                    && fs::canonicalize(path).is_ok_and(|path| path == source)
+            })
+    });
+    if let Some(item) = exact.next()
+        && exact.next().is_none()
+    {
+        return Ok(Some(item));
+    }
+    Err(Error::new(
+        ErrorCode::Conflict,
+        "Several existing cards match the content; import cannot select one",
+    ))
+}
+
+fn guard_external(
+    candidate: &Candidate,
+    expected: &(String, u64),
+    request: &ImportRequest<'_>,
+) -> Result<Option<File>, Error> {
+    let Some(path) = candidate
+        .external_path
+        .as_deref()
+        .filter(|_| candidate.state != "archived")
+    else {
+        return Ok(None);
+    };
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return Err(Error::new(
+            ErrorCode::InvalidCatalog,
+            "External card path is not absolute",
+        ));
+    }
+    let mut file = match identity::open(path) {
+        Ok(file) => file,
+        Err(error) => {
+            if fs::symlink_metadata(path).is_err_and(|metadata_error| {
+                metadata_error.kind() == io::ErrorKind::NotFound
+                    || candidate.state == "source_unavailable"
+            }) {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+    };
+    let initial = identity::stamp(&file)?;
+    if initial.size != expected.1
+        || identity::stream(&mut file, io::sink(), || request.check_cancel())? != *expected
+    {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            format!(
+                "External card {} no longer matches its file: {}",
+                candidate.id,
+                path.display()
+            ),
+        ));
+    }
+    identity::unchanged(path, &file, &initial)?;
+    Ok(Some(file))
+}
+
+fn copy_to_stage(
+    source: &mut File,
+    output: &mut impl io::Write,
+    request: &ImportRequest<'_>,
+    expected: &(String, u64),
+) -> Result<(), Error> {
+    if identity::stream(source, output, || request.check_cancel())? == *expected {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorCode::SourceChanged,
+            "Source bytes changed during copy",
+        ))
+    }
+}
+
+pub(super) fn import_one(
+    library: &Library,
+    request: &ImportRequest<'_>,
+    input: &ImportInput,
+) -> Result<ImportedItem, Error> {
+    if !library.writable {
+        return Err(Error::new(
+            ErrorCode::AccessDenied,
+            "The library was opened read-only",
+        ));
+    }
+    let source = fs::canonicalize(&input.path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            Error::new(
+                ErrorCode::SourceUnavailable,
+                format!("Source is missing: {}", input.path.display()),
+            )
+        } else {
+            error.into()
+        }
+    })?;
+    let name = input
+        .name
+        .as_deref()
+        .or_else(|| input.path.file_name().and_then(|name| name.to_str()))
+        .filter(|name| valid_destination_name(name) && name.encode_utf16().count() <= 255)
+        .ok_or_else(|| {
+            Error::new(
+                ErrorCode::InvalidName,
+                "Source does not have a valid Windows file name",
+            )
+        })?;
+    let mut file = identity::open(&source)?;
+    let initial = identity::stamp(&file)?;
+    let expected = identity::stream(&mut file, io::sink(), || request.check_cancel())?;
+    if expected.1 != initial.size {
+        return Err(Error::new(
+            ErrorCode::SourceChanged,
+            "Source size changed during reading",
+        ));
+    }
+    identity::unchanged(&input.path, &file, &initial)?;
+    {
+        let _guard = operations::lock(library)?;
+        operations::reconcile(library)?;
+        let connection = db::read(&library.root)?;
+        if let Some(result) =
+            owned_duplicate(library, &connection, &expected.0, expected.1, request)?
+        {
+            identity::unchanged(&input.path, &file, &initial)?;
+            return Ok(result);
+        }
+        operations::require_assignments(&connection, &request.tags, &request.collections)?;
+    }
+
+    let mut stage = tempfile::Builder::new()
+        .prefix("p03-import-")
+        .tempfile_in(operations::staged(library)?)?;
+    copy_to_stage(&mut file, stage.as_file_mut(), request, &expected)?;
+    stage.as_file().sync_all()?;
+    let stage = stage.into_temp_path();
+    let staged_file = identity::verify(&stage, &expected.0, expected.1)?;
+    let staged_stamp = identity::stamp(&staged_file)?;
+    let validated = media::validate(&stage, request)?;
+
+    let _guard = operations::lock(library)?;
+    operations::reconcile(library)?;
+    let connection = db::read(&library.root)?;
+    if let Some(result) = owned_duplicate(library, &connection, &expected.0, expected.1, request)? {
+        identity::unchanged(&input.path, &file, &initial)?;
+        return Ok(result);
+    }
+    operations::require_assignments(&connection, &request.tags, &request.collections)?;
+    let selected = select_card(&connection, &source, &expected.0)?;
+    let _external_guard = match &selected {
+        Some(candidate) => guard_external(candidate, &expected, request)?,
+        None => None,
+    };
+    let directory: String =
+        connection.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
+    let existing = selected.is_some();
+    let (id, status) = match selected {
+        Some(candidate) if candidate.state == "archived" => (candidate.id, Outcome::Restored),
+        Some(candidate) => (candidate.id, Outcome::Promoted),
+        None => (directory.clone(), Outcome::Added),
+    };
+    let media_root = library.root.join("media");
+    identity::folder(&media_root)?;
+    let target = format!("media/{directory}/{name}");
+    let stage_name = stage
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            Error::new(
+                ErrorCode::Storage,
+                "Could not read the generated staging name",
+            )
+        })?
+        .to_owned();
+    identity::unchanged(&stage, &staged_file, &staged_stamp)?;
+    identity::unchanged(&input.path, &file, &initial)?;
+    request.check_cancel()?;
+    fs::create_dir(media_root.join(&directory))?;
+    drop(staged_file);
+    stage.keep().map_err(|error| error.error)?;
+    let intent = Intent::Import(ImportIntent {
+        id: id.clone(),
+        existing,
+        stage: stage_name,
+        name: name.into(),
+        target: target.clone(),
+        fingerprint: expected.0,
+        size: expected.1,
+        media_type: validated.kind.into(),
+        width: validated.width,
+        height: validated.height,
+        tags: request.tags.clone(),
+        collections: request.collections.clone(),
+    });
+    operations::run(library, &intent, &staged_stamp)?;
+    Ok((status, id, target))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::Write, os::windows::fs::OpenOptionsExt, path::PathBuf, sync::atomic::AtomicBool,
+    };
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif")
+    }
+
+    #[test]
+    fn changing_source_is_not_false_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.gif");
+        fs::copy(fixture(), &path).unwrap();
+        let lib = Library::init(&dir.path().join("library")).unwrap();
+        let base =
+            identity::stream(&mut identity::open(&path).unwrap(), io::sink(), || Ok(())).unwrap();
+        let mut writer = fs::OpenOptions::new()
+            .append(true)
+            .share_mode(1 | 2)
+            .open(&path)
+            .unwrap();
+        writer.write_all(b"changed").unwrap();
+        let result = lib.import(ImportRequest {
+            sources: vec![path.clone().into()],
+            ..Default::default()
+        });
+        assert!(result.added.is_empty());
+        assert_eq!(result.failed[0].code, "access_denied");
+        drop(writer);
+        let mut file = identity::open(&path).unwrap();
+        let error = copy_to_stage(&mut file, &mut io::sink(), &ImportRequest::default(), &base)
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::SourceChanged);
+        assert_eq!(lib.info().unwrap().catalog_revision, 0);
+        assert_eq!(fs::read_dir(lib.root.join("media")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn disk_full_keeps_source() {
+        struct FullDisk;
+        impl Write for FullDisk {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.gif");
+        let bytes = fs::read(fixture()).unwrap();
+        fs::write(&source, &bytes).unwrap();
+        let mut file = identity::open(&source).unwrap();
+        let expected = identity::stream(&mut file, io::sink(), || Ok(())).unwrap();
+        let error = copy_to_stage(
+            &mut file,
+            &mut FullDisk,
+            &ImportRequest::default(),
+            &expected,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::NoSpace);
+        assert_eq!(fs::read(source).unwrap(), bytes);
+    }
+
+    #[test]
+    fn cancelled_batch_does_not_create_owned_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::init(dir.path()).unwrap();
+        let cancelled = AtomicBool::new(true);
+        let report = library.import(ImportRequest {
+            sources: vec![fixture().into()],
+            cancel: Some(&cancelled),
+            ..Default::default()
+        });
+        assert_eq!(report.failed[0].code, "cancelled");
+        assert_eq!(library.info().unwrap().catalog_revision, 0);
+        assert_eq!(fs::read_dir(dir.path().join("media")).unwrap().count(), 0);
+    }
+}

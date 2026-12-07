@@ -1,0 +1,264 @@
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::{Error, ErrorCode, ImportRequest, operations};
+
+#[path = "media-heif.rs"]
+mod heif;
+#[path = "media-wic.rs"]
+mod wic;
+
+pub(crate) struct Media {
+    pub kind: &'static str,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new(ErrorCode::InvalidMedia, message)
+}
+
+fn unavailable(message: impl Into<String>) -> Error {
+    Error::new(ErrorCode::DecoderUnavailable, message)
+}
+
+fn suffix(file: &mut File, expected: &[u8]) -> Result<(), Error> {
+    let mut bytes = vec![0; expected.len()];
+    let matches = file.seek(SeekFrom::End(-(expected.len() as i64))).is_ok()
+        && file.read_exact(&mut bytes).is_ok()
+        && bytes == expected;
+    if matches {
+        Ok(())
+    } else {
+        Err(invalid("The image footer is truncated or invalid"))
+    }
+}
+
+fn variable_int(data: &[u8]) -> Option<(usize, usize)> {
+    let width = data.first()?.leading_zeros() as usize + 1;
+    let bytes = data.get(..width)?;
+    if width > 4 {
+        return None;
+    }
+    let value = bytes[1..]
+        .iter()
+        .fold(usize::from(bytes[0] & (0xff >> width)), |value, byte| {
+            (value << 8) | usize::from(*byte)
+        });
+    Some((value, width))
+}
+
+fn is_webm(header: &[u8]) -> Option<bool> {
+    let (size, width) = variable_int(header.get(4..)?)?;
+    let mut elements = header.get(4 + width..4 + width + size)?;
+    while !elements.is_empty() {
+        let (_, id_width) = variable_int(elements)?;
+        let (size, width) = variable_int(elements.get(id_width..)?)?;
+        let data = elements.get(id_width + width..id_width + width + size)?;
+        if elements.get(..id_width)? == [0x42, 0x82] {
+            return Some(data == b"webm");
+        }
+        elements = elements.get(id_width + width + size..)?;
+    }
+    None
+}
+
+pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media, Error> {
+    request.check_cancel()?;
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut header = Vec::new();
+    (&mut file).take(8192).read_to_end(&mut header)?;
+    let kind = if header.starts_with(&[0xff, 0xd8, 0xff]) {
+        suffix(&mut file, &[0xff, 0xd9])?;
+        "jpeg"
+    } else if header.starts_with(b"\x89PNG\r\n\x1a\n") {
+        suffix(&mut file, b"\0\0\0\0IEND\xaeB\x60\x82")?;
+        "png"
+    } else if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
+        suffix(&mut file, &[0x3b])?;
+        "gif"
+    } else if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WEBP") {
+        let declared = u32::from_le_bytes(header[4..8].try_into().unwrap());
+        if u64::from(declared) + 8 != length {
+            return Err(invalid("The WebP RIFF length does not match the file"));
+        }
+        "webp"
+    } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return match is_webm(&header) {
+            Some(true) => video(path, "webm", request),
+            Some(false) => Err(Error::new(
+                ErrorCode::UnsupportedMedia,
+                "Matroska container is not WebM",
+            )),
+            None => Err(invalid("Invalid or truncated WebM header")),
+        };
+    } else if header.get(4..8) == Some(b"ftyp") {
+        let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let types = header
+            .get(8..size)
+            .filter(|types| types.len() >= 8 && types.len() % 4 == 0)
+            .ok_or_else(|| invalid("Invalid or truncated media file type box"))?;
+        let brands = || {
+            types
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != 1)
+                .map(|(_, brand)| brand)
+        };
+        if brands().any(|brand| matches!(brand, b"avif" | b"avis")) {
+            return Err(Error::new(
+                ErrorCode::UnsupportedMedia,
+                "AVIF is outside the supported formats",
+            ));
+        }
+        if brands().any(|brand| {
+            matches!(
+                brand,
+                b"heic"
+                    | b"heix"
+                    | b"hevc"
+                    | b"hevx"
+                    | b"heim"
+                    | b"heis"
+                    | b"hevm"
+                    | b"hevs"
+                    | b"mif1"
+                    | b"msf1"
+            )
+        }) {
+            drop(file);
+            return heif::decode(path, request);
+        }
+        if brands().any(|brand| {
+            matches!(
+                brand,
+                b"isom"
+                    | b"iso2"
+                    | b"iso3"
+                    | b"iso4"
+                    | b"iso5"
+                    | b"iso6"
+                    | b"iso7"
+                    | b"iso8"
+                    | b"mp41"
+                    | b"mp42"
+                    | b"avc1"
+                    | b"av01"
+                    | b"dash"
+                    | b"M4V "
+            )
+        }) {
+            return video(path, "mp4", request);
+        }
+        return Err(Error::new(
+            ErrorCode::UnsupportedMedia,
+            "Unsupported media file type brand",
+        ));
+    } else {
+        return Err(Error::new(
+            ErrorCode::UnsupportedMedia,
+            "Expected JPEG, PNG, GIF, WebP, HEIC/HEIF, MP4, or WebM content",
+        ));
+    };
+    drop(file);
+    wic::decode(path, kind, request)
+}
+
+fn video(path: &Path, kind: &'static str, request: &ImportRequest<'_>) -> Result<Media, Error> {
+    let default = std::env::current_exe()?.with_file_name("ffmpeg.exe");
+    let exe = request.ffmpeg.as_deref().unwrap_or(&default);
+    operations::require_windows_disk(exe)
+        .map_err(|_| unavailable("FFmpeg must be configured by absolute local executable path"))?;
+    operations::require_windows_disk(path)?;
+    if exe
+        .extension()
+        .is_none_or(|extension| !extension.eq_ignore_ascii_case("exe"))
+        || !exe.is_file()
+    {
+        return Err(unavailable(
+            "FFmpeg executable is required for MP4 and WebM",
+        ));
+    }
+    let mut command = Command::new(exe);
+    command
+        .current_dir(exe.parent().unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-xerror",
+            "-abort_on",
+            "empty_output_stream",
+            "-max_alloc",
+            "268435456",
+            "-protocol_whitelist",
+            "file",
+            "-err_detect",
+            "explode",
+            "-threads",
+            "2",
+        ]);
+    if kind == "mp4" {
+        command.args(["-f", "mov", "-enable_drefs", "0"]);
+    } else {
+        command.args(["-f", "matroska"]);
+    }
+    let mut child = command
+        .arg("-i")
+        .arg(path)
+        .args(["-map", "0:V", "-map", "0:a?", "-f", "null", "-"])
+        .spawn()
+        .map_err(|error| unavailable(format!("Could not start FFmpeg: {error}")))?;
+    let started = Instant::now();
+    loop {
+        let checked = request.check_cancel().and_then(|()| {
+            if started.elapsed() < Duration::from_secs(30 * 60) {
+                Ok(())
+            } else {
+                Err(invalid("FFmpeg validation exceeded 30 minutes"))
+            }
+        });
+        let result = checked.and_then(|()| child.try_wait().map_err(Into::into));
+        match result {
+            Ok(Some(exit)) if exit.success() => {
+                return Ok(Media {
+                    kind,
+                    width: None,
+                    height: None,
+                });
+            }
+            Ok(Some(exit)) => {
+                return Err(invalid(format!(
+                    "FFmpeg could not decode all video/audio streams ({exit})"
+                )));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(25)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+    }
+}
+
+fn pixel_limit(width: u32, height: u32) -> Result<(), Error> {
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 128_000_000 {
+        Err(invalid("Media frame is empty or exceeds 128 megapixels"))
+    } else {
+        Ok(())
+    }
+}

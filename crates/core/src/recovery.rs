@@ -81,6 +81,7 @@ pub(super) fn recover(source: &Path, destination: &Path) -> Result<LibraryInfo, 
     let copy = Library {
         root: stage.path().to_path_buf(),
         id: original.id,
+        writable: false,
     };
     copy_file(&mut catalog, &copy.root.join(db::CATALOG))?;
     if let Some(journal) = &mut journal {
@@ -112,8 +113,11 @@ pub(super) fn recover(source: &Path, destination: &Path) -> Result<LibraryInfo, 
     Ok(info)
 }
 
-fn valid_destination_name(name: &str) -> bool {
-    if name.ends_with([' ', '.'])
+pub(crate) fn valid_destination_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.eq_ignore_ascii_case("CONIN$")
+        || name.eq_ignore_ascii_case("CONOUT$")
+        || name.ends_with([' ', '.'])
         || name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
         || name.bytes().any(|byte| byte < b' ')
     {
@@ -240,7 +244,7 @@ fn copy_tree(source: &Path, destination: &Path, depth: usize) -> Result<(), Erro
     Ok(())
 }
 
-fn publish(stage: &Path, destination: &Path) -> Result<(), Error> {
+pub(crate) fn publish(stage: &Path, destination: &Path) -> Result<(), Error> {
     let wide = |path: &Path| {
         path.as_os_str()
             .encode_wide()

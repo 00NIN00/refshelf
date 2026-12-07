@@ -52,7 +52,7 @@ fn library_commands_return_clean_json() {
     let check = result(cli("check", &path));
     assert_eq!(init, info);
     assert_eq!(init["api_version"], 1);
-    assert_eq!(init["schema_version"], 1);
+    assert_eq!(init["schema_version"], 2);
     assert_eq!(init["format_version"], 1);
     assert_eq!(init["library_id"].as_str().unwrap().len(), 32);
     assert_eq!(check["library_id"], init["library_id"]);
@@ -249,7 +249,7 @@ fn recovery_rejects_clean_invalid_or_incompatible_catalogs() {
     let destination = area.path().join("new");
     for (name, sql, exit, code) in [
         ("clean", "", 9, "no_recovery_needed"),
-        ("newer", "PRAGMA user_version=2;", 4, "newer_schema"),
+        ("newer", "PRAGMA user_version=3;", 4, "newer_schema"),
         ("foreign", "PRAGMA application_id=1;", 5, "invalid_catalog"),
         (
             "wrong-id",
@@ -424,4 +424,39 @@ fn recovery_rejects_unusable_destination_names() {
     assert_eq!(fs::read(existing.join("keep.txt")).unwrap(), b"keep");
     assert_eq!(fs::read_dir(area.path()).unwrap().count(), 2);
     error(cli("check", &source), 9, "recovery_required");
+}
+
+#[cfg(windows)]
+#[test]
+fn import_publishes_original_and_skips_duplicate() {
+    let area = tempfile::tempdir().unwrap();
+    let library = area.path().join("Библиотека");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif");
+    let info = result(cli("init", &library));
+    assert_eq!(info["format_version"], 1);
+
+    let report = result(
+        Command::new(env!("CARGO_BIN_EXE_refshelf"))
+            .arg("import")
+            .arg(&library)
+            .arg(&source)
+            .arg(&source)
+            .arg("--json")
+            .output()
+            .unwrap(),
+    );
+    let id = report["added"][0]["id"].as_str().unwrap();
+    assert_eq!(report["duplicate"][0]["id"], id);
+    let item = result(
+        Command::new(env!("CARGO_BIN_EXE_refshelf"))
+            .args(["item", "info"])
+            .arg(&library)
+            .arg(id)
+            .arg("--json")
+            .output()
+            .unwrap(),
+    );
+    let own = library.join(item["own_path"].as_str().unwrap());
+    assert_eq!(fs::read(own).unwrap(), fs::read(&source).unwrap());
+    assert_eq!(result(cli("info", &library))["schema_version"], 2);
 }

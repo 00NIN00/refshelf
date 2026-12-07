@@ -12,7 +12,7 @@ use crate::{Error, ErrorCode, db};
 
 #[cfg(windows)]
 #[path = "recovery.rs"]
-mod recovery;
+pub(crate) mod recovery;
 
 pub const API_VERSION: u32 = 1;
 pub const FORMAT_VERSION: u32 = 1;
@@ -20,8 +20,9 @@ const MANIFEST: &str = "library.json";
 
 #[derive(Debug)]
 pub struct Library {
-    root: PathBuf,
-    id: String,
+    pub(crate) root: PathBuf,
+    pub(crate) id: String,
+    pub(crate) writable: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,11 +43,18 @@ struct Manifest {
 
 impl Library {
     pub fn init(path: &Path) -> Result<Self, Error> {
-        let (library, manifest) = Self::prepare_init(path)?;
+        Self::init_with_migrations(path, db::MIGRATIONS)
+    }
+
+    pub(crate) fn init_with_migrations(path: &Path, migrations: &[&str]) -> Result<Self, Error> {
+        let (library, manifest) = Self::prepare_init(path, migrations)?;
         library.publish_manifest(manifest)
     }
 
-    fn prepare_init(path: &Path) -> Result<(Self, tempfile::NamedTempFile), Error> {
+    fn prepare_init(
+        path: &Path,
+        migrations: &[&str],
+    ) -> Result<(Self, tempfile::NamedTempFile), Error> {
         if let Err(error) = fs::create_dir(path)
             && error.kind() != io::ErrorKind::AlreadyExists
         {
@@ -64,7 +72,7 @@ impl Library {
         let staging = root.join("staging");
         fs::create_dir(&staging)?;
         let database = tempfile::NamedTempFile::new_in(&staging)?;
-        let id = db::init(database.path())?;
+        let id = db::init(database.path(), migrations)?;
         database.as_file().sync_all()?;
         let mut metadata = tempfile::NamedTempFile::new_in(&staging)?;
         let manifest = Manifest {
@@ -85,7 +93,14 @@ impl Library {
             .persist_noclobber(root.join(db::CATALOG))
             .map_err(|error| error.error)?;
 
-        Ok((Self { root, id }, metadata))
+        Ok((
+            Self {
+                root,
+                id,
+                writable: true,
+            },
+            metadata,
+        ))
     }
 
     fn publish_manifest(self, manifest: tempfile::NamedTempFile) -> Result<Self, Error> {
@@ -103,12 +118,15 @@ impl Library {
     }
 
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let library = Self::from_manifest(path)?;
+        let mut library = Self::from_manifest(path)?;
         let day = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| Error::new(ErrorCode::Storage, error.to_string()))?
             .as_secs()
             / 86_400;
+        library.writable = true;
+        #[cfg(windows)]
+        crate::operations::recover_on_open(&library)?;
         db::prepare(&library.root, &library.id, db::MIGRATIONS, day)?;
         Ok(library)
     }
@@ -178,7 +196,11 @@ impl Library {
         {
             return Err(Error::new(ErrorCode::InvalidCatalog, "Invalid library ID"));
         }
-        Ok(Self { root, id })
+        Ok(Self {
+            root,
+            id,
+            writable: false,
+        })
     }
 
     pub fn info(&self) -> Result<LibraryInfo, Error> {
@@ -244,7 +266,7 @@ mod tests {
     fn manifest_collision_preserves_data_and_reports_partial_init() {
         let area = tempfile::tempdir().unwrap();
         let root = area.path().join("first");
-        let (library, manifest) = Library::prepare_init(&root).unwrap();
+        let (library, manifest) = Library::prepare_init(&root, db::MIGRATIONS).unwrap();
         let external_manifest = root.join(MANIFEST);
         fs::write(&external_manifest, b"external data").unwrap();
         let catalog = root.join(db::CATALOG);

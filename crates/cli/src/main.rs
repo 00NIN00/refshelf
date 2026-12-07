@@ -7,9 +7,10 @@ use std::{
 };
 
 use refshelf_core::{Error, Library};
+mod items;
 use serde_json::json;
 
-const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]";
+const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]";
 
 fn main() -> ExitCode {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -20,6 +21,11 @@ fn main() -> ExitCode {
     if args.len() == 1 && args[0] == "--help" && !json {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
+    }
+    match args.as_slice() {
+        [group, tail @ ..] if group == "import" => return items::import(tail, json),
+        [group, tail @ ..] if group == "item" => return items::item(tail, json),
+        _ => {}
     }
     let [group, action, paths @ ..] = args.as_slice() else {
         return failure(json, 2, "usage", USAGE);

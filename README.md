@@ -1,10 +1,10 @@
 # RefShelf
 
-A local media library for collecting, tagging, finding and reusing images, GIFs and video. **Current status: interactive HTML prototype and P02 library CLI.**
+A local media library for collecting, tagging, finding and reusing images, GIFs and video. **Current status: interactive HTML prototype and Windows CLI for local import and rename.**
 
-Этап P02 добавляет независимое Rust-ядро, библиотеку SQLite и команды `refshelf library init/info/check/recover`. Продуктовые решения находятся в [контексте проекта](outputs/PRODUCT.md), оформление — в [описании дизайна](work/DESIGN.md).
+Rust-ядро и SQLite поддерживают создание, проверку и восстановление библиотеки. CLI P03 импортирует оригиналы, пропускает дубли, читает карточки и переименовывает основные файлы. Продуктовые решения находятся в [контексте проекта](outputs/PRODUCT.md), оформление — в [описании дизайна](work/DESIGN.md).
 
-Для будущей разработки подготовлены [техническое задание](SPEC.md), [словарь](CONTEXT.md) и [отчёт проверки](docs/REVIEW-2026-11-27.md). Исходные восемь вопросов согласованы; в первую версию входит HEIC/HEIF. Реальные системные функции, декодеры и нагрузочные характеристики ещё предстоит реализовать/проверить. Desktop-разработка требует отдельной команды.
+Для будущей разработки подготовлены [техническое задание](SPEC.md), [словарь](CONTEXT.md) и [отчёт проверки](docs/REVIEW-2026-11-27.md). Исходные восемь вопросов согласованы; в первую версию входит HEIC/HEIF. Проверки импорта используют закреплённые декодеры на Windows. Упаковка декодеров, обмен с приложениями и нагрузочные проверки запланированы на следующих этапах. Desktop-разработка требует отдельной команды.
 
 [План, модели и твои проверки](docs/superpowers/plans/2026-11-30-refshelf.md) · [Состояние и следующий шаг](docs/STATUS.md) · [GitHub и задачи](docs/GITHUB.md) · [Участие](CONTRIBUTING.md) · [Релизы](docs/RELEASES.md)
 
@@ -19,9 +19,17 @@ $refshelf = '.\target\debug\refshelf.exe'
 & $refshelf library init $demo --json
 & $refshelf library info $demo
 & $refshelf library check $demo --json
+$import = & $refshelf import $demo work/assets/orbit.gif work/assets/orbit.gif --json | ConvertFrom-Json
+$id = $import.added[0].id
+& $refshelf item rename $demo $id 'Референс 🦉' --json
+& $refshelf item info $demo $id --json
 ```
 
-`info` и `check` читают библиотеку без изменения файлов и снимков. При `recovery_required` закройте клиенты и выполните `refshelf library recover <source> <new-destination> --json` на Windows. Откат выполняется в новой проверенной копии библиотеки. [Формат библиотеки, JSON и коды ошибок](docs/API.md). Проверки Rust:
+`info` и `check` читают библиотеку без изменения файлов и снимков. При `recovery_required` закройте клиенты и выполните `refshelf library recover <source> <new-destination> --json` на Windows. Откат выполняется в новой проверенной копии библиотеки. [Формат библиотеки, JSON и коды ошибок](docs/API.md).
+
+JPEG/JFIF, PNG, GIF и WebP используют декодеры WIC. Для HEIC/HEIF укажите `--heif-directory` с доверенными DLL, для MP4/WebM укажите `--ffmpeg` с абсолютным путём к доверенному exe. CLI также ищет эти зависимости рядом со своим exe. [Матрица форматов и проверок](docs/API.md#проверка-медиа-на-windows).
+
+Проверки Rust:
 
 ```powershell
 cargo fmt --all --check
@@ -75,7 +83,7 @@ npm run verify
 
 ## Ограничения
 
-В HTML-прототипе импортированные файлы временные и исчезают после перезагрузки страницы. CLI P02 создаёт и проверяет каталог SQLite. Импорт медиа, синхронизация папок, системное копирование и desktop-приложение относятся к дальнейшим этапам.
+В HTML-прототипе импортированные файлы временные и исчезают после перезагрузки страницы. CLI хранит оригиналы в папке библиотеки. Редактирование тегов и коллекций, поиск, синхронизация папок, системное копирование и desktop-приложение относятся к следующим этапам.
 
 Нагрузочные каталоги запланированы как виртуальные карточки в RAM; реальные операции — на небольшом наборе. Массовое создание 100 000 физических файлов исключено.
 

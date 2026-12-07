@@ -75,7 +75,11 @@ fn open_newer_schema_is_read_only_error() {
 fn failed_migration_keeps_backup() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path();
-    let id = Library::init(root).unwrap().info().unwrap().library_id;
+    let id = Library::init_with_migrations(root, &[])
+        .unwrap()
+        .info()
+        .unwrap()
+        .library_id;
     let connection = catalog(root);
     connection
         .execute_batch("UPDATE library SET revision = 7")
@@ -131,7 +135,11 @@ fn failed_migration_keeps_backup() {
 fn daily_snapshots_require_changes_and_keep_ten() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path();
-    let id = Library::init(root).unwrap().info().unwrap().library_id;
+    let id = Library::init_with_migrations(root, &[])
+        .unwrap()
+        .info()
+        .unwrap()
+        .library_id;
     let store = root.join("backups");
     let daily = || {
         let mut files: Vec<_> = fs::read_dir(&store)
@@ -257,12 +265,28 @@ fn info_has_default_settings_and_zero_revision() {
 fn successful_migration_retains_pre_migration_snapshot() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path();
-    let id = Library::init(root).unwrap().info().unwrap().library_id;
-    db::prepare(root, &id, &["ALTER TABLE cards ADD COLUMN remark TEXT"], 20).unwrap();
+    let id = Library::init_with_migrations(root, &[])
+        .unwrap()
+        .info()
+        .unwrap()
+        .library_id;
+    catalog(root).execute_batch("INSERT INTO cards(id, name, state, note, favorite) VALUES ('old', 'Original', 'archived', 'keep', 1)").unwrap();
+    let migrated = Library::open(root).unwrap().info().unwrap();
+    assert_eq!(migrated.library_id, id);
 
     let live = catalog(root);
     assert_eq!(db::version(&live).unwrap(), 2);
-    live.prepare("SELECT remark FROM cards").unwrap();
+    let fields = |connection: &Connection| {
+        connection
+            .query_row(
+                "SELECT note, favorite FROM cards WHERE id='old'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(fields(&live), ("keep".into(), 1));
+    live.prepare("SELECT external_path FROM cards").unwrap();
     db::check(&live).unwrap();
 
     let path = fs::read_dir(root.join("backups"))
@@ -273,7 +297,8 @@ fn successful_migration_retains_pre_migration_snapshot() {
         .path();
     let copy = Connection::open(path).unwrap();
     assert_eq!(db::version(&copy).unwrap(), 1);
-    assert!(copy.prepare("SELECT remark FROM cards").is_err());
+    assert!(copy.prepare("SELECT external_path FROM cards").is_err());
+    assert_eq!(fields(&copy), fields(&live));
     db::check(&copy).unwrap();
 }
 
@@ -312,11 +337,11 @@ fn invalid_latest_snapshot_does_not_block_replacement_on_a_later_day() {
     connection
         .execute_batch("UPDATE library SET revision=1")
         .unwrap();
-    db::prepare(root, &id, &[], today - 2).unwrap();
+    db::prepare(root, &id, db::MIGRATIONS, today - 2).unwrap();
     connection
         .execute_batch("UPDATE library SET revision=2")
         .unwrap();
-    db::prepare(root, &id, &[], today - 1).unwrap();
+    db::prepare(root, &id, db::MIGRATIONS, today - 1).unwrap();
     drop(connection);
 
     let backups = root.join("backups");
@@ -354,7 +379,7 @@ fn invalid_latest_snapshot_does_not_block_replacement_on_a_later_day() {
     drop(broken);
     let broken_bytes = fs::read(&broken_path).unwrap();
 
-    let collision = db::prepare(root, &id, &[], today - 1).unwrap_err();
+    let collision = db::prepare(root, &id, db::MIGRATIONS, today - 1).unwrap_err();
     assert_eq!(collision.code().as_str(), "backup_failed");
     assert!(collision.to_string().contains(&old_name));
     assert_eq!(fs::read(&broken_path).unwrap(), broken_bytes);
