@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 refshelf-core = { path = "../core" }
 serde_json.workspace = true
+serde.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_System_Console"] }

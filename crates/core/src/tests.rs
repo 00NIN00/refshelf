@@ -275,7 +275,7 @@ fn successful_migration_retains_pre_migration_snapshot() {
     assert_eq!(migrated.library_id, id);
 
     let live = catalog(root);
-    assert_eq!(db::version(&live).unwrap(), 2);
+    assert_eq!(db::version(&live).unwrap(), 3);
     let fields = |connection: &Connection| {
         connection
             .query_row(

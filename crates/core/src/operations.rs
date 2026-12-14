@@ -205,31 +205,7 @@ fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn require_assignments(
-    connection: &Connection,
-    tags: &[String],
-    collections: &[String],
-) -> Result<(), Error> {
-    for (sql, ids) in [
-        ("SELECT EXISTS(SELECT 1 FROM tags WHERE id=?1)", tags),
-        (
-            "SELECT EXISTS(SELECT 1 FROM manual_collections WHERE id=?1)",
-            collections,
-        ),
-    ] {
-        let mut statement = connection.prepare(sql)?;
-        for id in ids {
-            let exists: bool = statement.query_row([id], |row| row.get(0))?;
-            if !exists {
-                return Err(Error::new(
-                    ErrorCode::InvalidAssignment,
-                    format!("Unknown assignment ID: {id}"),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
+pub(crate) use crate::catalog::require_assignments;
 
 fn apply_import(transaction: &Transaction<'_>, change: &ImportIntent) -> Result<(), Error> {
     let size =

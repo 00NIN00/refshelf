@@ -7,6 +7,7 @@ use std::{
 };
 
 use refshelf_core::{Error, Library};
+mod catalog;
 mod items;
 use serde_json::json;
 
@@ -19,8 +20,17 @@ fn main() -> ExitCode {
         args.pop();
     }
     if args.len() == 1 && args[0] == "--help" && !json {
-        println!("{USAGE}");
+        println!("{USAGE}\n{}", catalog::USAGE);
         return ExitCode::SUCCESS;
+    }
+    if let Some(group) = args.first().and_then(|arg| arg.to_str())
+        && (matches!(group, "tag" | "collection" | "smart" | "search")
+            || (group == "item"
+                && args
+                    .get(1)
+                    .is_some_and(|action| action == "edit" || action == "assign")))
+    {
+        return catalog::command(group, &args[1..], json);
     }
     match args.as_slice() {
         [group, tail @ ..] if group == "import" => return items::import(tail, json),
