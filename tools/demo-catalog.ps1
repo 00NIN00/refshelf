@@ -12,6 +12,21 @@ $oldInputEncoding = [Console]::InputEncoding
 [Console]::OutputEncoding = $utf8
 [Console]::InputEncoding = $utf8
 
+function Assert-PlainPath([string]$Path) {
+    $part = [IO.DirectoryInfo]([IO.Path]::GetFullPath($Path))
+    while ($null -ne $part) {
+        $entry = $null
+        try { $entry = Get-Item -LiteralPath $part.FullName -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { }
+        if ($entry -and ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Demo path contains a reparse point: $($part.FullName)"
+        }
+        if ($part.FullName -eq $repo) { return }
+        $part = $part.Parent
+    }
+    throw 'Demo path must belong to this worktree'
+}
+
 function Save-Json($Name, $Value) {
     $path = Join-Path $DemoPath $Name
     [IO.File]::WriteAllText($path, ($Value | ConvertTo-Json -Depth 20), $utf8)
@@ -62,9 +77,11 @@ function Toggle-ForestBlue {
 
 try {
     if (!$DemoPath) {
+        Assert-PlainPath $base
         New-Item -ItemType Directory -Path $base -Force | Out-Null
         $DemoPath = Join-Path $base ('catalog-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
         New-Item -ItemType Directory -Path $DemoPath | Out-Null
+        Assert-PlainPath $DemoPath
         $binary = Join-Path $repo 'target/debug/refshelf.exe'
         if (!(Test-Path -LiteralPath $binary)) { throw 'Сначала разработчик должен собрать CLI: cargo build --locked -p refshelf' }
         Copy-Item -LiteralPath $binary -Destination (Join-Path $DemoPath 'refshelf.exe')
@@ -119,6 +136,7 @@ try {
         if (!$DemoPath.StartsWith($base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Демонстрация открывает только собственные каталоги внутри .local/g2'
         }
+        Assert-PlainPath $DemoPath
         $script:state = Get-Content -LiteralPath (Join-Path $DemoPath 'demo.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $script:exe = Join-Path $DemoPath 'refshelf.exe'
         $script:library = Join-Path $DemoPath 'library'

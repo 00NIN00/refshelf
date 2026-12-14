@@ -584,3 +584,65 @@ fn legacy_unicode_collision_rolls_back_without_losing_ids_or_links() {
         1
     );
 }
+
+#[test]
+fn changed_cursor_revision_precedes_deleted_tag_and_collection_references() {
+    for tag_filter in [true, false] {
+        let (_area, lib, tags, collection) = fixture();
+        let query = if tag_filter {
+            QuerySpec {
+                include: vec![tags[0].clone()],
+                ..Default::default()
+            }
+        } else {
+            QuerySpec {
+                collection: Some(collection.clone()),
+                ..Default::default()
+            }
+        };
+        let first = Page {
+            limit: 1,
+            ..Default::default()
+        };
+        let next = lib.search(&query, &first).unwrap().next_page.unwrap();
+        assert!(lib.search(&query, &next).is_ok());
+        lib.edit_item("c0", Some("Revision changed"), None).unwrap();
+        assert_eq!(
+            lib.search(&query, &next).unwrap_err().code(),
+            ErrorCode::StalePage
+        );
+        let next = lib.search(&query, &first).unwrap().next_page.unwrap();
+        if tag_filter {
+            lib.delete_tag(&tags[0]).unwrap();
+        } else {
+            lib.delete_collection(&collection).unwrap();
+        }
+        assert_eq!(
+            lib.search(&query, &next).unwrap_err().code(),
+            ErrorCode::StalePage
+        );
+        assert_eq!(
+            lib.search(&query, &first).unwrap_err().code(),
+            ErrorCode::InvalidAssignment
+        );
+
+        let mut foreign_query = query.clone();
+        foreign_query.favorite = true;
+        assert_eq!(
+            lib.search(&foreign_query, &next).unwrap_err().code(),
+            ErrorCode::InvalidQuery
+        );
+        let other_area = tempfile::tempdir().unwrap();
+        let other = Library::init(other_area.path()).unwrap();
+        assert_eq!(
+            other.search(&query, &next).unwrap_err().code(),
+            ErrorCode::InvalidQuery
+        );
+        let mut malformed = next.clone();
+        malformed.cursor.as_mut().unwrap().after.clear();
+        assert_eq!(
+            lib.search(&query, &malformed).unwrap_err().code(),
+            ErrorCode::InvalidQuery
+        );
+    }
+}

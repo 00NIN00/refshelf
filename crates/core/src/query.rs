@@ -131,7 +131,6 @@ pub(crate) fn search(
     query: &QuerySpec,
     page: &Page,
 ) -> Result<SearchResult, Error> {
-    validate(connection, query)?;
     if !(1..=500).contains(&page.limit) {
         return Err(invalid("Page limit must be between 1 and 500"));
     }
@@ -153,6 +152,7 @@ pub(crate) fn search(
             ));
         }
     }
+    validate(connection, query)?;
     connection.create_scalar_function(
         "rfs_fold",
         1,

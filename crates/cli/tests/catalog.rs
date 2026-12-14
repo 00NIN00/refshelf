@@ -169,3 +169,63 @@ fn catalog_cli_commands_json_text_and_errors() {
     ok(command(&root, "smart", "delete", &[sid]));
     assert_eq!(ok(command(&root, "smart", "list", &[])), json!([]));
 }
+
+#[cfg(windows)]
+#[test]
+fn demo_helper_rejects_junctions_before_reading_or_writing_outside_worktree() {
+    for component in [".local", ".local/g2", ".local/g2/linked-demo"] {
+        let area = tempfile::tempdir().unwrap();
+        let root = area.path().join("worktree");
+        let tools = root.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        let helper = tools.join("demo-catalog.ps1");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/demo-catalog.ps1"),
+            &helper,
+        )
+        .unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let sentinel = outside.path().join("sentinel.txt");
+        let demo_json = outside.path().join("demo.json");
+        fs::write(&sentinel, b"outside data must stay unchanged").unwrap();
+        fs::write(
+            &demo_json,
+            b"not JSON: the helper must refuse before reading this",
+        )
+        .unwrap();
+        let link = root.join(component.replace('/', "\\"));
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let junction = Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+        let mut command = Command::new("powershell.exe");
+        command
+            .args(["-NoProfile", "-File"])
+            .arg(&helper)
+            .arg("-PrepareOnly");
+        if component.ends_with("linked-demo") {
+            command.arg("-DemoPath").arg(&link);
+        }
+        let output = command.output().unwrap();
+        // Remove only the junction itself; inspect its target independently below.
+        fs::remove_dir(&link).unwrap();
+        assert!(!output.status.success(), "accepted junction at {component}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Demo path contains a reparse point"),
+            "{output:?}"
+        );
+        assert_eq!(
+            fs::read(&sentinel).unwrap(),
+            b"outside data must stay unchanged"
+        );
+        assert_eq!(
+            fs::read(&demo_json).unwrap(),
+            b"not JSON: the helper must refuse before reading this"
+        );
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 2);
+    }
+}
