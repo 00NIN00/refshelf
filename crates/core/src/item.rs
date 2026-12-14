@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
-use crate::{Error, ErrorCode, Library, db};
+use crate::{Error, ErrorCode, Library};
 
 #[derive(Debug, Serialize)]
 pub struct ItemInfo {
@@ -30,26 +30,7 @@ impl Library {
     }
 
     pub fn item_info(&self, id: &str) -> Result<ItemInfo, Error> {
-        let mut connection = db::read(&self.root)?;
-        let transaction = connection.transaction()?;
-        if db::validate(&transaction, &self.id, db::MIGRATIONS)? != db::SCHEMA_VERSION {
-            return Err(Error::new(
-                ErrorCode::UnsupportedSchema,
-                "Open the library for migration before reading items",
-            ));
-        }
-        let pending: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pending_file_operation)",
-            [],
-            |row| row.get(0),
-        )?;
-        if pending {
-            return Err(Error::new(
-                ErrorCode::FileOperationPending,
-                "Open the library for writing to reconcile an unfinished file operation",
-            ));
-        }
-        read(&transaction, id)
+        self.catalog_read(|tx| read(tx, id))
     }
 }
 

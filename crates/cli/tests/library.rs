@@ -52,7 +52,7 @@ fn library_commands_return_clean_json() {
     let check = result(cli("check", &path));
     assert_eq!(init, info);
     assert_eq!(init["api_version"], 1);
-    assert_eq!(init["schema_version"], 2);
+    assert_eq!(init["schema_version"], 3);
     assert_eq!(init["format_version"], 1);
     assert_eq!(init["library_id"].as_str().unwrap().len(), 32);
     assert_eq!(check["library_id"], init["library_id"]);
@@ -192,6 +192,29 @@ fn cli_recovers_committed_catalog_and_media_in_a_new_folder() {
         [relative_path],
     ).unwrap();
     drop(connection);
+    let lib = refshelf_core::Library::open(&original).unwrap();
+    let tag = lib.create_tag("Recovery tag").unwrap();
+    let collection = lib.create_collection("Recovery collection").unwrap();
+    lib.update_assignments(
+        &["card".into()],
+        &refshelf_core::AssignmentPatch {
+            add_tags: vec![tag.id.clone()],
+            add_collections: vec![collection.id.clone()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let smart = lib
+        .create_smart_collection(
+            "Recovery smart",
+            &refshelf_core::QuerySpec {
+                include: vec![tag.id.clone()],
+                collection: Some(collection.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let revision = lib.info().unwrap().catalog_revision;
     let committed = fs::read(&database).unwrap();
     crash_writer(&database);
     uppercase_entry(&original, "catalog.sqlite-journal");
@@ -210,7 +233,21 @@ fn cli_recovers_committed_catalog_and_media_in_a_new_folder() {
     assert_eq!(info["recovery"], "rolled_back");
     assert_eq!(info["integrity"], "ok");
     assert_eq!(info["library_id"], id);
-    assert_eq!(info["catalog_revision"], 7);
+    assert_eq!(info["catalog_revision"], revision);
+    let restored = refshelf_core::Library::open_read_only(&recovered).unwrap();
+    assert_eq!(restored.item_info("card").unwrap().tags, vec![tag.id]);
+    assert_eq!(
+        restored.item_info("card").unwrap().collections,
+        vec![collection.id]
+    );
+    assert_eq!(restored.smart_collections().unwrap()[0].query, smart.query);
+    assert_eq!(
+        restored
+            .search_smart_collection(&smart.id, &refshelf_core::Page::default())
+            .unwrap()
+            .total,
+        1
+    );
     assert_eq!(result(cli("check", &recovered))["library_id"], id);
     assert_eq!(
         fs::read(recovered.join("catalog.sqlite")).unwrap(),
@@ -249,7 +286,7 @@ fn recovery_rejects_clean_invalid_or_incompatible_catalogs() {
     let destination = area.path().join("new");
     for (name, sql, exit, code) in [
         ("clean", "", 9, "no_recovery_needed"),
-        ("newer", "PRAGMA user_version=3;", 4, "newer_schema"),
+        ("newer", "PRAGMA user_version=999;", 4, "newer_schema"),
         ("foreign", "PRAGMA application_id=1;", 5, "invalid_catalog"),
         (
             "wrong-id",
@@ -458,5 +495,5 @@ fn import_publishes_original_and_skips_duplicate() {
     );
     let own = library.join(item["own_path"].as_str().unwrap());
     assert_eq!(fs::read(own).unwrap(), fs::read(&source).unwrap());
-    assert_eq!(result(cli("info", &library))["schema_version"], 2);
+    assert_eq!(result(cli("info", &library))["schema_version"], 3);
 }
