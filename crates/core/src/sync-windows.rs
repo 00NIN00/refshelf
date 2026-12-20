@@ -11,6 +11,13 @@ use std::{
     sync::atomic::Ordering,
 };
 
+struct OwnedReturn {
+    id: String,
+    relative: String,
+    original_fingerprint: Option<String>,
+    current_fingerprint: Option<String>,
+    external_path: Option<String>,
+}
 fn failure(report: &mut UpdateReport, source: &str, path: &Path, error: Error) {
     report.failures.push(UpdateFailure {
         source_id: source.into(),
@@ -180,12 +187,27 @@ impl Library {
         let before = tx.total_changes();
         // Restoring an owned file uses only its recorded path, never a scan of
         // the library's service directories.
-        let owned_returns: Vec<(String, String, String)> = {
-            let mut s=tx.prepare("SELECT id,last_own_path,coalesce(archived_fingerprint,fingerprint) FROM cards WHERE own_path IS NULL AND last_own_path IS NOT NULL AND coalesce(archived_fingerprint,fingerprint) IS NOT NULL")?;
-            s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<Result<_, _>>()?
+        let owned_returns: Vec<OwnedReturn> = {
+            let mut s=tx.prepare("SELECT id,last_own_path,last_own_fingerprint,fingerprint,external_path FROM cards WHERE own_path IS NULL AND last_own_path IS NOT NULL")?;
+            s.query_map([], |r| {
+                Ok(OwnedReturn {
+                    id: r.get(0)?,
+                    relative: r.get(1)?,
+                    original_fingerprint: r.get(2)?,
+                    current_fingerprint: r.get(3)?,
+                    external_path: r.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?
         };
-        for (id, relative, fingerprint) in owned_returns {
+        for OwnedReturn {
+            id,
+            relative,
+            original_fingerprint,
+            current_fingerprint,
+            external_path,
+        } in owned_returns
+        {
             if cancelled(&request) {
                 failure(
                     &mut report,
@@ -209,6 +231,10 @@ impl Library {
                 Ok(file) => file,
                 Err(_) => continue,
             };
+            let Some(fingerprint) = original_fingerprint else {
+                report.warnings.push(UpdateFailure {source_id:String::new(),path:path.to_string_lossy().into_owned(),code:"owned_restore_unverified",message:format!("Card {id}: original fingerprint is unavailable; preserve the file and card for manual review")});
+                continue;
+            };
             let expected = identity::stamp(&file)?;
             let (actual, size) = identity::stream(&mut file, io::sink(), || {
                 if cancelled(&request) {
@@ -224,6 +250,10 @@ impl Library {
                     code: "owned_restore_conflict",
                     message: format!("Known owned path for card {id} contains different bytes"),
                 });
+                continue;
+            }
+            if current_fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                report.warnings.push(UpdateFailure {source_id:String::new(),path:path.to_string_lossy().into_owned(),code:"owned_restore_diverged",message:format!("Card {id} now has different content at {}; its historical own file was not merged",external_path.as_deref().unwrap_or("an unavailable path"))});
                 continue;
             }
             let media = match media::validate(
@@ -242,7 +272,7 @@ impl Library {
                 }
             };
             identity::unchanged(&path, &file, &expected)?;
-            tx.execute("UPDATE cards SET own_path=?2,last_own_path=NULL,external_path=NULL,state='available',state_reason=NULL,archived_fingerprint=NULL,fingerprint=?3,byte_size=?4,media_type=?5,width=?6,height=?7 WHERE id=?1 AND own_path IS NULL",params![id,relative,fingerprint,size as i64,media.kind,media.width,media.height])?;
+            tx.execute("UPDATE cards SET own_path=?2,last_own_path=NULL,last_own_fingerprint=NULL,external_path=NULL,state='available',state_reason=NULL,archived_fingerprint=NULL,fingerprint=?3,byte_size=?4,media_type=?5,width=?6,height=?7 WHERE id=?1 AND own_path IS NULL",params![id,relative,fingerprint,size as i64,media.kind,media.width,media.height])?;
             tx.execute("DELETE FROM source_files WHERE card_id=?1", [&id])?;
             let notice = catalog::new_id(&tx)?;
             tx.execute(

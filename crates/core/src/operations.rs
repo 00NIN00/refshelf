@@ -307,7 +307,7 @@ fn apply_import(transaction: &Transaction<'_>, change: &ImportIntent) -> Result<
         transaction.execute(
             "UPDATE cards SET own_path=?2, fingerprint=?3, byte_size=?4, media_type=?5,
                 width=?6, height=?7, original_name=coalesce(original_name, ?8), state='available',
-                external_path=NULL, archived_fingerprint=NULL, last_own_path=NULL, state_reason=NULL, modified_at=CURRENT_TIMESTAMP
+                external_path=NULL, archived_fingerprint=NULL, last_own_path=NULL, last_own_fingerprint=NULL, state_reason=NULL, modified_at=CURRENT_TIMESTAMP
              WHERE id=?1 AND own_path IS NULL AND (fingerprint=?3 OR archived_fingerprint=?3)",
             fields,
         )?
@@ -413,7 +413,7 @@ pub(crate) fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(),
                 return Err(pending("Trash operation has no durable recycle receipt"));
             }
             let changed = if change.owned {
-                transaction.execute("UPDATE cards SET last_own_path=own_path,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3",params![change.id,change.original,change.fingerprint])?
+                transaction.execute("UPDATE cards SET last_own_path=own_path,last_own_fingerprint=?3,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3",params![change.id,change.original,change.fingerprint])?
             } else {
                 transaction.execute("UPDATE cards SET state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND external_path=?2 AND own_path IS NULL AND fingerprint=?3",params![change.id,change.original,change.fingerprint])?
             };
@@ -469,9 +469,15 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
     drop(connection);
     if let Intent::Trash(change) = &intent {
         if change.receipt.as_deref().is_none_or(str::is_empty) {
-            return Err(pending(
-                "Recycle outcome is ambiguous; preserve the catalog and both file locations",
-            ));
+            let original = if change.owned {
+                library.root.join(&change.original).display().to_string()
+            } else {
+                change.original.clone()
+            };
+            let receipt = change.observed_receipt.as_deref().unwrap_or("unknown");
+            return Err(pending(format!(
+                "Recycle outcome is ambiguous; preserve the catalog and files. Original path: {original}; observed recycle path: {receipt}"
+            )));
         }
         return finalize(library, Some(&intent));
     }

@@ -441,3 +441,158 @@ fn trash_crash_before_and_after_receipt_is_fail_closed() {
         assert!(root.join("staging/mock-recycled.gif").exists());
     }
 }
+
+#[test]
+fn historical_own_fingerprint_stays_bound_when_external_content_changes() {
+    let area = tempfile::tempdir().unwrap();
+    let lib = Library::init(&area.path().join("library")).unwrap();
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets");
+    let original = assets.join("orbit.gif");
+    let changed = assets.join("pulse.gif");
+    let imported = lib.import(crate::ImportRequest {
+        sources: vec![original.clone().into()],
+        ..Default::default()
+    });
+    let id = imported.added[0].id.clone();
+    let relative = imported.added[0].own_path.clone();
+    let tag = lib.create_tag("keep").unwrap();
+    lib.update_assignments(
+        std::slice::from_ref(&id),
+        &crate::AssignmentPatch {
+            add_tags: vec![tag.id.clone()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    lib.edit_item(&id, Some("keep"), Some(true)).unwrap();
+    let card = lib.item_info(&id).unwrap();
+    let original_hash = card.fingerprint.clone().unwrap();
+    let intent = Intent::Trash(TrashIntent {
+        id: id.clone(),
+        owned: true,
+        original: relative.clone(),
+        fingerprint: original_hash.clone(),
+        size: card.byte_size.unwrap() as u64,
+        file_id: [0; 3],
+        observed_receipt: None,
+        receipt: Some("mock-receipt".into()),
+    });
+    record(&lib, &intent).unwrap();
+    let lib = Library::open(&lib.root).unwrap();
+    let owned = lib.root.join(&relative);
+    fs::remove_file(&owned).unwrap();
+    let external = area.path().join("external");
+    fs::create_dir(&external).unwrap();
+    let external_file = external.join("a.gif");
+    fs::copy(&original, &external_file).unwrap();
+    lib.add_source(&external).unwrap();
+    lib.update(crate::UpdateRequest::default()).unwrap();
+    fs::copy(&changed, &external_file).unwrap();
+    let report = lib.update(crate::UpdateRequest::default()).unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    let active = lib.item_info(&id).unwrap();
+    assert_ne!(active.fingerprint.as_deref(), Some(original_hash.as_str()));
+    assert_eq!(active.note, "keep");
+    fs::copy(&changed, &owned).unwrap();
+    let report = lib.update(crate::UpdateRequest::default()).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|e| e.code == "owned_restore_conflict")
+    );
+    assert!(lib.item_info(&id).unwrap().own_path.is_none());
+    fs::copy(&original, &owned).unwrap();
+    let report = lib.update(crate::UpdateRequest::default()).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|e| e.code == "owned_restore_diverged" && e.message.contains("a.gif"))
+    );
+    let retained = lib.item_info(&id).unwrap();
+    assert!(retained.own_path.is_none());
+    assert_eq!(retained.external_path, active.external_path);
+    assert_eq!(retained.note, "keep");
+    assert!(retained.favorite);
+    assert_eq!(retained.tags, vec![tag.id]);
+    assert_eq!(
+        lib.search(&Default::default(), &Default::default())
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    let db = db::read(&lib.root).unwrap();
+    let stored: (String, String) = db
+        .query_row(
+            "SELECT last_own_path,last_own_fingerprint FROM cards WHERE id=?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(stored, (relative, original_hash));
+    drop(db);
+    let imported = lib.import(crate::ImportRequest {
+        sources: vec![external_file.into()],
+        ..Default::default()
+    });
+    assert_eq!(imported.promoted.len(), 1, "{:?}", imported.failed);
+    assert_eq!(imported.promoted[0].id, id);
+    let db = db::read(&lib.root).unwrap();
+    let previous: (Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT last_own_path,last_own_fingerprint FROM cards WHERE id=?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(previous, (None, None));
+    assert!(owned.exists());
+    assert!(
+        !lib.notifications()
+            .unwrap()
+            .iter()
+            .any(|n| n.kind == "own_restored")
+    );
+}
+
+#[test]
+fn v5_unknown_historical_own_fingerprint_is_not_inferred() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let lib = Library::init_with_migrations(&root, &db::MIGRATIONS[..4]).unwrap();
+    let file = root.join("media/old.gif");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif"),
+        &file,
+    )
+    .unwrap();
+    let (fingerprint, _) =
+        identity::stream(&mut identity::open(&file).unwrap(), io::sink(), || Ok(())).unwrap();
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute("INSERT INTO cards(id,name,state,fingerprint,archived_fingerprint,last_own_path,note) VALUES('legacy','old.gif','archived',?1,?1,'media/old.gif','keep')",[fingerprint]).unwrap();
+    drop(db);
+    drop(lib);
+    let migrated = Library::open(&root).unwrap();
+    let report = migrated.update(crate::UpdateRequest::default()).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|e| e.code == "owned_restore_unverified")
+    );
+    let item = migrated.item_info("legacy").unwrap();
+    assert_eq!(item.state, "archived");
+    assert!(item.own_path.is_none());
+    assert_eq!(item.note, "keep");
+    let db = db::read(&root).unwrap();
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT last_own_fingerprint FROM cards WHERE id='legacy'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(stored.is_none());
+}

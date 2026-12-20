@@ -20,6 +20,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("schema-v3.sql"),
     include_str!("schema-v4.sql"),
     include_str!("schema-v5.sql"),
+    include_str!("schema-v6.sql"),
 ];
 pub(crate) const SCHEMA_VERSION: i64 = INITIAL_SCHEMA + MIGRATIONS.len() as i64;
 const DAILY_LIMIT: usize = 10;

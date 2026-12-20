@@ -425,10 +425,10 @@ mod tests {
             .unwrap();
         assert!(json.contains("mock-recycle-path"));
         drop(db);
-        assert_eq!(
-            Library::open(&library.root).unwrap_err().code(),
-            ErrorCode::FileOperationPending
-        );
+        let pending = Library::open(&library.root).unwrap_err();
+        assert_eq!(pending.code(), ErrorCode::FileOperationPending);
+        assert!(pending.to_string().contains("mock-recycle-path"));
+        assert!(pending.to_string().contains(&path.display().to_string()));
         assert_eq!(std::fs::read(path).unwrap(), b"replacement fixture");
     }
     #[test]

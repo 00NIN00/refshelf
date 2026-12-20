@@ -464,7 +464,7 @@ fn concurrent_assignment_commands_keep_each_others_links() {
 
 #[test]
 fn v1_v2_migrations_keep_data_and_pre_migration_snapshot() {
-    for version in [1, 2, 3, 4] {
+    for version in [1, 2, 3, 4, 5] {
         let area = tempfile::tempdir().unwrap();
         let lib =
             Library::init_with_migrations(area.path(), &db::MIGRATIONS[..version - 1]).unwrap();
@@ -475,7 +475,7 @@ fn v1_v2_migrations_keep_data_and_pre_migration_snapshot() {
         }
         drop(tx);
         let opened = Library::open(area.path()).unwrap();
-        assert_eq!(opened.info().unwrap().schema_version, 5);
+        assert_eq!(opened.info().unwrap().schema_version, 6);
         assert_eq!(opened.info().unwrap().library_id, lib.id);
         assert_eq!(opened.item_info("old").unwrap().note, "keep");
         let snapshot = fs::read_dir(area.path().join("backups"))
