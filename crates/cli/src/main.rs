@@ -24,15 +24,18 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if let Some(group) = args.first().and_then(|arg| arg.to_str())
-        && (matches!(group, "tag" | "collection" | "smart" | "search")
-            || (group == "item"
-                && args
-                    .get(1)
-                    .is_some_and(|action| action == "edit" || action == "assign")))
+        && (matches!(
+            group,
+            "tag" | "collection" | "smart" | "search" | "source" | "notification"
+        ) || (group == "item"
+            && args
+                .get(1)
+                .is_some_and(|action| action == "edit" || action == "assign")))
     {
         return catalog::command(group, &args[1..], json);
     }
     match args.as_slice() {
+        [group, tail @ ..] if group == "update" => return items::update(tail, json),
         [group, tail @ ..] if group == "import" => return items::import(tail, json),
         [group, tail @ ..] if group == "item" => return items::item(tail, json),
         _ => {}

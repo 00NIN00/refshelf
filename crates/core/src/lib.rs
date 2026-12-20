@@ -1,3 +1,4 @@
+mod availability;
 mod catalog;
 mod collections;
 mod db;
@@ -9,18 +10,25 @@ mod item;
 mod library;
 #[cfg(windows)]
 mod media;
+mod notifications;
 #[cfg(windows)]
 mod operations;
 mod query;
+mod sources;
+mod sync;
 mod tags;
 
+pub use availability::CleanupResult;
 pub use catalog::{AssignmentPatch, NamedEntity};
 pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
 pub use import::{ImportFailure, ImportInput, ImportReport, ImportRequest, Imported};
 pub use item::ItemInfo;
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
+pub use notifications::Notification;
 pub use query::{MatchMode, Page, PageCursor, QuerySpec, SearchResult};
+pub use sources::Source;
+pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
 
 #[cfg(test)]
 mod tests;

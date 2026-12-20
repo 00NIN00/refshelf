@@ -52,7 +52,7 @@ fn library_commands_return_clean_json() {
     let check = result(cli("check", &path));
     assert_eq!(init, info);
     assert_eq!(init["api_version"], 1);
-    assert_eq!(init["schema_version"], 3);
+    assert_eq!(init["schema_version"], 4);
     assert_eq!(init["format_version"], 1);
     assert_eq!(init["library_id"].as_str().unwrap().len(), 32);
     assert_eq!(check["library_id"], init["library_id"]);
@@ -495,5 +495,5 @@ fn import_publishes_original_and_skips_duplicate() {
     );
     let own = library.join(item["own_path"].as_str().unwrap());
     assert_eq!(fs::read(own).unwrap(), fs::read(&source).unwrap());
-    assert_eq!(result(cli("info", &library))["schema_version"], 3);
+    assert_eq!(result(cli("info", &library))["schema_version"], 4);
 }

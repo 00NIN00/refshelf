@@ -180,3 +180,48 @@ pub(super) fn import(args: &[OsString], machine: bool) -> ExitCode {
     };
     emit(machine, json!(report), &text, status)
 }
+
+pub(super) fn update(args: &[OsString], machine: bool) -> ExitCode {
+    let Some((root, mut rest)) = args.split_first() else {
+        return invalid(machine);
+    };
+    let progress = |path: &Path| {
+        if !machine {
+            eprintln!("Scanning: {}", path.display());
+        }
+    };
+    let mut request = refshelf_core::UpdateRequest {
+        progress: Some(&progress),
+        cancel: Some(&CANCEL),
+        ..Default::default()
+    };
+    while let Some((arg, tail)) = rest.split_first() {
+        let Some((value, tail)) = tail.split_first() else {
+            return invalid(machine);
+        };
+        rest = tail;
+        match arg.to_str() {
+            Some("--source") => request.source_id = value.to_str().map(str::to_owned),
+            Some("--ffmpeg") => request.ffmpeg = Some(PathBuf::from(value)),
+            Some("--heif-directory") => request.heif_directory = Some(PathBuf::from(value)),
+            _ => return invalid(machine),
+        }
+    }
+    #[cfg(windows)]
+    if let Err(error) = install_cancel_handler() {
+        return core_failure(machine, error.into());
+    }
+    let result = Library::open(Path::new(root)).and_then(|library| library.update(request));
+    match result {
+        Ok(report) => {
+            let status = if report.failures.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(10)
+            };
+            let text = format!("{}\n", serde_json::to_string_pretty(&report).unwrap());
+            emit(machine, json!(report), &text, status)
+        }
+        Err(error) => core_failure(machine, error),
+    }
+}

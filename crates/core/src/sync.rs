@@ -1,0 +1,46 @@
+use crate::Library;
+#[cfg(not(windows))]
+use crate::{Error, ErrorCode};
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
+
+#[derive(Default)]
+pub struct UpdateRequest<'a> {
+    pub source_id: Option<String>,
+    pub ffmpeg: Option<PathBuf>,
+    pub heif_directory: Option<PathBuf>,
+    pub cancel: Option<&'a AtomicBool>,
+    pub progress: Option<&'a dyn Fn(&Path)>,
+}
+#[derive(Debug, Serialize)]
+pub struct UpdateFailure {
+    pub source_id: String,
+    pub path: String,
+    pub code: &'static str,
+    pub message: String,
+}
+#[derive(Debug, Default, Serialize)]
+pub struct UpdateReport {
+    pub scanned: usize,
+    pub added: usize,
+    pub updated: usize,
+    pub failures: Vec<UpdateFailure>,
+    pub warnings: Vec<UpdateFailure>,
+}
+
+impl Library {
+    #[cfg(not(windows))]
+    pub fn update(&self, _: UpdateRequest<'_>) -> Result<UpdateReport, Error> {
+        Err(Error::new(
+            ErrorCode::UnsupportedPlatform,
+            "Source indexing requires Windows",
+        ))
+    }
+}
+
+#[cfg(windows)]
+#[path = "sync-windows.rs"]
+pub(crate) mod windows;

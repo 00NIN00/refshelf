@@ -240,6 +240,7 @@ fn apply_import(transaction: &Transaction<'_>, change: &ImportIntent) -> Result<
             "The selected card changed before import could finish",
         ));
     }
+    transaction.execute("DELETE FROM source_files WHERE card_id=?1", [&change.id])?;
     for tag in &change.tags {
         transaction.execute(
             "INSERT INTO card_tags VALUES(?1, ?2) ON CONFLICT DO NOTHING",

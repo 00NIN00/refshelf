@@ -15,8 +15,11 @@ use crate::{Error, ErrorCode};
 pub(crate) const CATALOG: &str = "catalog.sqlite";
 const APP_ID: i32 = i32::from_be_bytes(*b"RFSH");
 const INITIAL_SCHEMA: i64 = 1;
-pub(crate) const MIGRATIONS: &[&str] =
-    &[include_str!("schema-v2.sql"), include_str!("schema-v3.sql")];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("schema-v2.sql"),
+    include_str!("schema-v3.sql"),
+    include_str!("schema-v4.sql"),
+];
 pub(crate) const SCHEMA_VERSION: i64 = INITIAL_SCHEMA + MIGRATIONS.len() as i64;
 const DAILY_LIMIT: usize = 10;
 

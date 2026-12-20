@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::Path, process::ExitCode};
 
 pub(super) const USAGE: &str = "Catalog commands (append --json for machine output):
+  refshelf notification <list|read> <library> [id]
+  refshelf source <list|add|remove> <library> [path|id]
+  refshelf source cleanup <library> <item-ids...>
   refshelf tag <list|create|rename|delete> <library> [id] [name]
   refshelf collection <list|create|rename|delete> <library> [id] [name]
   refshelf item assign <library> <patch.json> <item-ids...>
@@ -63,6 +66,22 @@ fn run(group: &str, args: &[&str]) -> Result<Value, Failure> {
     }
     .map_err(core)?;
     let result = match (group, *action, rest) {
+        ("notification", "list", []) => json!(library.notifications().map_err(core)?),
+        ("notification", "read", [id]) => {
+            library.mark_notification_read(id).map_err(core)?;
+            json!({"read":id})
+        }
+        ("source", "cleanup", ids) if !ids.is_empty() => json!(
+            library
+                .cleanup_missing(&ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>())
+                .map_err(core)?
+        ),
+        ("source", "list", []) => json!(library.sources().map_err(core)?),
+        ("source", "add", [path]) => json!(library.add_source(Path::new(path)).map_err(core)?),
+        ("source", "remove", [id]) => {
+            library.remove_source(id).map_err(core)?;
+            json!({"removed":id})
+        }
         ("tag", "list", []) => json!(library.tags().map_err(core)?),
         ("tag", "create", [name]) => json!(library.create_tag(name).map_err(core)?),
         ("tag", "rename", [id, name]) => json!(library.rename_tag(id, name).map_err(core)?),
@@ -144,7 +163,10 @@ pub(super) fn command(group: &str, args: &[OsString], machine: bool) -> ExitCode
                         format!(
                             "{}  {}\n",
                             entity["id"].as_str().unwrap_or(""),
-                            entity["name"].as_str().unwrap_or("")
+                            entity["name"]
+                                .as_str()
+                                .or_else(|| entity["path"].as_str())
+                                .unwrap_or("")
                         )
                     })
                     .collect()
