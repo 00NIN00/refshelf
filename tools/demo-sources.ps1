@@ -35,6 +35,21 @@ function Local-Path([string]$path) {
     return $path
 }
 function Show-Item($id) { Info $id | ConvertTo-Json -Depth 10 | Write-Host }
+function Assert-TrashFixture {
+    Guard
+    if (!$script:state.trash) { throw 'В этой старой демонстрации нет отдельного fixture корзины. Подготовьте новую.' }
+    $target = [IO.Path]::GetFullPath((Join-Path $script:b 'trash-fixture.gif'))
+    $backup = [IO.Path]::GetFullPath((Join-Path $DemoPath 'holding/trash-backup.gif'))
+    if (!$target.StartsWith($DemoPath + '\', [StringComparison]::OrdinalIgnoreCase) -or !$backup.StartsWith($DemoPath + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Fixture вне демонстрационной папки.' }
+    Assert-PlainPath $target; Assert-PlainPath $backup
+    if (!(Test-Path -LiteralPath $target -PathType Leaf) -or !(Test-Path -LiteralPath $backup -PathType Leaf)) { throw 'Нет fixture или его резервной копии.' }
+    $item = Info $script:state.trash
+    $actual = Local-Path ([string]$item.external_path)
+    if ($item.id -ne $script:state.trash -or $item.state -ne 'available' -or $item.own_path -or $actual -ine $target -or @($item.alternate_paths).Count -ne 0) { throw 'Карточка не указывает исключительно на специальный fixture.' }
+    $expectedHash = (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
+    if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $expectedHash -or $item.fingerprint -ine $expectedHash) { throw 'Содержимое fixture или карточки отличается от резервной копии.' }
+    return $target
+}
 function Move-Safe($from, $to) {
     Guard; Assert-PlainPath $from; Assert-PlainPath $to
     if (!(Test-Path -LiteralPath $from)) { throw "Нет пути: $from" }
@@ -44,7 +59,7 @@ function Move-Safe($from, $to) {
 function Show-All {
     Write-Host "Папка: $DemoPath`nБиблиотека: $script:library`nИсточники: $script:a ; $script:b"
     Write-Host 'Источники:'; Invoke-Cli @('source','list',$script:library) | ConvertTo-Json -Depth 10 | Write-Host
-    foreach ($id in @($script:state.duplicate, $script:state.single)) { Show-Item $id }
+    foreach ($id in @($script:state.duplicate, $script:state.single, $script:state.trash) | Where-Object { $_ }) { Show-Item $id }
     Write-Host 'Уведомления:'; @(Invoke-Cli @('notification','list',$script:library)) | ConvertTo-Json -Depth 10 | Write-Host
     Write-Host "Разметка: тег $($script:state.tag) = G3; коллекция $($script:state.collection) = Проверка."
 }
@@ -68,9 +83,19 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo 'work/assets/orbit.gif') -Destination (Join-Path $script:b 'orbit-copy.gif')
         Copy-Item -LiteralPath (Join-Path $repo 'work/assets/pulse.gif') -Destination (Join-Path $script:a 'pulse.gif')
         Copy-Item -LiteralPath (Join-Path $repo 'work/assets/pulse.gif') -Destination (Join-Path $DemoPath 'holding/pulse-backup.gif')
+        # A GIF comment extension keeps the image intact while making this MIT asset
+        # byte-distinct, so the trash test has its own card and never targets pulse.
+        $gif = [IO.File]::ReadAllBytes((Join-Path $repo 'work/assets/pulse.gif'))
+        if ($gif[$gif.Length - 1] -ne 0x3b) { throw 'Неожиданный формат исходного GIF.' }
+        $special = New-Object byte[] ($gif.Length + 8)
+        [Array]::Copy($gif, 0, $special, 0, $gif.Length - 1)
+        [byte[]]$comment = @(0x21,0xfe,0x04,0x47,0x33,0x54,0x21,0x00,0x3b)
+        [Array]::Copy($comment, 0, $special, $gif.Length - 1, $comment.Length)
+        [IO.File]::WriteAllBytes((Join-Path $script:b 'trash-fixture.gif'), $special)
+        [IO.File]::WriteAllBytes((Join-Path $DemoPath 'holding/trash-backup.gif'), $special)
         foreach ($name in @('LICENSE','THIRD_PARTY_NOTICES.md')) { Copy-Item -LiteralPath (Join-Path $repo $name) -Destination (Join-Path $DemoPath $name) }
         Copy-Item -LiteralPath (Join-Path $repo 'work/credits.json') -Destination (Join-Path $DemoPath 'credits.json')
-        [IO.File]::WriteAllText((Join-Path $DemoPath 'MEDIA.txt'), "orbit.gif, orbit-copy.gif = work/assets/orbit.gif`r`npulse.gif, pulse-backup.gif = work/assets/pulse.gif`r`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $DemoPath 'MEDIA.txt'), "orbit.gif, orbit-copy.gif = work/assets/orbit.gif`r`npulse.gif, pulse-backup.gif = work/assets/pulse.gif`r`ntrash-fixture.gif, trash-backup.gif = work/assets/pulse.gif with GIF comment extension (MIT)`r`n", $utf8)
         Invoke-Cli @('library','init',$script:library) | Out-Null
         $sourceA = Invoke-Cli @('source','add',$script:library,$script:a)
         $sourceB = Invoke-Cli @('source','add',$script:library,$script:b)
@@ -79,14 +104,15 @@ try {
         $result = Invoke-Cli @('search',$script:library,$query)
         $duplicate = @($result.items | Where-Object { $_.name -like 'orbit*' })
         $single = @($result.items | Where-Object { $_.name -eq 'pulse.gif' })
-        if ($duplicate.Count -ne 1 -or $single.Count -ne 1 -or $result.total -ne 2) { throw 'Ожидались две карточки из трёх файлов.' }
+        $trash = @($result.items | Where-Object { $_.name -eq 'trash-fixture.gif' })
+        if ($duplicate.Count -ne 1 -or $single.Count -ne 1 -or $trash.Count -ne 1 -or $result.total -ne 3) { throw 'Ожидались три карточки из четырёх файлов.' }
         $tag = (Invoke-Cli @('tag','create',$script:library,'G3')).id
         $collection = (Invoke-Cli @('collection','create',$script:library,'Проверка')).id
         $patch = Join-Path $DemoPath 'patch.json'
         [IO.File]::WriteAllText($patch, (@{ add_tags=@($tag); add_collections=@($collection) } | ConvertTo-Json), $utf8)
-        Invoke-Cli @('item','assign',$script:library,$patch,$duplicate[0].id,$single[0].id) | Out-Null
-        foreach ($id in @($duplicate[0].id,$single[0].id)) { Invoke-Cli @('item','edit',$script:library,$id,'note','Разметка сохранена') | Out-Null; Invoke-Cli @('item','edit',$script:library,$id,'favorite','true') | Out-Null }
-        $script:state = [pscustomobject]@{ sourceA=$sourceA.id; sourceB=$sourceB.id; duplicate=$duplicate[0].id; single=$single[0].id; tag=$tag; collection=$collection }
+        Invoke-Cli @('item','assign',$script:library,$patch,$duplicate[0].id,$single[0].id,$trash[0].id) | Out-Null
+        foreach ($id in @($duplicate[0].id,$single[0].id,$trash[0].id)) { Invoke-Cli @('item','edit',$script:library,$id,'note','Разметка сохранена') | Out-Null; Invoke-Cli @('item','edit',$script:library,$id,'favorite','true') | Out-Null }
+        $script:state = [pscustomobject]@{ sourceA=$sourceA.id; sourceB=$sourceB.id; duplicate=$duplicate[0].id; single=$single[0].id; trash=$trash[0].id; tag=$tag; collection=$collection }
         [IO.File]::WriteAllText((Join-Path $DemoPath 'demo.json'), ($script:state | ConvertTo-Json), $utf8)
         $helper = Join-Path $PSScriptRoot 'demo-sources.ps1'
         $launcher = "@echo off`r`npowershell.exe -NoProfile -File `"$helper`" -DemoPath `"%~dp0.`"`r`nif errorlevel 1 pause`r`n"
@@ -104,7 +130,7 @@ try {
     Write-Host "Запуск: $(Join-Path $DemoPath 'Start-G3.cmd')"
     if ($PrepareOnly) { return }
     if ($CheckOnly) {
-        foreach ($id in @($script:state.duplicate,$script:state.single)) {
+        foreach ($id in @($script:state.duplicate,$script:state.single,$script:state.trash) | Where-Object { $_ }) {
             $item = Info $id
             if ($item.id -ne $id -or $item.note -ne 'Разметка сохранена' -or !$item.favorite -or @($item.tags) -notcontains $script:state.tag -or @($item.collections) -notcontains $script:state.collection) { throw "Разметка карточки $id не совпадает." }
         }
@@ -117,7 +143,7 @@ try {
         Write-Host '3 Дубликат: переместить основной файл и проверить запасной | 4 Вернуть дубликат'
         Write-Host '5 Спрятать/вернуть папку A и обновить | 6 Проверить cleanup недоступной папки'
         Write-Host '7 Убрать pulse и архивировать | 8 Вернуть pulse из резервной копии'
-        Write-Host '9 Отключить/подключить источник A | 10 Обновить | 11 Корзина | 0 Выход'
+        Write-Host '9 Отключить/подключить источник A | 10 Обновить | 11 Корзина | 12 Вернуть fixture | 0 Выход'
         $choice = Read-Host 'Действие'
         try {
             Guard
@@ -172,7 +198,36 @@ try {
                     Show-Item $script:state.single
                 }
                 '10' { Update | ConvertTo-Json -Depth 10 | Write-Host }
-                '11' { Write-Host 'Проверка корзины пока недоступна: команда P05 ещё разрабатывается.' -ForegroundColor Yellow }
+                '11' {
+                    $path = Assert-TrashFixture
+                    Write-Host "В системную корзину будет отправлен ТОЛЬКО специальный файл:`n$path" -ForegroundColor Yellow
+                    Write-Host "Карточка: $($script:state.trash). Корзина не будет очищена."
+                    $confirm = Read-Host 'Для подтверждения введите TRASH; любая другая строка отменяет действие'
+                    if ($confirm -cne 'TRASH') { Write-Host 'Отменено; команда не вызвана.'; break }
+                    $checked = Assert-TrashFixture
+                    if ($checked -ine $path) { throw 'Путь fixture изменился после подтверждения.' }
+                    $result = Invoke-Cli @('item','trash',$script:library,$script:state.trash)
+                    Write-Host 'Ответ команды:'; $result | ConvertTo-Json -Depth 10 | Write-Host
+                    $after = Info $script:state.trash
+                    $after | ConvertTo-Json -Depth 10 | Write-Host
+                    if ($after.state -ne 'archived' -or (Test-Path -LiteralPath $path)) { throw 'Не подтверждены архивирование и отсутствие файла. Проверьте ответ CLI.' }
+                    Write-Host 'Карточка архивирована. Проверьте ID и разметку; вернуть копию можно пунктом 12.'
+                }
+                '12' {
+                    if (!$script:state.trash) { throw 'В этой демонстрации нет fixture корзины.' }
+                    $target = Join-Path $script:b 'trash-fixture.gif'; $backup = Join-Path $DemoPath 'holding/trash-backup.gif'
+                    Guard; Assert-PlainPath $target; Assert-PlainPath $backup
+                    $archived = Info $script:state.trash
+                    if ($archived.state -ne 'archived' -or $archived.id -ne $script:state.trash) { throw 'Сначала необходимо успешное архивирование fixture.' }
+                    if (Test-Path -LiteralPath $target) { throw 'Файл уже существует; перезапись запрещена.' }
+                    if (!(Test-Path -LiteralPath $backup -PathType Leaf)) { throw 'Резервная копия отсутствует.' }
+                    if ((Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash -ine $archived.fingerprint) { throw 'Резервная копия не соответствует архивированной карточке.' }
+                    Copy-Item -LiteralPath $backup -Destination $target
+                    Update | ConvertTo-Json -Depth 10 | Write-Host
+                    Show-Item $script:state.trash
+                    Invoke-Cli @('notification','list',$script:library) | ConvertTo-Json -Depth 10 | Write-Host
+                    Write-Host 'Ожидание: прежний ID и разметка, непрочитанное уведомление о возвращении.'
+                }
                 '0' { }
                 default { Write-Host 'Введите номер из меню.' }
             }
