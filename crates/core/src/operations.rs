@@ -47,9 +47,23 @@ pub(crate) struct RenameIntent {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct TrashIntent {
+    pub id: String,
+    pub owned: bool,
+    pub original: String,
+    pub fingerprint: String,
+    pub size: u64,
+    pub file_id: [u32; 3],
+    #[serde(default)]
+    pub observed_receipt: Option<String>,
+    pub receipt: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) enum Intent {
     Import(ImportIntent),
     Rename(RenameIntent),
+    Trash(TrashIntent),
 }
 
 pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
@@ -97,7 +111,7 @@ pub(crate) fn own_file(library: &Library, path: &str) -> Result<PathBuf, Error> 
     owned_path(library, path)
 }
 
-fn external_path(path: &str) -> Result<PathBuf, Error> {
+pub(crate) fn external_path(path: &str) -> Result<PathBuf, Error> {
     let path = PathBuf::from(path);
     require_windows_disk(&path)?;
     if path
@@ -196,7 +210,7 @@ fn write_transaction<'a>(
     Ok(transaction)
 }
 
-fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
+pub(crate) fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
     let mut connection = db::write(&library.root, &library.id)?;
     let transaction = write_transaction(&mut connection, &library.id)?;
     let json = serde_json::to_string(intent).map_err(|error| pending(error.to_string()))?;
@@ -205,6 +219,66 @@ fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
     Ok(())
 }
 
+pub(crate) fn observe_trash(
+    library: &Library,
+    expected: &TrashIntent,
+    receipt: String,
+) -> Result<(), Error> {
+    let mut connection = db::write(&library.root, &library.id)?;
+    let transaction = write_transaction(&mut connection, &library.id)?;
+    let Some(Intent::Trash(mut saved)) = read_intent(&transaction)? else {
+        return Err(pending("Trash intent is missing"));
+    };
+    if saved.id != expected.id
+        || saved.original != expected.original
+        || saved.file_id != expected.file_id
+        || saved.receipt.is_some()
+    {
+        return Err(pending("Trash intent changed"));
+    }
+    saved.observed_receipt = Some(receipt);
+    let json =
+        serde_json::to_string(&Intent::Trash(saved)).map_err(|error| pending(error.to_string()))?;
+    transaction.execute(
+        "UPDATE pending_file_operation SET intent=?1 WHERE singleton=1",
+        [json],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+pub(crate) fn confirm_trash(
+    library: &Library,
+    expected: &TrashIntent,
+    receipt: String,
+) -> Result<(), Error> {
+    if receipt.is_empty() {
+        return Err(pending("Recycle receipt is empty"));
+    }
+    let mut connection = db::write(&library.root, &library.id)?;
+    let transaction = write_transaction(&mut connection, &library.id)?;
+    let Some(Intent::Trash(mut saved)) = read_intent(&transaction)? else {
+        return Err(pending("Trash intent is missing"));
+    };
+    if saved.id != expected.id
+        || saved.original != expected.original
+        || saved.fingerprint != expected.fingerprint
+        || saved.owned != expected.owned
+        || saved.size != expected.size
+        || saved.file_id != expected.file_id
+        || saved.receipt.is_some()
+    {
+        return Err(pending("Trash intent changed before confirmation"));
+    }
+    saved.receipt = Some(receipt);
+    let json =
+        serde_json::to_string(&Intent::Trash(saved)).map_err(|error| pending(error.to_string()))?;
+    transaction.execute(
+        "UPDATE pending_file_operation SET intent=?1 WHERE singleton=1",
+        [json],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
 pub(crate) use crate::catalog::require_assignments;
 
 fn apply_import(transaction: &Transaction<'_>, change: &ImportIntent) -> Result<(), Error> {
@@ -220,11 +294,20 @@ fn apply_import(transaction: &Transaction<'_>, change: &ImportIntent) -> Result<
         change.height,
         change.name,
     ];
+    let was_archived: bool = if change.existing {
+        transaction.query_row(
+            "SELECT state='archived' FROM cards WHERE id=?1",
+            [&change.id],
+            |r| r.get(0),
+        )?
+    } else {
+        false
+    };
     let changed = if change.existing {
         transaction.execute(
             "UPDATE cards SET own_path=?2, fingerprint=?3, byte_size=?4, media_type=?5,
                 width=?6, height=?7, original_name=coalesce(original_name, ?8), state='available',
-                external_path=NULL, archived_fingerprint=NULL, state_reason=NULL, modified_at=CURRENT_TIMESTAMP
+                external_path=NULL, archived_fingerprint=NULL, last_own_path=NULL, state_reason=NULL, modified_at=CURRENT_TIMESTAMP
              WHERE id=?1 AND own_path IS NULL AND (fingerprint=?3 OR archived_fingerprint=?3)",
             fields,
         )?
@@ -239,6 +322,13 @@ fn apply_import(transaction: &Transaction<'_>, change: &ImportIntent) -> Result<
         return Err(pending(
             "The selected card changed before import could finish",
         ));
+    }
+    if was_archived {
+        let notice = crate::catalog::new_id(transaction)?;
+        transaction.execute(
+            "INSERT INTO notifications(id,card_id,kind,path) VALUES(?1,?2,'import_restored',?3)",
+            params![notice, change.id, change.target],
+        )?;
     }
     transaction.execute("DELETE FROM source_files WHERE card_id=?1", [&change.id])?;
     for tag in &change.tags {
@@ -284,10 +374,11 @@ fn paths(library: &Library, intent: &Intent) -> Result<(PathBuf, PathBuf), Error
             }
             Ok((old, new))
         }
+        Intent::Trash(_) => Err(pending("Trash does not have a publish destination")),
     }
 }
 
-fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(), Error> {
+pub(crate) fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(), Error> {
     let mut connection = db::write(&library.root, &library.id)?;
     let transaction = write_transaction(&mut connection, &library.id)?;
     match intent {
@@ -314,6 +405,25 @@ fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(), Error> {
                 transaction.execute(
                     "UPDATE source_files SET path=?2 WHERE card_id=?1 AND path=?3",
                     params![change.id, change.target, change.original],
+                )?;
+            }
+        }
+        Some(Intent::Trash(change)) => {
+            if change.receipt.as_deref().is_none_or(str::is_empty) {
+                return Err(pending("Trash operation has no durable recycle receipt"));
+            }
+            let changed = if change.owned {
+                transaction.execute("UPDATE cards SET last_own_path=own_path,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3",params![change.id,change.original,change.fingerprint])?
+            } else {
+                transaction.execute("UPDATE cards SET state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND external_path=?2 AND own_path IS NULL AND fingerprint=?3",params![change.id,change.original,change.fingerprint])?
+            };
+            if changed != 1 {
+                return Err(pending("Card changed while recycle was pending"));
+            }
+            if !change.owned {
+                transaction.execute(
+                    "UPDATE source_files SET availability='missing' WHERE card_id=?1 AND path=?2",
+                    params![change.id, change.original],
                 )?;
             }
         }
@@ -357,10 +467,19 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return Ok(());
     };
     drop(connection);
+    if let Intent::Trash(change) = &intent {
+        if change.receipt.as_deref().is_none_or(str::is_empty) {
+            return Err(pending(
+                "Recycle outcome is ambiguous; preserve the catalog and both file locations",
+            ));
+        }
+        return finalize(library, Some(&intent));
+    }
     let (old, new) = paths(library, &intent)?;
     let (fingerprint, size) = match &intent {
         Intent::Import(change) => (&change.fingerprint, change.size),
         Intent::Rename(change) => (&change.fingerprint, change.size),
+        Intent::Trash(_) => unreachable!("trash was reconciled above"),
     };
     match (exact_exists(&old)?, exact_exists(&new)?) {
         (true, false) => {

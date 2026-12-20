@@ -178,6 +178,79 @@ impl Library {
         }
         let mut report = UpdateReport::default();
         let before = tx.total_changes();
+        // Restoring an owned file uses only its recorded path, never a scan of
+        // the library's service directories.
+        let owned_returns: Vec<(String, String, String)> = {
+            let mut s=tx.prepare("SELECT id,last_own_path,coalesce(archived_fingerprint,fingerprint) FROM cards WHERE own_path IS NULL AND last_own_path IS NOT NULL AND coalesce(archived_fingerprint,fingerprint) IS NOT NULL")?;
+            s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        for (id, relative, fingerprint) in owned_returns {
+            if cancelled(&request) {
+                failure(
+                    &mut report,
+                    "",
+                    &self.root,
+                    Error::new(ErrorCode::Cancelled, "Update cancelled"),
+                );
+                break;
+            }
+            let path = match operations::own_file(self, &relative) {
+                Ok(path) => path,
+                Err(_) => continue,
+            };
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            let Ok(_directories) = identity::directories(parent) else {
+                continue;
+            };
+            let mut file = match identity::open(&path) {
+                Ok(file) => file,
+                Err(_) => continue,
+            };
+            let expected = identity::stamp(&file)?;
+            let (actual, size) = identity::stream(&mut file, io::sink(), || {
+                if cancelled(&request) {
+                    Err(Error::new(ErrorCode::Cancelled, "Update cancelled"))
+                } else {
+                    Ok(())
+                }
+            })?;
+            if actual != fingerprint {
+                report.warnings.push(UpdateFailure {
+                    source_id: String::new(),
+                    path: path.to_string_lossy().into_owned(),
+                    code: "owned_restore_conflict",
+                    message: format!("Known owned path for card {id} contains different bytes"),
+                });
+                continue;
+            }
+            let media = match media::validate(
+                &path,
+                &ImportRequest {
+                    ffmpeg: request.ffmpeg.clone(),
+                    heif_directory: request.heif_directory.clone(),
+                    cancel: request.cancel,
+                    ..Default::default()
+                },
+            ) {
+                Ok(media) => media,
+                Err(error) => {
+                    failure(&mut report, "", &path, error);
+                    continue;
+                }
+            };
+            identity::unchanged(&path, &file, &expected)?;
+            tx.execute("UPDATE cards SET own_path=?2,last_own_path=NULL,external_path=NULL,state='available',state_reason=NULL,archived_fingerprint=NULL,fingerprint=?3,byte_size=?4,media_type=?5,width=?6,height=?7 WHERE id=?1 AND own_path IS NULL",params![id,relative,fingerprint,size as i64,media.kind,media.width,media.height])?;
+            tx.execute("DELETE FROM source_files WHERE card_id=?1", [&id])?;
+            let notice = catalog::new_id(&tx)?;
+            tx.execute(
+                "INSERT INTO notifications(id,card_id,kind,path) VALUES(?1,?2,'own_restored',?3)",
+                params![notice, id, path.to_string_lossy()],
+            )?;
+            report.updated += 1;
+        }
         for (source, root, generation) in roots {
             let root = PathBuf::from(root);
             let mut files = Vec::new();
@@ -293,8 +366,10 @@ impl Library {
                     } else {
                         let rows: Vec<(String, String)> = {
                             let mut s=tx.prepare("SELECT f.card_id,f.path FROM source_files f JOIN cards c ON c.id=f.card_id WHERE f.source_id=?1 AND f.file_identity=?2 AND (c.state!='archived' OR c.archived_fingerprint=?3)")?;
-                            s.query_map(params![source, file_id, fingerprint], |r| Ok((r.get(0)?, r.get(1)?)))?
-                                .collect::<Result<_, _>>()?
+                            s.query_map(params![source, file_id, fingerprint], |r| {
+                                Ok((r.get(0)?, r.get(1)?))
+                            })?
+                            .collect::<Result<_, _>>()?
                         };
                         let old: Vec<_> = rows
                             .into_iter()

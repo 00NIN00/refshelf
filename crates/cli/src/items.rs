@@ -33,6 +33,32 @@ pub(super) fn item(args: &[OsString], machine: bool) -> ExitCode {
     let [action, root, id, rest @ ..] = args else {
         return invalid(machine);
     };
+    if action == "trash" {
+        let mut ids = Vec::with_capacity(rest.len() + 1);
+        for value in std::iter::once(id).chain(rest.iter()) {
+            let Some(value) = value.to_str().filter(|v| !v.is_empty()) else {
+                return invalid(machine);
+            };
+            ids.push(value.to_owned());
+        }
+        #[cfg(windows)]
+        if let Err(error) = install_cancel_handler() {
+            return core_failure(machine, error.into());
+        }
+        return match Library::open(Path::new(root)) {
+            Ok(library) => {
+                let report = library.trash(&ids, Some(&CANCEL));
+                let status = if report.failed.is_empty() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(10)
+                };
+                let text = format!("{}\n", serde_json::to_string_pretty(&report).unwrap());
+                emit(machine, json!(report), &text, status)
+            }
+            Err(error) => core_failure(machine, error),
+        };
+    }
     let Some(id) = id.to_str().filter(|id| !id.is_empty()) else {
         return invalid(machine);
     };

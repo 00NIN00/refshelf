@@ -17,6 +17,7 @@ mod query;
 mod sources;
 mod sync;
 mod tags;
+mod trash;
 
 pub use availability::CleanupResult;
 pub use catalog::{AssignmentPatch, NamedEntity};
@@ -29,6 +30,7 @@ pub use notifications::Notification;
 pub use query::{MatchMode, Page, PageCursor, QuerySpec, SearchResult};
 pub use sources::Source;
 pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
+pub use trash::{TrashFailure, TrashReport, TrashedItem};
 
 #[cfg(test)]
 mod tests;

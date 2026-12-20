@@ -11,7 +11,7 @@ mod catalog;
 mod items;
 use serde_json::json;
 
-const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]";
+const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]\n       refshelf item trash <library> <item-ids...> [--json]";
 
 fn main() -> ExitCode {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
