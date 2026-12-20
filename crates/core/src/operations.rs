@@ -310,6 +310,12 @@ fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(), Error> {
                     "The selected card changed before rename could finish",
                 ));
             }
+            if !change.owned {
+                transaction.execute(
+                    "UPDATE source_files SET path=?2 WHERE card_id=?1 AND path=?3",
+                    params![change.id, change.target, change.original],
+                )?;
+            }
         }
         None => {}
     }

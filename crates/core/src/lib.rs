@@ -36,3 +36,7 @@ mod tests;
 #[cfg(test)]
 #[path = "catalog-tests.rs"]
 mod catalog_tests;
+
+#[cfg(all(test, windows))]
+#[path = "source-regression-tests.rs"]
+mod source_regression_tests;

@@ -283,8 +283,8 @@ impl Library {
                         .map_err(|e| Error::new(ErrorCode::Storage, e.to_string()))?;
                     let existing: Option<String> = tx
                         .query_row(
-                            "SELECT card_id FROM source_files WHERE source_id=?1 AND path=?2",
-                            params![source, path_text],
+                            "SELECT f.card_id FROM source_files f JOIN cards c ON c.id=f.card_id WHERE f.source_id=?1 AND f.path=?2 AND (c.state!='archived' OR c.archived_fingerprint=?3)",
+                            params![source, path_text, fingerprint],
                             |r| r.get(0),
                         )
                         .optional()?;
@@ -292,8 +292,8 @@ impl Library {
                         existing
                     } else {
                         let rows: Vec<(String, String)> = {
-                            let mut s=tx.prepare("SELECT card_id,path FROM source_files WHERE source_id=?1 AND file_identity=?2")?;
-                            s.query_map(params![source, file_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                            let mut s=tx.prepare("SELECT f.card_id,f.path FROM source_files f JOIN cards c ON c.id=f.card_id WHERE f.source_id=?1 AND f.file_identity=?2 AND (c.state!='archived' OR c.archived_fingerprint=?3)")?;
+                            s.query_map(params![source, file_id, fingerprint], |r| Ok((r.get(0)?, r.get(1)?)))?
                                 .collect::<Result<_, _>>()?
                         };
                         let old: Vec<_> = rows
@@ -321,7 +321,7 @@ impl Library {
                         id
                     } else {
                         let ids: Vec<(String, Option<String>)> = {
-                            let mut s=tx.prepare("SELECT id,own_path FROM cards WHERE fingerprint=?1 OR (state='archived' AND archived_fingerprint=?1) ORDER BY id")?;
+                            let mut s=tx.prepare("SELECT id,own_path FROM cards WHERE (state!='archived' AND fingerprint=?1) OR (state='archived' AND archived_fingerprint=?1) ORDER BY id")?;
                             s.query_map([&fingerprint], |r| Ok((r.get(0)?, r.get(1)?)))?
                                 .collect::<Result<_, _>>()?
                         };

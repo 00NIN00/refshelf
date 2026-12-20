@@ -147,7 +147,7 @@ impl Library {
         self.catalog_write(|tx| {
             let changed = tx.execute("UPDATE sources SET enabled=0,generation=generation+1 WHERE id=?1 AND enabled=1", [id])?;
             if changed == 0 { return Err(Error::new(ErrorCode::InvalidAssignment, "Unknown enabled source")); }
-            tx.execute("UPDATE cards SET state='archived', state_reason='source_removed', archived_fingerprint=fingerprint WHERE own_path IS NULL AND id IN (SELECT card_id FROM source_files WHERE source_id=?1) AND NOT EXISTS (SELECT 1 FROM source_files f JOIN sources s ON s.id=f.source_id WHERE f.card_id=cards.id AND s.enabled=1)", [id])?;
+            tx.execute("UPDATE cards SET state='archived', state_reason='source_removed', archived_fingerprint=fingerprint WHERE own_path IS NULL AND state!='archived' AND id IN (SELECT card_id FROM source_files WHERE source_id=?1) AND NOT EXISTS (SELECT 1 FROM source_files f JOIN sources s ON s.id=f.source_id WHERE f.card_id=cards.id AND s.enabled=1)", [id])?;
             tx.execute("UPDATE cards SET state='source_unavailable', state_reason='source_removed' WHERE own_path IS NULL AND state!='archived' AND external_path IN (SELECT path FROM source_files WHERE source_id=?1) AND NOT EXISTS (SELECT 1 FROM source_files f JOIN sources s ON s.id=f.source_id WHERE f.card_id=cards.id AND f.path=cards.external_path AND s.enabled=1)", [id])?;
             #[cfg(windows)]
             crate::sync::windows::switch_available(tx)?;
