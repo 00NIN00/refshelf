@@ -128,6 +128,8 @@ impl Library {
         #[cfg(windows)]
         crate::operations::recover_on_open(&library)?;
         db::prepare(&library.root, &library.id, db::MIGRATIONS, day)?;
+        #[cfg(windows)]
+        crate::operations::recover_on_open(&library)?;
         Ok(library)
     }
 

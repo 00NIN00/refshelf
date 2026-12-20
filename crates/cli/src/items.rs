@@ -16,7 +16,7 @@ fn invalid(machine: bool) -> ExitCode {
     failure(machine, 2, "usage", USAGE)
 }
 
-fn emit(machine: bool, value: Value, text: &str, status: ExitCode) -> ExitCode {
+pub(super) fn emit(machine: bool, value: Value, text: &str, status: ExitCode) -> ExitCode {
     let mut stdout = io::stdout().lock();
     let result = if machine {
         writeln!(stdout, "{value}")

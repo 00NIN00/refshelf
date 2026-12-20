@@ -19,7 +19,8 @@ fn json(output: Output, exit: i32) -> Value {
     assert_eq!(
         output.status.code(),
         Some(exit),
-        "{}",
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());
@@ -244,7 +245,8 @@ fn concurrent_duplicate_import() {
             .unwrap()
     };
     let children = [start(), start()];
-    let reports = children.map(|child| json(child.wait_with_output().unwrap(), 0));
+    let outputs = children.map(|child| child.wait_with_output().unwrap());
+    let reports = outputs.map(|output| json(output, 0));
     let entries = |outcome: &str| {
         reports
             .iter()

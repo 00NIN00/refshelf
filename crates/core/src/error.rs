@@ -32,6 +32,9 @@ pub enum ErrorCode {
     DecoderUnavailable,
     Cancelled,
     FileOperationPending,
+    InvalidQuery,
+    DependencyConflict,
+    StalePage,
 }
 
 impl ErrorCode {
@@ -66,6 +69,9 @@ impl ErrorCode {
             Self::DecoderUnavailable => "decoder_unavailable",
             Self::Cancelled => "cancelled",
             Self::FileOperationPending => "file_operation_pending",
+            Self::InvalidQuery => "invalid_query",
+            Self::DependencyConflict => "dependency_conflict",
+            Self::StalePage => "stale_page",
         }
     }
 
@@ -86,6 +92,7 @@ impl ErrorCode {
             Self::ItemNotFound | Self::InvalidName | Self::Conflict | Self::InvalidAssignment => 3,
             Self::UnsupportedMedia | Self::InvalidMedia | Self::DecoderUnavailable => 4,
             Self::SourceUnavailable | Self::SourceChanged | Self::Cancelled => 6,
+            Self::InvalidQuery | Self::DependencyConflict | Self::StalePage => 3,
         }
     }
 }

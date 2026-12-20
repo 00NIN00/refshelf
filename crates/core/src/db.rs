@@ -15,9 +15,18 @@ use crate::{Error, ErrorCode};
 pub(crate) const CATALOG: &str = "catalog.sqlite";
 const APP_ID: i32 = i32::from_be_bytes(*b"RFSH");
 const INITIAL_SCHEMA: i64 = 1;
-pub(crate) const MIGRATIONS: &[&str] = &[include_str!("schema-v2.sql")];
+pub(crate) const MIGRATIONS: &[&str] =
+    &[include_str!("schema-v2.sql"), include_str!("schema-v3.sql")];
 pub(crate) const SCHEMA_VERSION: i64 = INITIAL_SCHEMA + MIGRATIONS.len() as i64;
 const DAILY_LIMIT: usize = 10;
+
+fn apply_migration(connection: &Connection, sql: &str) -> Result<(), Error> {
+    connection.execute_batch(sql)?;
+    if sql == include_str!("schema-v3.sql") {
+        crate::tags::normalize_legacy(connection)?;
+    }
+    Ok(())
+}
 
 fn connect(path: &Path, mode: OpenFlags) -> Result<Connection, Error> {
     let connection = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
@@ -32,7 +41,7 @@ pub(crate) fn init(path: &Path, migrations: &[&str]) -> Result<String, Error> {
     transaction.pragma_update(None, "application_id", APP_ID)?;
     transaction.execute_batch(include_str!("schema.sql"))?;
     for migration in migrations {
-        transaction.execute_batch(migration)?;
+        apply_migration(&transaction, migration)?;
     }
     transaction.pragma_update(
         None,
@@ -60,7 +69,6 @@ pub(crate) fn read(root: &Path) -> Result<Connection, Error> {
     read_file(&root.join(CATALOG))
 }
 
-#[cfg(windows)]
 pub(crate) fn write(root: &Path, id: &str) -> Result<Connection, Error> {
     // Refuse hot journals and incompatible catalogs before opening a writable connection.
     let connection = read(root)?;
@@ -210,7 +218,7 @@ pub(crate) fn prepare(root: &Path, id: &str, migrations: &[&str], day: u64) -> R
         snapshot(root, &folder, &prefix, None)?;
         let migrate = || -> Result<(), Error> {
             for sql in &migrations[(version - INITIAL_SCHEMA) as usize..] {
-                transaction.execute_batch(sql)?;
+                apply_migration(&transaction, sql)?;
             }
             transaction.pragma_update(None, "user_version", latest)?;
             validate(&transaction, id, migrations)?;
