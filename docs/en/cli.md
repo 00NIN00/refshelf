@@ -66,7 +66,7 @@ source add <library> <approved-folder> --json
 update <library> --source <source-id> --json
 ```
 
-Adding a source registers the folder; `update` scans it separately and indexes files in place, rather than copying them. Inspect failures and warnings before acting on missing files. Adding and scanning sources from the app window is not yet available ([issue #34](https://github.com/00NIN00/refshelf/issues/34)). Don't run `source cleanup` just because a drive is unplugged or files aren't reachable. `item rename` takes a filename without its extension and can rename a real file. `item trash` can move a real external original into the Windows Recycle Bin; it is not “remove from collection.” Confirm the intended originals before destructive operations. The clipboard is shared system state. See [Security](security.md).
+Adding a source registers the folder; `update` scans it separately and indexes files in place, rather than copying them. Inspect failures and warnings before acting on missing files. The published 0.1.0-alpha.1 ZIP uses the CLI for connected folders. For a build that includes the desktop interface for folders, see [Getting started](getting-started.md#connect-an-existing-folder). Don't run `source cleanup` just because a drive is unplugged or files aren't reachable. `item rename` takes a filename without its extension and can rename a real file. `item trash` can move a real external original into the Windows Recycle Bin; it is not “remove from collection.” Confirm the intended originals before destructive operations. The clipboard is shared system state. See [Security](security.md).
 
 ## Back up or recover
 

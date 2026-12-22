@@ -46,7 +46,8 @@ async function run(){
     async request(method,p={}){
      if(method==='library.info')return {id:'fixture',catalog_revision:rev};
      if(method==='catalog.search'){
-      trace.searches.push(rev);return {total:cards.length,next_page:null,items:cards.map(card=>({...card})),catalog_revision:rev};
+      const matching=p.query?.text?cards.filter(card=>card.id.includes(p.query.text)):cards;
+      trace.searches.push(rev);return {total:matching.length,next_page:null,items:matching.map(card=>({...card})),catalog_revision:rev};
      }
      if(method==='item.thumbnail'){
       const revision=rev;trace.requests.push({id:p.id,revision});
@@ -80,9 +81,10 @@ async function run(){
   assert.equal(during.sameNode,true);
   assert.equal(await ok.locator('img').getAttribute('src'),initial,'metadata-only revision replaced the painted src');
   assert.deepEqual(during.requests,['pending','retry'],'only failed or unfinished thumbnails should retry');
-  await ok.evaluate(el=>{el.style.display='none';});
-  await ok.locator('img').waitFor({state:'detached'});
-  await ok.evaluate(el=>{el.style.removeProperty('display');});
+  const search=page.getByRole('combobox',{name:'Поиск по имени, заметке и тегам'});
+  await search.fill('retry');
+  await ok.waitFor({state:'detached'});
+  await search.fill('');
   await page.waitForFunction(()=>document.querySelector('[data-item-id=ok] img')?.src.includes('#r2'));
   await ok.locator('img').evaluate(img=>img.decode());
   await page.evaluate(()=>window.thumbFixture.replace());

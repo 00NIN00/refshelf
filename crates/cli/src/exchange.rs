@@ -11,7 +11,7 @@ use std::{
 pub(super) const CLIPBOARD_USAGE: &str =
     "refshelf clipboard copy <library> [--active-pixels] <item-ids...> [--json]";
 const NATIVE_USAGE: &str =
-    "refshelf exchange-native <copy-files|copy-pixels|paste|drag-files|thumbnail>";
+    "refshelf exchange-native <copy-files|copy-pixels|paste|drag-files|thumbnail|thumbnail-worker>";
 const MAX_NATIVE_REQUEST: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -149,11 +149,19 @@ pub(super) fn native(args: &[OsString]) -> ExitCode {
     let Some(op) = operation.to_str().filter(|op| {
         matches!(
             *op,
-            "copy-files" | "copy-pixels" | "paste" | "drag-files" | "thumbnail"
+            "copy-files"
+                | "copy-pixels"
+                | "paste"
+                | "drag-files"
+                | "thumbnail"
+                | "thumbnail-worker"
         )
     }) else {
         return super::failure(true, 2, "usage", NATIVE_USAGE);
     };
+    if op == "thumbnail-worker" {
+        return thumbnail_worker();
+    }
     let mut bytes = Vec::new();
     if let Err(error) = io::stdin()
         .lock()
@@ -185,4 +193,46 @@ pub(super) fn native(args: &[OsString]) -> ExitCode {
         Ok(result) => super::items::emit(true, result, "", ExitCode::SUCCESS),
         Err(message) => super::failure(true, 6, "native_exchange_failed", &message),
     }
+}
+
+#[cfg(windows)]
+fn thumbnail_worker() -> ExitCode {
+    use io::{BufRead, Write};
+
+    // Main sends only approved absolute paths and one job at a time. A reply
+    // is a BE u32 length followed by bounded PNG bytes (zero on decode error).
+    const INPUT_LIMIT: u64 = 64 * 1024;
+    const OUTPUT_LIMIT: usize = 1_153_433;
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let mut frame = Vec::new();
+    loop {
+        frame.clear();
+        let size = match (&mut input)
+            .take(INPUT_LIMIT + 1)
+            .read_until(b'\n', &mut frame)
+        {
+            Ok(0) => return ExitCode::SUCCESS,
+            Ok(size) if size as u64 <= INPUT_LIMIT && frame.ends_with(b"\n") => size,
+            _ => return ExitCode::from(6),
+        };
+        let png = serde_json::from_slice::<Value>(&frame[..size - 1])
+            .ok()
+            .and_then(|request| refshelf_core::exchange_native::thumbnail_png(&request).ok())
+            .filter(|png| png.len() <= OUTPUT_LIMIT)
+            .unwrap_or_default();
+        if output
+            .write_all(&(png.len() as u32).to_be_bytes())
+            .and_then(|()| output.write_all(&png))
+            .and_then(|()| output.flush())
+            .is_err()
+        {
+            return ExitCode::from(6);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn thumbnail_worker() -> ExitCode {
+    ExitCode::from(6)
 }

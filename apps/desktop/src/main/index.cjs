@@ -12,9 +12,12 @@ const {ImportGrants}=require('./import-grants.cjs');
 const {Core,CoreError,publicIssue,safeStartupError,safeCatalogError}=require('./child.cjs');
 const {Exchange}=require('./exchange.cjs');
 const {openOriginal}=require('./open-original.cjs');
-const {Thumbnails,decodeByHelper}=require('./thumbnails.cjs');
+const {Thumbnails,ThumbnailWorkerPool}=require('./thumbnails.cjs');
 const {readLastLibrary,rememberLastLibrary}=require('./last-library.cjs');
-protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
+const APP_ORIGIN='refshelf://app',THUMB_CONNECT='rs-media://local/thumb/';
+protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{
+ standard:true,secure:true,stream:true,supportFetchAPI:true,...(scheme==='rs-media'?{corsEnabled:true}:{}),
+}})));
 if(process.platform==='win32'){
  app.setAppUserModelId('org.refshelf.RefShelf');
  // Keep profiles created under the old package name; honor explicit test/portable profiles.
@@ -23,11 +26,11 @@ if(process.platform==='win32'){
   if(require('node:fs').existsSync(legacy))app.setPath('userData',legacy);
  }
 }
-const entry='refshelf://app/index.html';
+const entry=APP_ORIGIN+'/index.html';
 const dist=path.resolve(__dirname,'../../dist');
 const preload=path.resolve(__dirname,'../preload/index.cjs');
 const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
-const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data:; media-src rs-media:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'";
+const CSP=`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data: blob:; media-src rs-media:; font-src 'self'; connect-src 'self' ${THUMB_CONNECT}; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'`;
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 const HANDSHAKE_TIMEOUT=12000, HEALTH_TIMEOUT=12000;
 let win,core,openingCore,approvedLibrary,connectionProblem,connectionGeneration=0,selecting=false,mutating=0,dialogOpen=false,timer,polling=false,shuttingDown=false,restoreAttempted=false;
@@ -37,7 +40,7 @@ const startupMessages=Object.freeze({
  renderer:'Окно RefShelf неожиданно остановилось. Откройте приложение снова и проверьте результат незавершённых операций: они не повторятся автоматически.',
 });
 const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set();
-let fallbackDragIcon,runningImport;
+let fallbackDragIcon,runningImport,sourceJob;
 function dragFileIcon(){
  if(fallbackDragIcon)return fallbackDragIcon;
  const width=32,height=32,bitmap=Buffer.alloc(width*height*4);
@@ -65,9 +68,10 @@ async function dragIcon(file){
  }catch{return fallback;}finally{clearTimeout(timer);}
 }
 const exchange=new Exchange(exe,files,active,undefined,dragIcon);
+const thumbnailWorkers=new ThumbnailWorkerPool(exe);
 const thumbnails=new Thumbnails({
  current:client=>client===core&&!client.closed,
- decode:(file,size,signal)=>decodeByHelper(exe,file,size,signal),
+ decode:(file,size,signal)=>thumbnailWorkers.decode(file,size,signal),
 });
 function assertFrame(ev){if(shuttingDown||!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
 function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
@@ -77,8 +81,8 @@ function active(){
  return core;
 }
 async function clearSession(){
- runningImport=null;
- thumbnails.reset();files.clear();previews.clear();byItem.clear();
+ runningImport=null;sourceJob=null;
+ thumbnails.reset();thumbnailWorkers.reset();files.clear();previews.clear();byItem.clear();
  for(const stream of streams)stream.destroy();
  streams.clear();
  await exchange.clear();
@@ -134,21 +138,31 @@ async function preview(req){
   const u=new URL(req.url),token=u.pathname.slice(1),id=previews.get(token),client=core;
   if(u.host!=='local'||!['GET','HEAD'].includes(req.method)||!client||client.closed)return new Response(null,{status:404});
   if(token.startsWith('thumb/')){
-   const ticket=token.slice(6),bytes=await thumbnails.get(ticket,req.signal);
-   if(!bytes||client!==core||!thumbnails.has(ticket))return new Response(null,{status:404});
+   const origin=req.headers.get('origin');
+   if(u.protocol!=='rs-media:'||u.username||u.password||u.search||u.hash||
+      !/^thumb\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u.test(token)||
+      (origin!==null&&origin!==APP_ORIGIN))return new Response(null,{status:404});
+   const ticket=token.slice(6);
+   if(!thumbnails.has(ticket)||req.method==='HEAD'&&thumbnails.managed(ticket))return new Response(null,{status:404});
+   const bytes=await thumbnails.get(ticket,req.signal);
+   const current=client===core&&thumbnails.has(ticket);
+   if(req.method==='GET')thumbnails.retire(ticket);
+   if(!bytes||!current)return new Response(null,{status:404});
    return new Response(req.method==='HEAD'?null:bytes,{headers:{
     'Content-Type':'image/png','Content-Length':String(bytes.length),'X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'none'; sandbox",'Cache-Control':'no-store',
+    ...(origin===APP_ORIGIN?{'Access-Control-Allow-Origin':APP_ORIGIN}:{}),Vary:'Origin',
    }});
   }
   const picked=files.get(token);
   if(!id&&!picked)return new Response(null,{status:404});
-  const filePath=picked||(await client.request('item.preview',{id})).path;
+  const source=picked?null:await client.request('item.preview',{id});
+  const filePath=picked||source?.path;
   if(client!==core||!path.isAbsolute(filePath))return new Response(null,{status:404});
   file=picked?await files.openPreview(token):await fs.open(filePath,'r');
   const stat=await file.stat();if(!stat.isFile()||stat.size<1)throw Error();
   const buf=Buffer.alloc(16);const {bytesRead}=await file.read(buf,0,16,0);
-  const mime=previewMime(filePath,buf.subarray(0,bytesRead));
+  const mime=previewMime(filePath,buf.subarray(0,bytesRead),source?.format);
   if(!mime||client!==core||(picked&&!files.has(token)))return new Response(null,{status:415});
   const slice=range(req.headers.get('range'),stat.size);
   if(slice===false)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+stat.size}});
@@ -276,11 +290,89 @@ async function openOriginalItem(input){
   throw new CoreError('open_original_failed','Не удалось открыть оригинал. Файл может быть недоступен или выбранное приложение не поддерживает его.');
  }finally{dialogOpen=false;}
 }
+function sourceInput(input,optional){
+ if(!record(input))throw new CoreError('invalid_params','Недопустимый запрос к подключённой папке.');
+ const keys=Object.keys(input);
+ if(optional&&keys.length===0)return {};
+ if(keys.length!==1||keys[0]!=='id'||typeof input.id!=='string'||!input.id||input.id.length>128||
+    Buffer.byteLength(input.id,'utf8')>128||input.id.includes('\0'))
+  throw new CoreError('invalid_params','Выберите подключённую папку.');
+ return {id:input.id};
+}
+async function withSourceMutation(action){
+ const client=active(),owner=win;
+ checkLibraryIdle();
+ if(!owner?.isFocused())throw new CoreError('busy','Переключитесь на окно RefShelf.');
+ const job={client,owner};
+ sourceJob=job;mutating++;
+ const current=()=>{
+  if(sourceJob!==job||client!==core||owner!==win||owner.isDestroyed()||client.closed)
+   throw connectionProblem??libraryChanged();
+ };
+ try{
+  const result=await action(client,owner,current);
+  current();return result;
+ }finally{if(sourceJob===job)sourceJob=null;mutating--;}
+}
+async function listSources(...args){
+ if(args.length)throw new CoreError('invalid_params','Недопустимый запрос к подключённым папкам.');
+ const client=active(),rows=await client.request('source.list',{});
+ if(client!==core)throw connectionProblem??libraryChanged();
+ return rows;
+}
+async function connectSource(...args){
+ if(args.length)throw new CoreError('invalid_params','Выберите папку через системный диалог.');
+ return withSourceMutation(async(client,owner,current)=>{
+  dialogOpen=true;
+  try{
+   const {canceled,filePaths}=await dialog.showOpenDialog(owner,{title:'Подключить папку',properties:['openDirectory']});
+   current();
+   if(canceled)return null;
+   if(filePaths.length!==1||!path.isAbsolute(filePaths[0]))
+    throw new CoreError('invalid_params','Выберите одну папку.');
+   return await client.request('source.add',{path:filePaths[0]});
+  }finally{dialogOpen=false;}
+ });
+}
+async function scanSources(input,id){
+ const filter=sourceInput(input,true);
+ if(typeof id!=='string'||!/^[1-9]\d{0,14}$/u.test(id))
+  throw new CoreError('invalid_params','Недопустимый запрос сканирования.');
+ return withSourceMutation((client,owner,current)=>client.request('source.scan',{...filter,progress:true},{
+  sourceProgress:data=>{
+   try{current();if(!owner.webContents.isDestroyed())owner.webContents.send('rs:source-progress',{id,data});}catch{}
+  },
+ }));
+}
+async function disconnectSource(input){
+ const params=sourceInput(input,false);
+ return withSourceMutation(async(client,owner,current)=>{
+  const rows=await client.request('source.list',{});
+  current();
+  const source=rows.find(row=>row.id===params.id);
+  if(!source)throw new CoreError('invalid_params','Эта папка больше не подключена.');
+  dialogOpen=true;
+  try{
+   const {response}=await dialog.showMessageBox(owner,{type:'warning',title:'Отключить папку?',
+    message:'Оригиналы останутся на диске.',
+    detail:source.path+'\n\nКарточки без других доступных копий могут исчезнуть из выдачи. Их метаданные сохранятся.',
+    buttons:['Отмена','Отключить'],defaultId:0,cancelId:0,noLink:true});
+   current();
+   if(response!==1)return {cancelled:true};
+   await client.request('source.remove',params);
+   return {cancelled:false};
+  }finally{dialogOpen=false;}
+ });
+}
+function isWrite(method){
+ return method==='notification.read'||method==='notification.read_all'||method==='item.edit_many'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
+}
 async function request(method,params,progressId){
  if(progressId!==undefined&&(method!=='item.import'||typeof progressId!=='string'||!/^[1-9]\d{0,14}$/u.test(progressId)))
   throw Error('Недопустимый запрос прогресса.');
  if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
- const client=active();
+ const client=active(),write=isWrite(method);
+ if(sourceJob&&write)throw new CoreError('busy','Дождитесь завершения операции с подключённой папкой.');
  if((method==='item.metadata'||method==='item.edit_many')&&!validItemMetadataRequest(method,params))
   throw new CoreError('invalid_params','Недопустимый запрос к метаданным карточек.');
  if(method==='item.thumbnail')return thumbnails.grant(client,params);
@@ -295,7 +387,6 @@ async function request(method,params,progressId){
  const job=importing?{client,owner:win,id:progressId}:null;
  if(job)runningImport=job;
  if(importing)params=progressId===undefined?importing.params:{...importing.params,progress:true};
- const write=method==='notification.read'||method==='item.edit_many'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
  if(write)mutating++;
  try{
   if(method==='item.trash'){
@@ -347,6 +438,7 @@ void app.whenReady().then(async()=>{
  protocol.handle('refshelf',asset);protocol.handle('rs-media',preview);
  for(const [ch,fn] of Object.entries({'rs:request':request,'rs:library':chooseLibrary,'rs:imports':chooseFiles,'rs:release-imports':handles=>files.release(handles),
    'rs:restore-library':restoreLibrary,'rs:leave-library':leaveLibrary,'rs:open-original':openOriginalItem,
+  'rs:list-sources':listSources,'rs:connect-source':connectSource,'rs:scan-sources':scanSources,'rs:disconnect-source':disconnectSource,
   'rs:drop-paths':paths=>exchange.dropPaths(active(),paths),
   'rs:drop-begin':(name,size)=>exchange.begin(active(),name,size),
   'rs:drop-append':(token,position,data)=>exchange.append(active(),token,position,data),
@@ -356,7 +448,10 @@ void app.whenReady().then(async()=>{
   'rs:copy-media':params=>exchange.copy(clipboardClient(),params),
   'rs:prepare-media-drag':params=>exchange.prepare(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{
    assertFrame(ev);
-   return ['rs:request','rs:library','rs:restore-library','rs:leave-library','rs:open-original'].includes(ch)?outcome(()=>fn(...args)):fn(...args);
+   return ['rs:request','rs:library','rs:restore-library','rs:leave-library','rs:open-original','rs:list-sources','rs:connect-source','rs:scan-sources','rs:disconnect-source'].includes(ch)?outcome(()=>fn(...args)):fn(...args);
+ });
+ ipcMain.on('rs:thumbnail-demand',(ev,input)=>{
+  try{assertFrame(ev);thumbnails.updateDemand(active(),input);}catch{}
  });
  ipcMain.on('rs:start-media-drag',async(ev,token)=>{
   if(typeof token!=='string'||!/^[\da-f-]{36}$/iu.test(token))return;
@@ -376,7 +471,7 @@ void app.whenReady().then(async()=>{
  const unusable=new Set(['library_not_found','incompatible_format','newer_schema','unsupported_schema','invalid_catalog','integrity_failed','recovery_required']);
  timer=setInterval(async()=>{
   const client=core;
-  if(polling||!client||client.closed||selecting||client.pending.size)return;
+  if(polling||!client||client.closed||selecting||sourceJob||client.pending.size)return;
   polling=true;
   try{
    const info=await client.request('library.info',{}, {timeoutMs:HEALTH_TIMEOUT});

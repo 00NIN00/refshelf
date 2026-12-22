@@ -38,7 +38,7 @@ pub use import::{
     ImportFailure, ImportInput, ImportPhase, ImportProgress, ImportReport, ImportRequest, Imported,
     VideoValidation,
 };
-pub use item::ItemInfo;
+pub use item::{ItemInfo, ItemPreviewInfo};
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
 pub use notifications::Notification;
 pub use query::{
@@ -47,7 +47,7 @@ pub use query::{
 };
 pub use snapshot_restore::{RestoreIssue, RestoreReport};
 pub use sources::Source;
-pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
+pub use sync::{SourcePhase, SourceProgress, UpdateFailure, UpdateReport, UpdateRequest};
 pub use trash::{TrashFailure, TrashReport, TrashedItem};
 
 #[cfg(test)]

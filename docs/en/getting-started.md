@@ -29,8 +29,18 @@ Choose **＋ Импорт** (Import), select a few test files, optionally assign
 | Drag cards into another app | Transfer the selected originals without moving them. Receiver support varies. |
 | Ctrl+drag onto a manual collection | Add membership without copying the file. **Добавить файлы** (Add files) also works. |
 
+## Connect an existing folder
+
+The published 0.1.0-alpha.1 ZIP connects folders through the [CLI](cli.md). In a build that includes the connected-folder interface, open **Подключённые папки** (Connected folders) in the sidebar and choose **Подключить папку** (Connect folder). This indexes files where they are, without copying or moving them. Use **Импорт** (Import) when you want a separate library copy.
+
+You can rescan one folder or all connected folders and review warnings and failures. The progress bar fills as files are checked once their number is known. Discovery is indeterminate; for multiple folders, the bar tracks the current folder rather than an estimated overall percentage. Folder availability reflects the last check, not live monitoring. Disconnecting a folder leaves its originals alone. Cards with no other usable copy may disappear from search, but their metadata stays in the catalog.
+
+## Read notifications
+
+In builds that include the bulk action, open **Уведомления** (Notifications) and choose **Прочитать все** (Mark all as read). It marks the unread notifications already shown in the panel without deleting their history. New notifications that arrive during the action stay unread. This action is not in the published 0.1.0-alpha.1 ZIP.
+
 ## Protect your originals
 
 **В системную корзину** (Move to Recycle Bin) affects the actual file, even an external original. To remove an item from a collection, remove its membership instead. For a full backup, close RefShelf and copy the library folder to a separate location; back up connected external folders separately. A catalog snapshot contains metadata, not media.
 
-Manage connected folders and snapshots with the [bundled CLI](cli.md). Restore a snapshot into a **new, nonexistent** folder and check it before changing the old library. After a lost connection, **Открыть снова** (Reopen) reconnects without replaying writes: check the last change before repeating it. See [supported formats](formats.md) before importing videos or HEIC.
+Use the [bundled CLI](cli.md) to create and restore snapshots. Restore a snapshot into a **new, nonexistent** folder and check it before changing the old library. After a lost connection, **Открыть снова** (Reopen) reconnects without replaying writes: check the last change before repeating it. See [supported formats](formats.md) before importing videos or HEIC.

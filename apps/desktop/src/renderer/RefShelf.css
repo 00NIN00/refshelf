@@ -83,3 +83,32 @@
 .rs-bulk-note-review{margin:8px 0}
 .rs-bulk-note-base{max-height:4.5em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .rs-bulk-read-error{font-size:12px;color:var(--danger);margin-bottom:8px}
+
+/* Connected folders management uses the shared native dialog and controls. */
+.rs-source-dialog{width:min(650px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;scrollbar-gutter:stable}
+.rs-source-body{min-width:0}
+.rs-source-list,.rs-source-issues ul{list-style:none;padding:0;margin:0}
+.rs-source-list{max-height:min(28dvh,245px);overflow:auto;scrollbar-gutter:stable;padding:3px}
+.rs-source-row{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;padding:9px 3px;border-bottom:1px solid #414141}
+.rs-source-description{display:grid;min-width:0;gap:4px;overflow-wrap:anywhere}
+.rs-source-description span{font-size:12px;color:var(--muted)}
+.rs-source-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rs-source-row .rs-source-actions{flex-shrink:0}
+.rs-source-progress{min-height:54px}
+.rs-source-progress [role=status]{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding-block:6px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.rs-source-progress progress{display:block;width:100%;height:12px;accent-color:var(--accent)}
+.rs-source-progress progress[value]{appearance:none;border:0;border-radius:6px;overflow:hidden}
+.rs-source-progress progress[value]::-webkit-progress-bar{background:var(--line);border-radius:6px}
+.rs-source-progress progress[value]::-webkit-progress-value{background:var(--accent);border-radius:6px}
+.rs-source-progress-empty{flex-basis:100%}
+.rs-source-report{padding:9px 0;overflow-wrap:anywhere}
+.rs-source-issues{margin-block:5px}
+.rs-source-issues summary{cursor:pointer}
+.rs-source-issues ul{max-height:12dvh;overflow:auto;scrollbar-gutter:stable}
+.rs-source-issues li{display:grid;gap:2px;color:var(--muted);padding:4px;font-size:12px}
+.rs-source-body .dialog-actions{flex-wrap:wrap}
+@media(max-width:500px){
+ .rs-source-row{align-items:flex-start;flex-direction:column}
+ .rs-source-dialog .dialog-header{padding:14px 12px 10px}
+ .rs-source-dialog .dialog-body{padding:0 12px 12px}
+}

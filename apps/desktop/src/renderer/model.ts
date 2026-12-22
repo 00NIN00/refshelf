@@ -45,7 +45,23 @@ export type ImportProgress={
  file_index:number;total_files:number;completed_files:number;
  bytes_done?:number;bytes_total?:number;
 };
+export type ConnectedSource={
+ id:string;path:string;enabled:boolean;generation:number;
+ availability:'online'|'root_offline'|'permission_denied'|'unverified';
+};
+export type SourceProgress={
+ phase:'discovering'|'indexing';attempted:number;
+ source_count?:number;source_index?:number;source_attempted?:number;source_total?:number;
+};
+export type SourceScanIssue={source_id:string;path:string;code:string;message:string};
+export type SourceScanReport={scanned:number;added:number;updated:number;failures:SourceScanIssue[];warnings:SourceScanIssue[]};
 type RefShelf = {
+ updateThumbnailDemand?(input:{url:string;priority:0|1|2;sequence:number}):void;
+ listSources():Promise<ConnectedSource[]>;
+ connectSource():Promise<ConnectedSource|null>;
+ scanSources(input?:{id?:string}):Promise<SourceScanReport>;
+ disconnectSource(input:{id:string}):Promise<{cancelled:boolean}>;
+ onSourceProgress(cb:(progress:SourceProgress)=>void):()=>void;
  onImportProgress(cb:(progress:ImportProgress)=>void):()=>void;
   request<T=unknown>(method:string,params?:Record<string,unknown>):Promise<T>;
   pickLibrary(input:{mode:LibraryMode}):Promise<Lib|null>;

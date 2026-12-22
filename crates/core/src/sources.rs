@@ -12,6 +12,7 @@ pub struct Source {
     pub path: String,
     pub enabled: bool,
     pub generation: i64,
+    pub availability: String,
 }
 
 pub(crate) fn regular_directory_chain(path: &Path) -> Result<PathBuf, Error> {
@@ -90,17 +91,17 @@ impl Library {
             })?
             .to_owned();
         self.catalog_write(|tx| {
-            let existing: Option<(String, bool, i64)> = tx
+            let existing: Option<(String, bool, i64, String)> = tx
                 .query_row(
-                    "SELECT id,enabled,generation FROM sources WHERE path=?1 COLLATE NOCASE",
+                    "SELECT id,enabled,generation,availability FROM sources WHERE path=?1 COLLATE NOCASE",
                     [&path],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?;
-            if let Some((id, enabled, generation)) = existing {
+            if let Some((id, enabled, generation, availability)) = existing {
                 if !enabled {
                     tx.execute(
-                        "UPDATE sources SET enabled=1,generation=generation+1 WHERE id=?1",
+                        "UPDATE sources SET enabled=1,generation=generation+1,availability='unverified' WHERE id=?1",
                         [&id],
                     )?;
                 }
@@ -109,6 +110,7 @@ impl Library {
                     path: path.clone(),
                     enabled: true,
                     generation: generation + i64::from(!enabled),
+                    availability: if enabled { availability } else { "unverified".into() },
                 });
             }
             let id = catalog::new_id(tx)?;
@@ -121,6 +123,7 @@ impl Library {
                 path: path.clone(),
                 enabled: true,
                 generation: 1,
+                availability: "unverified".into(),
             })
         })
     }
@@ -129,7 +132,7 @@ impl Library {
         self.catalog_read(|tx| {
             Ok(tx
                 .prepare(
-                    "SELECT id,path,enabled,generation FROM sources WHERE enabled=1 ORDER BY id",
+                    "SELECT id,path,enabled,generation,availability FROM sources WHERE enabled=1 ORDER BY id",
                 )?
                 .query_map([], |r| {
                     Ok(Source {
@@ -137,6 +140,7 @@ impl Library {
                         path: r.get(1)?,
                         enabled: r.get(2)?,
                         generation: r.get(3)?,
+                        availability: r.get(4)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?)

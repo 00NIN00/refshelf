@@ -60,7 +60,7 @@ impl Session {
                 "missing response to {method}"
             );
             let value: Value = serde_json::from_str(&line).unwrap();
-            if value["event"] == "import.progress" {
+            if value["event"] == "import.progress" || value["event"] == "source.progress" {
                 self.progress.push(value);
             } else if value["event"] == "catalog.changed" {
                 self.changes
@@ -1068,4 +1068,214 @@ fn bulk_metadata_is_exact_atomic_revision_guarded_and_idempotent() {
         "untouched"
     );
     assert_eq!(session.changes, [revision + 1, revision + 2, revision + 3]);
+}
+
+#[cfg(windows)]
+#[test]
+fn connected_source_rpc_status_progress_and_disconnect_preserve_originals() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let source = area.path().join("source");
+    let offline = area.path().join("offline");
+    std::fs::create_dir(&source).unwrap();
+    let original = source.join("fixture.gif");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif");
+    let bytes = std::fs::read(fixture).unwrap();
+    std::fs::write(&original, &bytes).unwrap();
+    let video_bytes = b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00mp42\x00\x00\x00\x09mdat\x00";
+    std::fs::write(source.join("quick.mp4"), video_bytes).unwrap();
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    let list = |s: &mut Session| s.request("list", "source.list", json!({}))["result"].clone();
+    assert_eq!(list(&mut session), json!([]));
+    assert_eq!(
+        session.request("relative", "source.add", json!({"path":"relative"}))["error"]["code"],
+        "invalid_params"
+    );
+    let added = session.request("add", "source.add", json!({"path":source}));
+    let row = &added["result"];
+    let id = row["id"].as_str().unwrap_or_else(|| panic!("{added}"));
+    assert_eq!(row["availability"], "unverified");
+    assert_eq!(list(&mut session), json!([row]));
+    let scan = session.request("scan", "source.scan", json!({"id":id,"progress":true}));
+    assert_eq!(scan["result"]["added"], 2, "{scan}");
+    assert_eq!(scan["result"]["scanned"], 2);
+    assert_eq!(scan["result"]["failures"], json!([]));
+    let events = &session.progress;
+    assert_eq!(
+        events[0],
+        json!({"event":"source.progress","id":"scan","data":{"phase":"discovering","attempted":0,"source_count":1,"source_index":1}})
+    );
+    assert_eq!(
+        events[1],
+        json!({"event":"source.progress","id":"scan","data":{"phase":"indexing","attempted":0,"source_count":1,"source_index":1,"source_attempted":0,"source_total":2}})
+    );
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"source.progress","id":"scan","data":{"phase":"indexing","attempted":2,"source_count":1,"source_index":1,"source_attempted":2,"source_total":2}})
+    );
+    assert_eq!(list(&mut session)[0]["availability"], "online");
+    let found = session.request("cards", "catalog.search", json!({}));
+    let rows = found["result"]["items"].as_array().unwrap();
+    let item = rows
+        .iter()
+        .find(|row| row["name"] == "fixture.gif")
+        .unwrap();
+    let card = item["id"].as_str().unwrap();
+    assert!(item["own_path"].is_null());
+    assert!(rows.iter().any(|row| row["name"] == "quick.mp4"
+        && row["media_type"] == "mp4"
+        && row["own_path"].is_null()));
+    session.request("note", "item.edit", json!({"id":card,"note":"retain note"}));
+    std::fs::rename(&source, &offline).unwrap();
+    assert_eq!(list(&mut session)[0]["availability"], "online");
+    session.progress.clear();
+    let report = session.request("offline", "source.scan", json!({"id":id}));
+    assert_eq!(report["result"]["failures"][0]["source_id"], id);
+    assert!(session.progress.is_empty());
+    assert_eq!(list(&mut session)[0]["availability"], "root_offline");
+    std::fs::rename(&offline, &source).unwrap();
+    assert_eq!(
+        session.request("remove", "source.remove", json!({"id":id}))["result"],
+        json!({"removed":id})
+    );
+    assert_eq!(list(&mut session), json!([]));
+    let again = session.request("add", "source.add", json!({"path":source}));
+    assert_eq!(again["result"]["id"], id);
+    assert_eq!(again["result"]["availability"], "unverified");
+    session.request("again", "source.scan", json!({}));
+    assert!(session.progress.is_empty());
+
+    let empty = area.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    session.request("empty", "source.add", json!({"path":empty}));
+    std::fs::write(source.join("broken.gif"), b"GIF89a incomplete").unwrap();
+    let both = session.request("both", "source.scan", json!({"progress":true}));
+    assert_eq!(both["result"]["failures"].as_array().unwrap().len(), 1);
+    let events = &session.progress;
+    let attempted = |event: &Value| event["data"]["attempted"].as_u64().unwrap();
+    assert!(
+        events
+            .windows(2)
+            .all(|pair| attempted(&pair[0]) <= attempted(&pair[1]))
+    );
+    assert!(
+        events
+            .iter()
+            .all(|e| e["id"] == "both" && e["data"]["source_count"] == 2)
+    );
+    assert_eq!(attempted(events.last().unwrap()), 3);
+    for source_index in [1, 2] {
+        let source_events = events
+            .iter()
+            .filter(|e| e["data"]["source_index"] == source_index)
+            .collect::<Vec<_>>();
+        assert_eq!(source_events[0]["data"]["phase"], "discovering");
+        assert!(source_events[0]["data"].get("source_total").is_none());
+        assert_eq!(source_events[1]["data"]["source_attempted"], 0);
+        let last = &source_events.last().unwrap()["data"];
+        assert_eq!(last["source_attempted"], last["source_total"]);
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| e["data"]["source_total"] == 0 && e["data"]["source_attempted"] == 0)
+    );
+    let info = session.request("card", "item.info", json!({"id":card}));
+    assert_eq!(info["result"]["note"], "retain note");
+    assert!(info["result"]["own_path"].is_null());
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(source.join("quick.mp4")).unwrap(),
+        video_bytes
+    );
+}
+
+#[test]
+fn bulk_notification_snapshot_marks_850_without_taking_new_rows_or_history() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<850)
+        INSERT INTO notifications(id,kind,path) SELECT 'notice-'||i,'rediscovered','fixture.gif' FROM n;").unwrap();
+    let mut session = Session::start(&root);
+    let list =
+        |s: &mut Session| s.request("list", "notification.list", json!({}))["result"].clone();
+    let first = list(&mut session);
+    let ids = first
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 850);
+    db.execute(
+        "INSERT INTO notifications(id,kind,path) VALUES('new','source_online','fixture')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let revision =
+        session.request("start", "library.info", json!({}))["result"]["catalog_revision"]
+            .as_i64()
+            .unwrap();
+    for affected in [850, 0] {
+        assert_eq!(
+            session.request("read", "notification.read_all", json!({"ids":ids}))["result"],
+            json!({"affected":affected})
+        );
+    }
+    let history = list(&mut session);
+    let history = history.as_array().unwrap();
+    assert_eq!(history.len(), 851);
+    let unread = history
+        .iter()
+        .filter(|n| n["unread"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0]["id"], "new");
+    assert_eq!(session.changes, [revision + 1]);
+}
+
+#[cfg(windows)]
+#[test]
+fn preview_uses_catalog_image_format_when_a_supported_suffix_is_mislabeled() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let source = area.path().join("folder");
+    std::fs::create_dir(&source).unwrap();
+    let original = source.join("fixture.jpg");
+    let png = include_bytes!("../../../apps/desktop/assets/refshelf.png");
+    std::fs::write(&original, png).unwrap();
+    std::fs::write(source.join("wrong.exe"), png).unwrap();
+    std::fs::write(
+        source.join("not-an-image.jpg"),
+        b"<html>not an image</html>",
+    )
+    .unwrap();
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    let add = session.request("source", "source.add", json!({"path":source}));
+    let scan = session.request("scan", "source.scan", json!({"id":add["result"]["id"]}));
+    assert_eq!(scan["result"]["added"], 1);
+    assert_eq!(scan["result"]["failures"].as_array().unwrap().len(), 1);
+    let found = session.request("search", "catalog.search", json!({}));
+    let cards = found["result"]["items"].as_array().unwrap();
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!(card["name"], "fixture.jpg");
+    assert_eq!(card["media_type"], "png");
+    let result = session.request("preview", "item.preview", json!({"id":card["id"]}));
+    assert_eq!(result["result"]["media_type"], "image");
+    assert_eq!(result["result"]["format"], "png");
+    let resolved = Path::new(result["result"]["path"].as_str().unwrap());
+    assert_eq!(resolved, original.canonicalize().unwrap());
+    assert_eq!(std::fs::read(resolved).unwrap(), png);
+    assert!(
+        std::fs::read_dir(root.join("media"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
 }

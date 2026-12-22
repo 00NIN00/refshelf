@@ -1,4 +1,4 @@
-use super::{UpdateFailure, UpdateReport, UpdateRequest};
+use super::{SourcePhase, SourceProgress, UpdateFailure, UpdateReport, UpdateRequest};
 use crate::{
     Error, ErrorCode, ImportRequest, Library, catalog, db, identity, media, operations, sources,
 };
@@ -10,6 +10,7 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
+    time::{Duration, Instant},
 };
 
 struct OwnedReturn {
@@ -241,6 +242,26 @@ impl Library {
             ));
         }
         let mut report = UpdateReport::default();
+        let source_count = roots.len();
+        let emit = |phase, source_index, attempted, source_work: Option<(usize, usize)>| {
+            if let Some(progress) = request.source_progress {
+                progress(SourceProgress {
+                    phase,
+                    attempted,
+                    source_count,
+                    source_index,
+                    source_attempted: source_work.map(|(done, _)| done),
+                    source_total: source_work.map(|(_, total)| total),
+                });
+            }
+        };
+        let mut attempted = 0;
+        emit(
+            SourcePhase::Discovering,
+            (source_count != 0).then_some(1),
+            attempted,
+            None,
+        );
         let before = tx.total_changes();
         let mut pinned_external: Vec<(Vec<File>, File)> = Vec::new();
         // Restoring an owned file uses only its recorded path, never a scan of
@@ -365,7 +386,11 @@ impl Library {
                 pinned_external.push(guard);
             }
         }
-        for (source, root, generation) in roots {
+        for (index, (source, root, generation)) in roots.into_iter().enumerate() {
+            let source_index = Some(index + 1);
+            if index != 0 {
+                emit(SourcePhase::Discovering, source_index, attempted, None);
+            }
             let root = PathBuf::from(root);
             let mut files = Vec::new();
             if let Err(error) = sources::regular_directory_chain(&root) {
@@ -405,6 +430,16 @@ impl Library {
             )?;
             let mut complete = walk(&root, &source, &request, &mut report, &mut files);
             let mut seen = HashSet::new();
+            let source_total = files.len();
+            let source_start = attempted;
+            let mut last_attempted = attempted;
+            let mut last_progress: Option<Instant> = None;
+            emit(
+                SourcePhase::Indexing,
+                source_index,
+                attempted,
+                Some((0, source_total)),
+            );
             for path in files {
                 if cancelled(&request) {
                     failure(
@@ -450,7 +485,7 @@ impl Library {
                             Ok(())
                         }
                     })?;
-                    let media = media::validate(
+                    let media = media::validate_with_mode(
                         &path,
                         &ImportRequest {
                             ffmpeg: request.ffmpeg.clone(),
@@ -458,6 +493,9 @@ impl Library {
                             cancel: request.cancel,
                             ..Default::default()
                         },
+                        request
+                            .video_validation
+                            .unwrap_or(crate::VideoValidation::Full),
                     )?;
                     identity::unchanged(&path, &file, &stamp)?;
                     if sources::regular_directory_chain(parent)? != parent {
@@ -614,6 +652,31 @@ impl Library {
                 } else {
                     tx.execute_batch("RELEASE source_item")?;
                 }
+                // Count settled attempts, not successful additions or work in flight.
+                if request.source_progress.is_some() {
+                    attempted += 1;
+                    let now = Instant::now();
+                    if last_progress
+                        .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(125))
+                    {
+                        emit(
+                            SourcePhase::Indexing,
+                            source_index,
+                            attempted,
+                            Some((attempted - source_start, source_total)),
+                        );
+                        last_attempted = attempted;
+                        last_progress = Some(now);
+                    }
+                }
+            }
+            if last_attempted != attempted {
+                emit(
+                    SourcePhase::Indexing,
+                    source_index,
+                    attempted,
+                    Some((attempted - source_start, source_total)),
+                );
             }
             if !complete {
                 tx.execute("UPDATE cards SET state='source_unavailable',state_reason='unverified' WHERE own_path IS NULL AND state!='archived' AND external_path IN (SELECT path FROM source_files WHERE source_id=?1 AND availability='unverified')",[&source])?;
