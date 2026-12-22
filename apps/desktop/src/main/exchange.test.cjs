@@ -122,7 +122,23 @@ test('trusted paste and HTML drag each grant only one scoped preload action',asy
  assert.equal(calls.at(-1)[0],'rs:start-media-drag'); // Send occurs before awaiting the result.
  assert.equal((await result).started,true);
  await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
- assert.equal(calls.filter(([ch])=>ch==='rs:start-media-drag').length,1);
+ const card={hasAttribute:key=>key==='data-rs-export-card'};
+ await api.prepareMediaDrag({ids:['fixture']});
+ fire('dragstart',{composedPath:()=>[card],shiftKey:true});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[marker],shiftKey:true});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[card],isTrusted:false});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('keydown',{key:'Shift',code:'ShiftLeft'});
+ fire('dragstart',{composedPath:()=>[card]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('keyup',{key:'Shift',code:'ShiftLeft',isTrusted:false});
+ fire('dragstart',{composedPath:()=>[card]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('keyup',{key:'Shift',code:'ShiftLeft'});
+ fire('pointerdown',{shiftKey:true});
+ fire('blur',{target:{}}); // Moving focus within the app does not clear held keys.
+ fire('dragstart',{composedPath:()=>[card]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('blur',{target:windowStub});
+ fire('dragstart',{composedPath:()=>[card]});assert.equal((await api.startMediaDrag({token:'known'})).started,true);
+ await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ assert.equal(calls.filter(([ch])=>ch==='rs:start-media-drag').length,2);
 });
 
 test('native drag validates one-use selection, ignores reentry and releases after the native call',async()=>{
