@@ -144,19 +144,23 @@ fn variable_int(data: &[u8]) -> Option<(usize, usize)> {
     Some((value, width))
 }
 
-fn is_webm(header: &[u8]) -> Option<bool> {
+fn is_webm(header: &[u8]) -> Option<(bool, usize)> {
     let (size, width) = variable_int(header.get(4..)?)?;
     let mut elements = header.get(4 + width..4 + width + size)?;
+    let mut webm = None;
     while !elements.is_empty() {
         let (_, id_width) = variable_int(elements)?;
         let (size, width) = variable_int(elements.get(id_width..)?)?;
         let data = elements.get(id_width + width..id_width + width + size)?;
         if elements.get(..id_width)? == [0x42, 0x82] {
-            return Some(data == b"webm");
+            if webm.is_some() {
+                return None;
+            }
+            webm = Some(data == b"webm");
         }
         elements = elements.get(id_width + width + size..)?;
     }
-    None
+    webm.map(|recognized| (recognized, 4 + width + size))
 }
 
 pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media, Error> {
@@ -190,8 +194,11 @@ pub(crate) fn validate_with_mode(
         "webp"
     } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return match is_webm(&header) {
-            Some(true) => video(path, "webm", request, mode),
-            Some(false) => Err(Error::new(
+            Some((true, end)) if mode == VideoValidation::Quick && length < end as u64 + 5 => {
+                Err(invalid("WebM has no complete following element header"))
+            }
+            Some((true, _)) => video(path, "webm", request, mode),
+            Some((false, _)) => Err(Error::new(
                 ErrorCode::UnsupportedMedia,
                 "Matroska container is not WebM",
             )),
@@ -255,6 +262,9 @@ pub(crate) fn validate_with_mode(
                     | b"M4V "
             )
         }) {
+            if mode == VideoValidation::Quick && length < size as u64 + 8 {
+                return Err(invalid("MP4 has no complete following box header"));
+            }
             return video(path, "mp4", request, mode);
         }
         return Err(Error::new(
@@ -277,6 +287,14 @@ fn video(
     request: &ImportRequest<'_>,
     mode: VideoValidation,
 ) -> Result<Media, Error> {
+    let media = Media {
+        kind,
+        width: None,
+        height: None,
+    };
+    if mode == VideoValidation::Quick {
+        return Ok(media);
+    }
     let default = std::env::current_exe()?.with_file_name("ffmpeg.exe");
     let exe = request.ffmpeg.as_deref().unwrap_or(&default);
     operations::require_windows_disk(exe)
@@ -288,7 +306,7 @@ fn video(
         || !exe.is_file()
     {
         return Err(unavailable(
-            "FFmpeg executable is required for MP4 and WebM",
+            "FFmpeg executable is required for full MP4 and WebM validation",
         ));
     }
     let mut command = Command::new(exe);
@@ -319,53 +337,27 @@ fn video(
     } else {
         command.args(["-f", "matroska"]);
     }
-    if mode == VideoValidation::Quick {
-        command.args(["-probesize", "1048576", "-analyzeduration", "2000000"]);
-    }
-    command.arg("-i").arg(path);
-    let (timeout, timeout_message, failure) = match mode {
-        VideoValidation::Quick => {
-            command.args(["-map", "0:V:0", "-frames:v", "1", "-an"]);
-            (
-                30,
-                "First-frame check exceeded 30 seconds",
-                "the first video frame",
-            )
-        }
-        VideoValidation::Full => {
-            command.args(["-map", "0:V", "-map", "0:a?"]);
-            (
-                30 * 60,
-                "FFmpeg validation exceeded 30 minutes",
-                "all video/audio streams",
-            )
-        }
-    };
     let mut child = command
-        .args(["-f", "null", "-"])
+        .arg("-i")
+        .arg(path)
+        .args(["-map", "0:V", "-map", "0:a?", "-f", "null", "-"])
         .spawn()
         .map_err(|error| unavailable(format!("Could not start FFmpeg: {error}")))?;
     let started = Instant::now();
     loop {
         let checked = request.check_cancel().and_then(|()| {
-            if started.elapsed() < Duration::from_secs(timeout) {
+            if started.elapsed() < Duration::from_secs(30 * 60) {
                 Ok(())
             } else {
-                Err(invalid(timeout_message))
+                Err(invalid("FFmpeg validation exceeded 30 minutes"))
             }
         });
         let result = checked.and_then(|()| child.try_wait().map_err(Into::into));
         match result {
-            Ok(Some(exit)) if exit.success() => {
-                return Ok(Media {
-                    kind,
-                    width: None,
-                    height: None,
-                });
-            }
+            Ok(Some(exit)) if exit.success() => return Ok(media),
             Ok(Some(exit)) => {
                 return Err(invalid(format!(
-                    "FFmpeg could not decode {failure} ({exit})"
+                    "FFmpeg could not decode all video/audio streams ({exit})"
                 )));
             }
             Ok(None) => thread::sleep(Duration::from_millis(25)),
@@ -383,5 +375,59 @@ fn pixel_limit(width: u32, height: u32) -> Result<(), Error> {
         Err(invalid("Media frame is empty or exceeds 128 megapixels"))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod signature_video_tests {
+    use super::*;
+    #[test]
+    fn quick_accepts_video_signatures_without_decoder_and_full_requires_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = ImportRequest {
+            ffmpeg: Some(dir.path().join("missing.exe")),
+            ..Default::default()
+        };
+        for (kind, bytes) in [
+            (
+                "mp4",
+                &b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00mp42\x00\x00\x00\x09mdat\x00"[..],
+            ),
+            (
+                "webm",
+                &b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67\xff\x00"[..],
+            ),
+        ] {
+            let path = dir.path().join("staged.tmp");
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                validate_with_mode(&path, &request, VideoValidation::Quick)
+                    .map(|m| m.kind)
+                    .unwrap(),
+                kind
+            );
+            assert!(
+                matches!(validate(&path,&request), Err(e) if e.code() == ErrorCode::DecoderUnavailable)
+            );
+        }
+    }
+
+    #[test]
+    fn quick_rejects_unrecognized_or_truncated_video_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("not-video.mp4");
+        for bytes in [
+            &b"unrelated file bytes"[..],
+            &b"\x00\x00\x00\x20ftypisom"[..],
+            &b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00"[..],
+            &b"\x1a\x45\xdf\xa3\x87\x42\x82\x84web"[..],
+            &b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm"[..],
+            &b"\x1a\x45\xdf\xa3\x8b\x42\x82\x88matroska"[..],
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(
+                matches!(validate_with_mode(&path,&ImportRequest::default(),VideoValidation::Quick), Err(e) if matches!(e.code(), ErrorCode::InvalidMedia | ErrorCode::UnsupportedMedia))
+            );
+        }
     }
 }

@@ -19,7 +19,7 @@ impl From<PathBuf> for ImportInput {
     }
 }
 
-/// How much of a newly imported video is decoded before accepting the staged copy.
+/// Checks only the video container signature (Quick) or decodes its streams (Full).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VideoValidation {
     Quick,
