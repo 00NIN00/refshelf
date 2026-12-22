@@ -922,3 +922,150 @@ fn import_opt_in_reports_real_request_bound_bytes_without_changing_results() {
     );
     assert!(session.progress.is_empty());
 }
+
+#[test]
+fn bulk_metadata_is_exact_atomic_revision_guarded_and_idempotent() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let r = root.to_str().unwrap();
+    cli(&["library", "init", r, "--json"]);
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO tags VALUES ('tag','Fixture tag','fixture tag');
+         INSERT INTO manual_collections VALUES ('group','Fixture collection');
+         INSERT INTO cards(id,name,media_type,state,note,favorite) VALUES
+            ('one','First','png','available','other note',0),
+            ('two','Second','png','missing','',1),
+            ('outside','Outside selection','png','archived','untouched',0);
+         INSERT INTO card_tags VALUES ('one','tag');
+         INSERT INTO collection_cards VALUES ('group','two');",
+    )
+    .unwrap();
+    drop(db);
+    let mut session = Session::start(&root);
+    let meta = |session: &mut Session, ids: Value| {
+        session.request("read", "item.metadata", json!({"ids":ids}))
+    };
+    let edit = |session: &mut Session, body| session.request("write", "item.edit_many", body);
+    let selected = json!(["one", "one", "two"]);
+    let first = meta(&mut session, selected.clone());
+    let revision = first["result"]["catalog_revision"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{first}"));
+    assert_eq!(
+        first["result"],
+        json!({"total":2,"favorite_count":1,"note":{"kind":"mixed"},"catalog_revision":revision})
+    );
+
+    for (body, code) in [
+        (json!({"ids":[],"favorite":true}), "invalid_params"),
+        (
+            json!({"ids":["one","unknown"],"favorite":true}),
+            "item_not_found",
+        ),
+        (
+            json!({"ids":["one",""],"favorite":true}),
+            "invalid_assignment",
+        ),
+        (
+            json!({"ids":["one","a".repeat(129)],"favorite":true}),
+            "invalid_assignment",
+        ),
+        (
+            json!({"ids":["one","two"],"note":"invalid\u{0000}"}),
+            "invalid_name",
+        ),
+        (
+            json!({"ids":["one","two"],"note":"both","favorite":true}),
+            "invalid_params",
+        ),
+        (json!({"ids":["one","two"]}), "invalid_params"),
+    ] {
+        let reply = edit(&mut session, body);
+        assert_eq!(reply["error"]["code"], code, "{reply:#}");
+    }
+    assert_eq!(
+        meta(&mut session, selected.clone())["result"],
+        first["result"]
+    );
+    assert_eq!(
+        edit(
+            &mut session,
+            json!({"ids":selected,"favorite":true,"expected_revision":revision})
+        )["result"],
+        json!({"affected":1})
+    );
+    let second = meta(&mut session, selected.clone())["result"].clone();
+    assert_eq!(second["favorite_count"], 2);
+    assert_eq!(second["catalog_revision"], revision + 1);
+    assert_eq!(
+        edit(
+            &mut session,
+            json!({"ids":selected,"note":"must not overwrite","expected_revision":revision})
+        )["error"]["code"],
+        "stale_page"
+    );
+    assert_eq!(meta(&mut session, selected.clone())["result"], second);
+    assert_eq!(
+        edit(
+            &mut session,
+            json!({"ids":selected,"favorite":true,"expected_revision":revision+1})
+        )["result"],
+        json!({"affected":0})
+    );
+    assert_eq!(meta(&mut session, selected.clone())["result"], second);
+
+    let note = "Общая заметка\nВторая строка";
+    assert_eq!(
+        cli(&[
+            "item",
+            "edit-many",
+            r,
+            "note",
+            note,
+            "--expected-revision",
+            &(revision + 1).to_string(),
+            "one",
+            "two",
+            "--json"
+        ]),
+        json!({"affected":2})
+    );
+    let third = meta(&mut session, selected.clone())["result"].clone();
+    assert_eq!(
+        third,
+        json!({"total":2,"favorite_count":2,"note":{"kind":"common","value":note},"catalog_revision":revision+2})
+    );
+    assert_eq!(cli(&["item", "metadata", r, "one", "two", "--json"]), third);
+    assert_eq!(
+        edit(
+            &mut session,
+            json!({"ids":selected,"note":"","expected_revision":revision+2})
+        )["result"],
+        json!({"affected":2})
+    );
+    let cleared = meta(&mut session, selected.clone())["result"].clone();
+    assert_eq!(cleared["note"], json!({"kind":"common","value":""}));
+    assert_eq!(cleared["catalog_revision"], revision + 3);
+    assert_eq!(
+        edit(
+            &mut session,
+            json!({"ids":selected,"note":"","expected_revision":revision+3})
+        )["result"],
+        json!({"affected":0})
+    );
+    assert_eq!(meta(&mut session, selected)["result"], cleared);
+    assert_eq!(
+        session.request("links", "item.info", json!({"id":"one"}))["result"]["tags"],
+        json!(["tag"])
+    );
+    assert_eq!(
+        session.request("links", "item.info", json!({"id":"two"}))["result"]["collections"],
+        json!(["group"])
+    );
+    assert_eq!(
+        meta(&mut session, json!(["outside"]))["result"]["note"]["value"],
+        "untouched"
+    );
+    assert_eq!(session.changes, [revision + 1, revision + 2, revision + 3]);
+}

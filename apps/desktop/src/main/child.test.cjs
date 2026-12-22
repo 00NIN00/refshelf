@@ -95,8 +95,8 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  await fs.writeFile(file,Buffer.from('89504e470d0a1a0a00000000','hex'));
  const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
  const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
- const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[];
- let failNext=null,libraryId='library-one',win,quits=0,importRun;
+ const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[],bulkCalls=[];
+ let failNext=null,libraryId='library-one',win,quits=0,importRun,bulkRun;
  class BrowserWindow extends EventEmitter{
   constructor(options){super();assert.equal(path.basename(options.icon),'refshelf.png');win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
    mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},
@@ -108,6 +108,14 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
   constructor(_exe,folder,notify,lost){this.folder=folder;this.notify=notify;this.lost=lost;this.closed=false;this.pending=new Map();connections.push(this);}
   async request(method,p={},options={}){
    if(method==='item.import')return new Promise(resolve=>{importRun={p,options,resolve};});
+   if(method==='item.metadata'){
+    bulkCalls.push({method,p});
+    return {total:2,favorite_count:1,note:{kind:'mixed'},catalog_revision:1};
+   }
+   if(method==='item.edit_many'){
+    bulkCalls.push({method,p});
+    return new Promise(resolve=>{bulkRun={resolve};});
+   }
    if(method==='protocol.info'){if(failNext){const error=failNext;failNext=null;throw error;}return {version:1};}
    if(method==='library.info')return {library_id:libraryId,catalog_revision:1};
    if(method==='item.preview')return {path:file,media_type:'image'};
@@ -133,6 +141,43 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  assert.equal(fresh.ok,true);assert.equal(fresh.value,null);assert.equal(chooser.length,0);
  const open=await ipc('rs:library',{mode:'open'});
  assert.equal(open.ok,true);assert.equal(open.value.id,'library-one');assert.equal(connections.length,1);
+ const ids=['a','b'];
+ const summary=await ipc('rs:request','item.metadata',{ids});
+ assert.equal(summary.ok,true);
+ assert.equal(summary.value.note.kind,'mixed');
+ assert.equal(summary.value.catalog_revision,1);
+ for(const [method,params] of [
+  ['item.metadata',{ids,folder:'not approved'}],
+  ['item.metadata',{ids:[]}],
+  ['item.metadata',{ids:['a',undefined]}],
+  ['item.metadata',{ids:['a',,'b']}],
+  ['item.metadata',{ids:['\0']}],
+  ['item.metadata',{ids:['é'.repeat(65)]}],
+  ['item.edit_many',{ids}],
+  ['item.edit_many',{ids,favorite:true,note:''}],
+  ['item.edit_many',{ids,favorite:1}],
+  ['item.edit_many',{ids,note:'\0'}],
+  ['item.edit_many',{ids,note:'',expected_revision:-1}],
+  ['item.edit_many',{ids,note:'',expected_revision:1.5}],
+  ['item.edit_many',{ids,note:'',path:'not approved'}],
+ ]){
+  assert.equal((await ipc('rs:request',method,params)).error.code,'invalid_params');
+ }
+ assert.equal((await ipc('rs:request','item.run_many',{ids})).ok,false);
+ assert.equal((await ipc('rs:request','item.edit_many',{ids,favorite:true},'8')).ok,false);
+ assert.equal(bulkCalls.length,1,'malformed fields never reach the active catalog');
+ assert.throws(()=>handlers.get('rs:request')(
+  {sender:win.webContents,senderFrame:{}},'item.edit_many',{ids,favorite:true}),/Untrusted window/);
+ const favorite={ids,favorite:true,expected_revision:1};
+ const edit=ipc('rs:request','item.edit_many',favorite);
+ assert.equal((await ipc('rs:leave-library')).error.code,'busy','metadata writes pin the current catalog');
+ bulkRun.resolve({affected:2});
+ assert.deepEqual((await edit).value,{affected:2});
+ const note={ids,note:''};
+ const clear=ipc('rs:request','item.edit_many',note);
+ bulkRun.resolve({affected:2});
+ assert.deepEqual((await clear).value,{affected:2});
+ assert.deepEqual(bulkCalls,[{method:'item.metadata',p:{ids}},{method:'item.edit_many',p:favorite},{method:'item.edit_many',p:note}]);
  const [pick]=await ipc('rs:imports');
  assert.equal((await ipc('rs:leave-library')).error.code,'busy','staged import must not be discarded');
  assert.equal(connections[0].closed,false);assert.equal(chooser.length,2);

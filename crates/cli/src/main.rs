@@ -46,7 +46,10 @@ fn main() -> ExitCode {
         ) || (group == "item"
             && args
                 .get(1)
-                .is_some_and(|action| action == "edit" || action == "assign")))
+                .and_then(|action| action.to_str())
+                .is_some_and(|action| {
+                    matches!(action, "edit" | "assign" | "metadata" | "edit-many")
+                })))
     {
         return catalog::command(group, &args[1..], json);
     }

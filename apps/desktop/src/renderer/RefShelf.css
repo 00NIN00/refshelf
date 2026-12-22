@@ -69,3 +69,17 @@
 .rs-import-progress-stage progress{height:5px}
 .rs-import-progress-stage progress::-webkit-progress-value{background:#7f9fbc}
 @media(max-width:420px){.rs-import-progress{grid-template-rows:32px 8px 17px 17px}.rs-import-progress-status{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,16px);gap:0}.rs-import-progress-status span{text-align:left}.rs-import-progress-detail{grid-template-columns:minmax(0,1fr) 8.5em}}
+.rs-bulk-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 18px 8px;min-width:0}
+.rs-bulk-heading .rs-selection{white-space:normal;margin:0}
+.rs-bulk-heading>.btn{min-height:26px;padding:3px 4px;line-height:1.2;white-space:normal;text-align:right}
+.rs-bulk-preview-caption{font-size:11px;color:var(--dim);margin:7px 18px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rs-bulk-favorite{position:relative}
+.rs-bulk-favorite[aria-pressed=mixed]{color:#f0db9a}
+.rs-fav-mixed-fill{position:absolute;inset:0;display:grid;place-items:center;clip-path:inset(0 50% 0 0);pointer-events:none}
+.rs-fav-mixed-fill .icon{fill:currentColor}
+.rs-bulk-note>p,.rs-bulk-note-review>p{margin:0 0 6px}
+.rs-bulk-note-confirm{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.4;margin:8px 0}
+.rs-bulk-note-confirm input{flex:none;margin:1px 0 0}
+.rs-bulk-note-review{margin:8px 0}
+.rs-bulk-note-base{max-height:4.5em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.rs-bulk-read-error{font-size:12px;color:var(--danger);margin-bottom:8px}

@@ -6,6 +6,7 @@ import {InspectorTags,tagKey} from './InspectorTags';
 import {TagFilterPopup,tagMatchShortcut} from './TagFilterPopup';
 import {ImportProgressPanel,makeImportRun,type ImportRun} from './ImportProgressPanel';
 import {InspectorNote,type NoteDrafts} from './InspectorNote';
+import {InspectorBulkNote,type BulkMetadata,type BulkEditResult} from './InspectorBulkNote';
 import {tagDeletionPlan} from './tagDeletion';
 import {ThumbnailContext,ThumbnailQueue,thumbnailSize} from './thumbnails';
 import './RefShelf.css';
@@ -26,6 +27,8 @@ const pointerOnBackdrop=(event:React.MouseEvent<HTMLDialogElement>)=>{
  return event.clientX<rect.left||event.clientX>=rect.right||event.clientY<rect.top||event.clientY>=rect.bottom;
 };
 type Session={library:Lib;key:number;live:boolean};
+type BulkPatch={favorite:boolean}|{note:string};
+type BulkRead={ids:string[];revision:number;reload:number;metadata:BulkMetadata|null;error?:string};
 const button=(caption:string,action:React.MouseEventHandler<HTMLButtonElement>,className='btn')=><button type="button" className={className} onClick={action}>{caption}</button>;
 const countLabel=(n:number)=>n+' '+(n%10===1&&n%100!==11?'файл':[2,3,4].includes(n%10)&&![12,13,14].includes(n%100)?'файла':'файлов');
 const rpcPage={limit:72,cursor:null};
@@ -118,6 +121,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const [active,setActive]=useState<string|null>(null),[selection,setSelection]=useState<Set<string>>(new Set());
  const [inspectorTagsOpen,setInspectorTagsOpen]=useState(false),[inspectorCollectionsOpen,setInspectorCollectionsOpen]=useState(false);
  const noteDrafts=useRef<NoteDrafts>(new Map());
+ const [bulkInfo,setBulkInfo]=useState<BulkRead|null>(null),[bulkReload,reloadBulk]=useState(0),editingBulk=useRef(false);
  const [dragOver,setDragOver]=useState(false),[staging,setStaging]=useState(false);
  const [inspector,setInspector]=useState(true),[nav,setNav]=useState(false),[layout,setLayout]=useState<'tiles'|'square'|'natural'>('tiles'),[cellSize,setCellSize]=useState(174),[sort,setSort]=useState<Sort>('newest');
  const [menu,setMenu]=useState<Menu|null>(null),[modal,setModal]=useState<Modal|null>(null),[value,setValue]=useState(''),[tagSuggest,setTagSuggest]=useState(-2);
@@ -222,13 +226,33 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const morePicker=async()=>{if(!pickerNext||pickerBusy)return;setPickerBusy(true);try{const r=await call<Search>('catalog.search',{query:{...emptyQuery,text:pickerText},page:pickerNext,sort:'name'});setPickerItems(list=>[...list,...r.items]);setPickerNext(r.next_page)}catch(e){if(stalePage(e)){setPickerNext(null);setPickerItems([]);setPickerRefresh(v=>v+1)}else setError(unknownError(e))}finally{setPickerBusy(false)}};
  const cards=result?.items??[];
  const cardById=useMemo(()=>new Map(cards.map(c=>[c.id,c])),[cards]);
- const selected=useMemo(()=>Array.from(selection).flatMap(id=>{const c=cardById.get(id)??bulkCards.get(id);return c?[c]:[]}),[selection,cardById,bulkCards]);
- const activeCard=(active?cardById.get(active):undefined)??(activeExtra?.id===active?activeExtra:undefined);
- const assignmentTargets=useMemo(()=>selected.length?selected:activeCard?[activeCard]:[],[selected,activeCard]);
+ const selectionIds=useMemo(()=>Array.from(selection),[selection]);
+ const representativeId=active&&selection.has(active)?active:selectionIds[0];
+ const activeCard=representativeId?(cardById.get(representativeId)??(activeExtra?.id===representativeId?activeExtra:undefined)):undefined;
+ const selected=useMemo(()=>selectionIds.flatMap(id=>{const c=cardById.get(id)??bulkCards.get(id)??(activeExtra?.id===id?activeExtra:undefined);return c?[c]:[]}),[selectionIds,cardById,bulkCards,activeExtra]);
+ const assignmentTargets=selected;
+ const bulkIds=selectionIds.length>1?selectionIds:null;
+ const bulkView=bulkIds&&bulkInfo?.ids===bulkIds?bulkInfo:null;
+ const bulkMetadata=bulkView?.metadata??null;
+ const bulkFresh=!!(bulkMetadata&&bulkView?.revision===revision&&bulkView.reload===bulkReload&&bulkMetadata.catalog_revision>=revision);
+ const bulkError=bulkView?.revision===revision&&bulkView.reload===bulkReload?bulkView.error:undefined;
+ useEffect(()=>{
+  if(!bulkIds){setBulkInfo(null);return}
+  let gone=false;
+  call<BulkMetadata>('item.metadata',{ids:bulkIds}).then(metadata=>{
+   if(gone)return;
+   if(metadata.total!==bulkIds.length)throw Error('Не удалось получить свойства всего выделения.');
+   setBulkInfo({ids:bulkIds,revision,reload:bulkReload,metadata});
+  }).catch(e=>{
+   if(!gone)setBulkInfo({ids:bulkIds,revision,reload:bulkReload,metadata:null,error:
+    connectionProblem(e).code==='request_too_large'?'Выделение не помещается в одну операцию. Выберите меньше файлов.':unknownError(e)});
+  });
+  return()=>{gone=true};
+ },[bulkIds,revision,bulkReload,call]);
  const rediscovered=useMemo(()=>notifications.filter(n=>n.unread&&['rediscovered','own_restored','source_readded'].includes(n.kind)&&n.card_id),[notifications]);
  const unreadIds=useMemo(()=>new Set(rediscovered.flatMap(n=>n.card_id?[n.card_id]:[])),[rediscovered]);
  useEffect(()=>{bulkEpoch.current++;setBulkCards(new Map());if(!pendingFocus.current){setSelection(new Set());setActive(null);setActiveExtra(null)}},[queryKey]);
- useEffect(()=>{if(!active||cardById.has(active))return;let gone=false;call<Card>('item.info',{id:active}).then(i=>{if(!gone)setActiveExtra(i)}).catch(()=>{});return()=>{gone=true}},[active,cardById,revision]);
+ useEffect(()=>{if(!representativeId||cardById.has(representativeId))return;let gone=false;call<Card>('item.info',{id:representativeId}).then(i=>{if(!gone)setActiveExtra(i)}).catch(()=>{});return()=>{gone=true}},[representativeId,cardById,revision,call]);
  useEffect(()=>{if(pendingFocus.current&&cardById.has(pendingFocus.current)){const id=pendingFocus.current;pendingFocus.current=null;requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-item-id="'+CSS.escape(id)+'"]')?.focus())}},[cardById]);
  const selectAll=async()=>{if(!library||loading)return;const epoch=++bulkEpoch.current;setBusy(true);try{
   const chosen=new Map<string,SelectionCard>();let page:Page|null={limit:500,cursor:null};
@@ -282,6 +306,47 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     });
    }else useSavedCard(saved);
   });
+ };
+ const editBulk=async(ids:string[],patch:BulkPatch,expected_revision:number):Promise<BulkEditResult>=>{
+  if(busy||editingBulk.current||!bulkFresh||ids!==bulkIds)return 'failed';
+  editingBulk.current=true;let conflicted=false;
+  try{
+   const ok=await mutate(async()=>{
+    let reply:{affected:number};
+    try{reply=await call('item.edit_many',{ids,...patch,expected_revision})}
+    catch(e){
+     if(stalePage(e)){conflicted=true;reloadBulk(n=>n+1)}
+     if(connectionProblem(e).code==='request_too_large')throw new Error('Выделение не помещается в одну операцию. Выберите меньше файлов.');
+     throw e;
+    }
+    const targets=new Set(ids);
+    if('favorite' in patch&&!patch.favorite&&writeQuery.current.favorite){
+     forgetSelected(targets);
+     setResult(old=>{
+      if(!old)return old;
+      const items=old.items.filter(item=>!targets.has(item.id));
+      return items.length===old.items.length?old:{...old,items,total:Math.max(0,old.total-old.items.length+items.length)};
+     });
+    }else if(reply.affected>0){
+     if('note' in patch&&writeQuery.current.text.trim())forgetSelected(targets);
+     setResult(old=>old?{...old,items:old.items.map(item=>targets.has(item.id)?{...item,...patch}:item)}:old);
+     setActiveExtra(old=>old&&targets.has(old.id)?{...old,...patch}:old);
+    }
+    setBulkInfo(old=>old?.ids===ids&&old.metadata?{...old,metadata:{...old.metadata,
+     ...('favorite' in patch?{favorite_count:patch.favorite?ids.length:0}:{note:{kind:'common' as const,value:patch.note}})}}:old);
+   },'note' in patch?'Заметка сохранена для '+ids.length+' файлов':undefined);
+   return ok?'saved':conflicted?'conflict':'failed';
+  }finally{editingBulk.current=false}
+ };
+ const allBulkFavorites=!!(bulkMetadata&&bulkMetadata.favorite_count===bulkMetadata.total);
+ const bulkFavoriteState=bulkMetadata?(allBulkFavorites?true:bulkMetadata.favorite_count?'mixed':false):undefined;
+ const bulkFavoriteLabel=allBulkFavorites?'Убрать все из избранного':'Добавить все в избранное';
+ const toggleInspectorFavorite=()=>{
+  if(bulkIds){if(bulkFresh&&bulkMetadata)void editBulk(bulkIds,{favorite:!allBulkFavorites},bulkMetadata.catalog_revision)}
+  else if(activeCard)changeFavorite(activeCard);
+ };
+ const clearInspectorSelection=()=>{
+  forgetSelected(selection);setActive(null);setActiveExtra(null);
  };
  const tagById=(id:string)=>tags.find(t=>t.id===id)?.name??id;
  const tagOp=(q:{include:string[];exclude:string[];match:'AND'|'OR'},id:string,state:'include'|'exclude'|'none')=>({...q,include:setToggle(q.include,id,state==='include'),exclude:setToggle(q.exclude,id,state==='exclude')});
@@ -540,7 +605,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   }catch(e){if(epoch===queryEpoch.current){if(stalePage(e))refreshStalePage();else setError(unknownError(e))}}
   finally{if(serial===boundarySerial.current){boundaryRunning.current=false;setMore(false)}}
  };
- const renameItem=(card:Card)=>launch({kind:'name',title:'Переименовать файл',initial:stem(card.name),path:card.own_path??card.external_path??undefined,nameAction:async name=>{useSavedCard(await call<Card>('item.rename',{id:card.id,name}))}});
+ const renameItem=(card:Card)=>!bulkIds&&launch({kind:'name',title:'Переименовать файл',initial:stem(card.name),path:card.own_path??card.external_path??undefined,nameAction:async name=>{useSavedCard(await call<Card>('item.rename',{id:card.id,name}))}});
  const editNote=(card:Card)=>{setMenu(null);setInspector(true);if(active!==card.id){setActive(card.id);setActiveExtra(card);setSelection(new Set([card.id]));setBulkCards(new Map());anchor.current=card.id}requestAnimationFrame(()=>document.getElementById('rs-file-note')?.focus())};
  const trash=(ids:string[])=>{if(!busy&&ids.length)launch({kind:'delete',title:'В системную корзину',ids})};
  const itemMenu=(ev:React.MouseEvent|React.KeyboardEvent,card:Card)=>showMenu(ev,'item',{card});
@@ -623,8 +688,8 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   if(!editing&&e.ctrlKey&&e.key.toLowerCase()==='a'&&library){e.preventDefault();void selectAll();return}
   if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='t'&&library){e.preventDefault();if(e.shiftKey){const t=document.getElementById('tags-filter-button');if(t)placeMenu(t.getBoundingClientRect(),'tags')}else if(activeCard){setInspector(true);setInspectorTagsOpen(true)}return}
   if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='c'&&activeCard){e.preventDefault();setInspector(true);setInspectorCollectionsOpen(true);return}
-  if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='f'&&activeCard){e.preventDefault();if(!e.repeat)changeFavorite(activeCard);return}
-  if(!editing&&e.key==='F2'&&activeCard){e.preventDefault();renameItem(activeCard)}
+  if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='f'&&(bulkIds||activeCard)){e.preventDefault();if(!e.repeat)toggleInspectorFavorite();return}
+  if(!editing&&e.key==='F2'&&activeCard){e.preventDefault();if(!bulkIds)renameItem(activeCard)}
   if(!editing&&e.key==='Delete'&&selected.length){e.preventDefault();trash(selected.map(c=>c.id))}
  };
  const chooseSearchTag=async(t:Tag&{create?:boolean},state:'include'|'exclude')=>{
@@ -691,7 +756,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    if(scope===entity.id)changeScope('all');
   }});
  };
- const activeIds=useMemo(()=>assignmentTargets.map(c=>c.id),[assignmentTargets]);
+ const activeIds=selectionIds;
  const title=collection?.name??smartCollection?.name??(scope==='favorites'?'Избранное':scope==='untagged'?'Без тегов':'Все файлы');
  const filterActive=!!(query.types.length||query.favorite||query.untagged);
  const openMoreCollection=()=>{if(collection)launch({kind:'collectionAdd',title:'Добавить в «'+collection.name+'»',collection})};
@@ -747,19 +812,31 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     {!modal&&mainError}
     {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} hasPrevious={!!result?.previous_page} loadingMore={more} unreadIds={unreadIds} onBoundary={(edge,extend,from)=>void focusBoundary(edge,extend,from)} onPrevious={()=>void loadPrevious()} focusTarget={focusTarget} prependVersion={prependVersion} onPrepareExport={prepareExport} onStartExport={startExport}/>}
    </main>
-   {inspector&&<aside className="inspector" aria-label="Свойства выбранного файла">
-    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} extra="rs-favorite-button" onClick={()=>changeFavorite(activeCard)}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
-    {!activeCard?<div className="inspector-empty"><Icon name="image"/><p>Выберите файл в сетке,<br/>чтобы посмотреть его свойства</p></div>:<>
-     <button type="button" className="inspector-preview rs-preview-button" aria-label="Открыть предпросмотр" onClick={()=>openItem(activeCard)}><Media item={activeCard} revision={revision}/></button>
-     <div className="inspector-body"><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>
-      <div className="file-extension">{formatKind(activeCard.media_type)} {size(activeCard.byte_size)} {activeCard.state!=='available'?' · Файл недоступен':''}</div>
-      {selected.length>1&&<p className="rs-selection" role="status">Выбрано: {selected.length}</p>}
+   {inspector&&<aside className="inspector" aria-label={bulkIds?'Свойства выбранных файлов':'Свойства выбранного файла'}>
+    <div className="inspector-header"><span>{bulkIds?'Свойства группы':'Свойства файла'}</span><span className="spacer"/>
+     {bulkIds?<button type="button" className="icon-btn rs-favorite-button rs-bulk-favorite" aria-label={bulkFavoriteLabel}
+      title={bulkFavoriteState==='mixed'?'Часть файлов уже в избранном. '+bulkFavoriteLabel:bulkFavoriteLabel}
+      aria-pressed={bulkFavoriteState} aria-disabled={!bulkFresh||busy} onClick={toggleInspectorFavorite}>
+       <Icon name="star"/>{bulkFavoriteState==='mixed'&&<span className="rs-fav-mixed-fill" aria-hidden="true"><Icon name="star"/></span>}
+      </button>:activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} extra="rs-favorite-button" onClick={toggleInspectorFavorite}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}
+     <IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/>
+    </div>
+    {!activeCard&&!bulkIds?<div className="inspector-empty"><Icon name="image"/><p>Выберите файл в сетке,<br/>чтобы посмотреть его свойства</p></div>:<>
+     {bulkIds&&<div className="rs-bulk-heading"><p className="rs-selection" role="status">Выбрано: {bulkIds.length}</p><button type="button" className="btn tiny" onClick={clearInspectorSelection}>Очистить выделение</button></div>}
+     {activeCard&&<><button type="button" className="inspector-preview rs-preview-button" aria-label={bulkIds?'Предпросмотр файла '+activeCard.name:'Открыть предпросмотр'} onClick={()=>openItem(activeCard)}><Media item={activeCard} revision={revision}/></button>
+      {bulkIds&&<p className="rs-bulk-preview-caption" title={activeCard.name}>Предпросмотр: {activeCard.name}</p>}</>}
+     <div className="inspector-body">
+      {!bulkIds&&activeCard&&<><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>
+      <div className="file-extension">{formatKind(activeCard.media_type)} {size(activeCard.byte_size)} {activeCard.state!=='available'?' · Файл недоступен':''}</div></>}
+      {bulkError&&<div className="rs-bulk-read-error" role="status"><p>{bulkError}</p><button type="button" className="btn tiny" onClick={()=>reloadBulk(n=>n+1)}>Повторить</button></div>}
       <InspectorTags tags={tags} targets={assignmentTargets} open={inspectorTagsOpen} onOpen={setInspectorTagsOpen}
        onAdd={async t=>assignTag(activeIds,t,t.create===true,false)} onRemove={async t=>assignTag(activeIds,t,false,true)}/>
       <InspectorTags group="collection" tags={collections} targets={assignmentTargets} open={inspectorCollectionsOpen} onOpen={setInspectorCollectionsOpen}
        onAdd={async t=>mutate(async()=>{const c=t.create?await call<Tag>('collection.create',{name:t.name}):t;if(t.create)setCollections(prev=>prev.some(item=>item.id===c.id)?prev:[...prev,c]);await applyAssignment(activeIds,{add_collections:[c.id]})})}
        onRemove={async t=>assign(activeIds,{remove_collections:[t.id]})}/>
-      <InspectorNote card={activeCard} drafts={noteDrafts.current} busy={busy} onSave={(id,note)=>mutate(async()=>{useSavedCard(await call<Card>('item.edit',{id,note}))},'Заметка сохранена')}/>
+      {bulkIds?<InspectorBulkNote ids={bulkIds} metadata={bulkMetadata} ready={bulkFresh} busy={busy}
+       onSave={(note,expectedRevision)=>editBulk(bulkIds,{note},expectedRevision)}/>:
+       activeCard&&<InspectorNote card={activeCard} drafts={noteDrafts.current} busy={busy} onSave={(id,note)=>mutate(async()=>{useSavedCard(await call<Card>('item.edit',{id,note}))},'Заметка сохранена')}/>}
      </div>
     </>}
    </aside>}
@@ -769,7 +846,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    {menu.kind==='filters'&&<><div className="pop-title">Фильтры</div>{['image','gif','video'].map(k=><label key={k} className="check-row"><input type="checkbox" checked={query.types.includes(k)} onChange={e=>setQuery(q=>({...q,types:setToggle(q.types,k,e.target.checked)}))}/>{formatKind(k)}</label>)}<label className="check-row"><input type="checkbox" checked={query.favorite} onChange={e=>setQuery(q=>({...q,favorite:e.target.checked}))}/>Избранное</label><label className="check-row"><input type="checkbox" checked={query.untagged} onChange={e=>setQuery(q=>({...q,untagged:e.target.checked}))}/>Без тегов</label></>}
    {menu.kind==='sort'&&<><div className="pop-title">Сортировка</div>{(Object.keys(sortLabels) as Sort[]).map(k=><button key={k} className={'menu-item'+(sort===k?' selected':'')} onClick={()=>{setSort(k);setMenu(null)}}>{sortLabels[k]}</button>)}</>}
    {menu.kind==='view'&&<><div className="pop-title">Вид сетки</div>{([['tiles','Плитки'],['square','Квадратная сетка'],['natural','По пропорциям']] as const).map(([mode,label])=><button type="button" key={mode} className={'menu-item'+(layout===mode?' selected':'')} aria-pressed={layout===mode} onClick={()=>setLayout(mode)}>{label}</button>)}<label className="view-size">Размер карточек<input aria-label="Размер карточек" type="range" min="130" max="300" step="10" value={cellSize} onChange={e=>setCellSize(Number(e.target.value))}/></label></>}
-   {menu.kind==='item'&&menu.card&&<>{button('Предпросмотр',()=>openItem(menu.card!),'menu-item')}{originalAction(menu.card,'reveal','Показать в Проводнике')}{originalAction(menu.card,'default','Открыть в приложении по умолчанию')}{originalAction(menu.card,'custom','Открыть с помощью…')}{button('Переименовать',()=>renameItem(menu.card!),'menu-item')}{button('Заметка',()=>editNote(menu.card!),'menu-item')}{button('В системную корзину',()=>trash(selection.has(menu.card!.id)?activeIds:[menu.card!.id]),'menu-item danger')}</>}
+   {menu.kind==='item'&&menu.card&&<>{button('Предпросмотр',()=>openItem(menu.card!),'menu-item')}{originalAction(menu.card,'reveal','Показать в Проводнике')}{originalAction(menu.card,'default','Открыть в приложении по умолчанию')}{originalAction(menu.card,'custom','Открыть с помощью…')}{!bulkIds&&button('Переименовать',()=>renameItem(menu.card!),'menu-item')}{!bulkIds&&button('Заметка',()=>editNote(menu.card!),'menu-item')}{button('В системную корзину',()=>trash(selection.has(menu.card!.id)?activeIds:[menu.card!.id]),'menu-item danger')}</>}
    {menu.kind==='entity'&&menu.entity&&menu.group&&<>{button('Переименовать',()=>renameEntity(menu.group!,menu.entity!),'menu-item')}{button('Удалить коллекцию',()=>removeEntity(menu.group!,menu.entity!),'menu-item danger')}</>}
   </div>}
   {dragOver&&!modal&&<div className="drag-overlay rs-external-drag" aria-hidden="true"><Icon name="upload"/><h2>Добавить в медиатеку</h2><p>Отпустите изображения, GIF или видео</p></div>}

@@ -7,7 +7,7 @@ const {Readable}=require('node:stream');
 const {execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const exec=promisify(execFile);
-const {allowed,record,previewMime,range}=require('./policy.cjs');
+const {allowed,record,validItemMetadataRequest,previewMime,range}=require('./policy.cjs');
 const {ImportGrants}=require('./import-grants.cjs');
 const {Core,CoreError,publicIssue,safeStartupError,safeCatalogError}=require('./child.cjs');
 const {Exchange}=require('./exchange.cjs');
@@ -281,6 +281,8 @@ async function request(method,params,progressId){
   throw Error('Недопустимый запрос прогресса.');
  if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
  const client=active();
+ if((method==='item.metadata'||method==='item.edit_many')&&!validItemMetadataRequest(method,params))
+  throw new CoreError('invalid_params','Недопустимый запрос к метаданным карточек.');
  if(method==='item.thumbnail')return thumbnails.grant(client,params);
  if(method==='item.preview'){
    if(typeof params.id!=='string'||params.id.length>128||!params.id)throw Error('Invalid item ID');
@@ -293,7 +295,7 @@ async function request(method,params,progressId){
  const job=importing?{client,owner:win,id:progressId}:null;
  if(job)runningImport=job;
  if(importing)params=progressId===undefined?importing.params:{...importing.params,progress:true};
- const write=method==='notification.read'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
+ const write=method==='notification.read'||method==='item.edit_many'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
  if(write)mutating++;
  try{
   if(method==='item.trash'){

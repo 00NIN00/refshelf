@@ -1,6 +1,7 @@
 use refshelf_core::{
-    AssignmentPatch, CatalogSort, Error, ImportInput, ImportProgress, ImportRequest, Library, Page,
-    PageDirection, QuerySpec, SearchResult, SmartCollection, VideoValidation,
+    AssignmentPatch, CatalogSort, Error, ImportInput, ImportProgress, ImportRequest,
+    ItemMetadataEdit, Library, Page, PageDirection, QuerySpec, SearchResult, SmartCollection,
+    VideoValidation,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -158,6 +159,21 @@ struct ItemEdit {
     id: String,
     note: Option<String>,
     favorite: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ItemEditMany {
+    Note {
+        ids: Vec<String>,
+        note: String,
+        expected_revision: Option<i64>,
+    },
+    Favorite {
+        ids: Vec<String>,
+        favorite: bool,
+        expected_revision: Option<i64>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -445,6 +461,32 @@ fn dispatch(
             let ItemAssign { ids, patch } = parse(params)?;
             check_nonempty(&ids)?;
             Ok(json!({"affected":write()?.update_assignments(&ids,&patch)?}))
+        }
+        "item.metadata" => {
+            let Ids { ids } = parse(params)?;
+            check_nonempty(&ids)?;
+            Ok(json!(read()?.summarize_item_metadata(&ids)?))
+        }
+        "item.edit_many" => {
+            let edit: ItemEditMany = parse(params)?;
+            let (ids, edit, expected_revision) = match &edit {
+                ItemEditMany::Note {
+                    ids,
+                    note,
+                    expected_revision,
+                } => (ids, ItemMetadataEdit::Note(note), *expected_revision),
+                ItemEditMany::Favorite {
+                    ids,
+                    favorite,
+                    expected_revision,
+                } => (
+                    ids,
+                    ItemMetadataEdit::Favorite(*favorite),
+                    *expected_revision,
+                ),
+            };
+            check_nonempty(ids)?;
+            Ok(json!({"affected":write()?.edit_item_metadata(ids,edit,expected_revision)?}))
         }
         "item.edit" => {
             let ItemEdit { id, note, favorite } = parse(params)?;

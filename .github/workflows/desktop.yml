@@ -54,3 +54,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/test-renderer-mixed-assignments.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-bulk-inspector.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

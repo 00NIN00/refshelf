@@ -1,7 +1,25 @@
 'use strict';
 const path=require('node:path');
-const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.rename item.import item.preview item.thumbnail item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read').split(' '));
+const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.metadata item.edit_many item.rename item.import item.preview item.thumbnail item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read').split(' '));
 function record(x){return x!==null && typeof x==='object' && !Array.isArray(x)}
+function validItemMetadataRequest(method,p){
+ if(!record(p)||!Object.hasOwn(p,'ids')||!Array.isArray(p.ids)||p.ids.length===0)return false;
+ const keys=Object.keys(p);
+ if(method==='item.metadata'){
+  if(keys.length!==1)return false;
+ }else if(method==='item.edit_many'){
+  if(keys.some(key=>!['ids','favorite','note','expected_revision'].includes(key)))return false;
+  const favorite=Object.hasOwn(p,'favorite'),note=Object.hasOwn(p,'note');
+  if(favorite===note)return false;
+  if(favorite?typeof p.favorite!=='boolean':typeof p.note!=='string'||p.note.includes('\0'))return false;
+  if(Object.hasOwn(p,'expected_revision')&&(!Number.isSafeInteger(p.expected_revision)||p.expected_revision<0))return false;
+ }else return false;
+ // The core bridge independently bounds the serialized request to 1 MiB.
+ for(const id of p.ids){
+  if(typeof id!=='string'||!id||id.length>128||Buffer.byteLength(id,'utf8')>128||id.includes('\0'))return false;
+ }
+ return true;
+}
 function translateImport(p,grants){
   if(!record(p)||Object.keys(p).some(k=>!['sources','tags','collections','video_validation'].includes(k))||!Array.isArray(p.sources)||p.sources.length<1||p.sources.length>512) throw Error('Invalid import request');
   if(p.video_validation!==undefined && !['quick','full'].includes(p.video_validation))throw Error('Invalid video validation mode');
@@ -28,4 +46,4 @@ function range(header,size){
  const b=m[1]&&m[2]?Math.min(Number(m[2]),size-1):size-1;
  return Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a<=b&&a<size?[a,b]:false;
 }
-module.exports={allowed,record,translateImport,previewMime,range};
+module.exports={allowed,record,validItemMetadataRequest,translateImport,previewMime,range};

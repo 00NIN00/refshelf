@@ -28,7 +28,9 @@ pub const CATALOG_SCHEMA_VERSION: i64 = db::SCHEMA_VERSION;
 
 pub use availability::CleanupResult;
 pub use backup::{BackupInfo, BackupKind};
-pub use catalog::{AssignmentPatch, NamedEntity};
+pub use catalog::{
+    AssignmentPatch, ItemMetadataEdit, ItemMetadataSummary, ItemNoteSummary, NamedEntity,
+};
 pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
 pub use export::{ExportFailure, ExportFile, ExportReport};

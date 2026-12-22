@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::{Error, ErrorCode, Library, db, item};
 
@@ -17,6 +18,47 @@ pub struct AssignmentPatch {
     pub remove_tags: Vec<String>,
     pub add_collections: Vec<String>,
     pub remove_collections: Vec<String>,
+}
+
+/// A compact metadata snapshot of an explicit, deduplicated item selection.
+#[derive(Debug, Serialize)]
+pub struct ItemMetadataSummary {
+    pub total: usize,
+    pub favorite_count: usize,
+    pub note: ItemNoteSummary,
+    pub catalog_revision: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ItemNoteSummary {
+    Common(String),
+    Mixed,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ItemMetadataEdit<'a> {
+    Note(&'a str),
+    Favorite(bool),
+}
+
+fn selected_item_ids(ids: &[String]) -> Result<Vec<&str>, Error> {
+    if ids.is_empty()
+        || ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 128 || id.contains('\0'))
+    {
+        return Err(Error::new(
+            ErrorCode::InvalidAssignment,
+            "Select valid item IDs",
+        ));
+    }
+    let mut seen = HashSet::new();
+    Ok(ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| seen.insert(*id))
+        .collect())
 }
 
 pub(crate) fn ready(connection: &Connection, library: &Library) -> Result<(), Error> {
@@ -92,6 +134,80 @@ impl Library {
             }
             tx.execute("UPDATE cards SET note=coalesce(?2,note), favorite=coalesce(?3,favorite), modified_at=CURRENT_TIMESTAMP WHERE id=?1", params![id,note,favorite])?;
             item::read(tx,id)
+        })
+    }
+
+    pub fn summarize_item_metadata(&self, ids: &[String]) -> Result<ItemMetadataSummary, Error> {
+        let ids = selected_item_ids(ids)?;
+        self.catalog_read(|tx| {
+            let (catalog_revision, _) = db::metadata(tx)?;
+            let mut query = tx.prepare("SELECT favorite,note FROM cards WHERE id=?1")?;
+            let mut favorite_count = 0;
+            let mut common = None;
+            let mut mixed = false;
+            for id in &ids {
+                let (favorite, note): (bool, String) = query
+                    .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?
+                    .ok_or_else(|| Error::new(ErrorCode::ItemNotFound, "Item was not found"))?;
+                favorite_count += usize::from(favorite);
+                if !mixed {
+                    if let Some(first) = &common {
+                        mixed = first != &note;
+                        if mixed {
+                            common = None;
+                        }
+                    } else {
+                        common = Some(note);
+                    }
+                }
+            }
+            Ok(ItemMetadataSummary {
+                total: ids.len(),
+                favorite_count,
+                note: common.map_or(ItemNoteSummary::Mixed, ItemNoteSummary::Common),
+                catalog_revision,
+            })
+        })
+    }
+
+    /// Edit exactly the selected cards in one transaction. An optional revision
+    /// prevents replacing metadata if the reviewed catalog snapshot has changed.
+    pub fn edit_item_metadata(
+        &self,
+        ids: &[String],
+        edit: ItemMetadataEdit<'_>,
+        expected_revision: Option<i64>,
+    ) -> Result<usize, Error> {
+        let ids = selected_item_ids(ids)?;
+        if matches!(edit, ItemMetadataEdit::Note(note) if note.contains('\0')) {
+            return Err(Error::new(
+                ErrorCode::InvalidName,
+                "Note cannot contain NUL",
+            ));
+        }
+        self.catalog_write(|tx| {
+            if let Some(expected) = expected_revision
+                && db::metadata(tx)?.0 != expected
+            {
+                return Err(Error::new(ErrorCode::StalePage, "Catalog changed; review the selected card metadata before editing"));
+            }
+            let mut exists = tx.prepare("SELECT 1 FROM cards WHERE id=?1")?;
+            for id in &ids {
+                if !exists.exists([id])? {
+                    return Err(Error::new(ErrorCode::ItemNotFound, "Item was not found"));
+                }
+            }
+            let (sql, value): (_, &dyn rusqlite::ToSql) = match &edit {
+                ItemMetadataEdit::Note(note) => ("UPDATE cards SET note=?2, modified_at=CURRENT_TIMESTAMP WHERE id=?1 AND note<>?2", note),
+                ItemMetadataEdit::Favorite(favorite) => ("UPDATE cards SET favorite=?2, modified_at=CURRENT_TIMESTAMP WHERE id=?1 AND favorite<>?2", favorite),
+            };
+            let mut update = tx.prepare(sql)?;
+            let mut affected = 0;
+            for id in ids {
+                affected += update.execute(params![id, value])?;
+            }
+            Ok(affected)
         })
     }
 
