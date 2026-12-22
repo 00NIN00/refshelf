@@ -50,3 +50,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/test-renderer-preview-backdrop.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-search-autocomplete.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-mixed-assignments.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

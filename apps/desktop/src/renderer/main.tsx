@@ -130,7 +130,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const [importTagFocus,setImportTagFocus]=useState(-1),[importReport,setImportReport]=useState<ImportReport|null>(null);
  const [suspendedImport,setSuspendedImport]=useState<SuspendedImport|null>(null),importJumpInFlight=useRef(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');const [inlineTag,setInlineTag]=useState('');
- const searchRef=useRef<HTMLInputElement>(null),dialogRef=useRef<HTMLDialogElement>(null),rootRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
+ const searchBoxRef=useRef<HTMLDivElement>(null),searchRef=useRef<HTMLInputElement>(null),dialogRef=useRef<HTMLDialogElement>(null),rootRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
  const backdropPressed=useRef(false),viewButton=useRef<HTMLButtonElement>(null);
  const [viewPopupStyle,setViewPopupStyle]=useState<React.CSSProperties>();
  const modalCurrent=useRef<Modal|null>(null),dragDepth=useRef(0),exchangeGate=useRef(false),lastShortcutPaste=useRef(-Infinity),exportInFlight=useRef(false),dragTicket=useRef<{key:string;token:string|null;expires:number;pending:boolean;failed:ExchangeFailure[]}|null>(null);
@@ -292,10 +292,37 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const chooseTagMatch=(match:'AND'|'OR')=>setQuery(q=>q.match===match?q:{...q,match,tag_logic:'signed'});
  const toggleTagMatch=()=>setQuery(q=>({...q,tag_logic:'signed',match:q.match==='AND'?'OR':'AND'}));
  const clearPopupTags=()=>setQuery(q=>q.include.length||q.exclude.length?{...q,include:[],exclude:[],tag_logic:'signed'}:q);
- const handleSearchOperator=(e:React.KeyboardEvent)=>{
+ const searchSuggestionsArmed=tagSuggest>=-1;
+ useEffect(()=>{
+  if(!searchSuggestionsArmed)return;
+  const box=searchBoxRef.current;if(!box)return;
+  const page=box.ownerDocument,view=page.defaultView;
+  const dismissOutside=(e:Event)=>{if(e.target instanceof Node&&!box.contains(e.target))setTagSuggest(-2)};
+  const dismissOnWindowBlur=(e:FocusEvent)=>{if(e.target===view)setTagSuggest(-2)};
+  page.addEventListener('pointerdown',dismissOutside,true);
+  page.addEventListener('focusin',dismissOutside,true);
+  view?.addEventListener('blur',dismissOnWindowBlur);
+  return()=>{
+   page.removeEventListener('pointerdown',dismissOutside,true);
+   page.removeEventListener('focusin',dismissOutside,true);
+   view?.removeEventListener('blur',dismissOnWindowBlur);
+  };
+ },[searchSuggestionsArmed]);
+ const handleSearchBlur=(e:React.FocusEvent<HTMLDivElement>)=>{
+  const box=e.currentTarget,related=e.relatedTarget;
+  if(related instanceof Node){if(!box.contains(related))setTagSuggest(-2);return}
+  queueMicrotask(()=>{if(box.isConnected&&!box.contains(box.ownerDocument.activeElement))setTagSuggest(-2)});
+ };
+ const handleSearchCompositeKeys=(e:React.KeyboardEvent)=>{
+  if(e.defaultPrevented||e.nativeEvent.isComposing)return;
+  if(e.key==='Escape'&&searchSuggestionsArmed){
+   e.preventDefault();
+   if(e.target instanceof Element&&e.target.closest('.tag-suggestions'))searchRef.current?.focus();
+   setTagSuggest(-2);return;
+  }
   if(tagMatchShortcut(e)){e.preventDefault();if(!e.repeat){toggleTagMatch();setTagSuggest(-2)}}
  };
- const filterReset=()=>{setQuery(smartCollection?.query??emptyQuery);setTagSuggest(-1)};
+ const filterReset=()=>{setQuery(smartCollection?.query??emptyQuery);setTagSuggest(-2)};
  const changeScope=(id:string,seed?:Query)=>{setScope(id);setQuery(seed??emptyQuery);setActive(null);setSelection(new Set());setNav(false);setBulkCards(new Map());setActiveExtra(null)};
  const launch=(m:Modal)=>{beforeModal.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setMenu(null);setValue(m.initial??'');setInlineTag('');setDraftTags([]);setFullVideoValidation(false);setDraftCollection(collection?.id??'');setDraftSelected([]);setPickerText('');setPickerItems([]);setPickerNext(null);setDraftNewTags([]);setNewCollectionName('');setImportReport(null);setImportTagFocus(-1);clearError();modalCurrent.current=m;setModal(m)};
  const close=()=>{
@@ -601,14 +628,13 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   if(!editing&&e.key==='Delete'&&selected.length){e.preventDefault();trash(selected.map(c=>c.id))}
  };
  const chooseSearchTag=async(t:Tag&{create?:boolean},state:'include'|'exclude')=>{
-  if(t.create){if(busy)return;await mutate(async()=>{const created=await call<Tag>('tag.create',{name:t.name});setTags(old=>old.some(item=>item.id===created.id)?old:[...old,created]);searchRef.current?.focus();setQuery(q=>({...q,...tagOp(q,created.id,state),text:'',tag_logic:'signed'}));setTagSuggest(-2)});return}
+  if(t.create){if(busy)return;await mutate(async()=>{const created=await call<Tag>('tag.create',{name:t.name});setTags(old=>old.some(item=>item.id===created.id)?old:[...old,created]);if(searchBoxRef.current?.contains(document.activeElement))searchRef.current?.focus();setQuery(q=>({...q,...tagOp(q,created.id,state),text:'',tag_logic:'signed'}));setTagSuggest(-2)});return}
   searchRef.current?.focus();setQuery(q=>({...q,...tagOp(q,t.id,state),text:'',tag_logic:'signed'}));setTagSuggest(-2);
  };
  const handleSearchKeys=(e:React.KeyboardEvent<HTMLInputElement>)=>{
   if(e.nativeEvent.isComposing)return;
   if(!e.shiftKey&&e.key==='ArrowDown'&&suggestions.length){e.preventDefault();setTagSuggest(i=>Math.max(0,Math.min(i+1,suggestions.length-1)));return}
   if(!e.shiftKey&&e.key==='ArrowUp'&&suggestions.length){e.preventDefault();setTagSuggest(i=>i<0?suggestions.length-1:Math.max(0,i-1));return}
-  if(e.key==='Escape'&&tagSuggest>=-1){e.preventDefault();setTagSuggest(-2);return}
   if(e.key==='Enter'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
    const term=tagKey(query.text);const found=suggestions[tagSuggest]??(term?tags.find(t=>tagKey(t.name)===term):undefined);
    if(found){e.preventDefault();void chooseSearchTag(found,e.shiftKey?'exclude':'include')}
@@ -689,9 +715,9 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    <main className="workspace">
     <div className="page-heading"><IconButton name="menu" label="Открыть коллекции" extra="mobile-nav" onClick={()=>setNav(true)}/><h1>{title}</h1><span className="total" aria-live="polite">{countLabel(result?.total??0)}</span><span className="spacer"/>{collection&&button('Добавить файлы',openMoreCollection,'btn outline')}{suspendedImport?button('К результатам импорта',resumeImport,'btn primary'):button('＋ Импорт',()=>void chooseFiles(),'btn primary')}</div>
     <div className="toolbar">
-     <div className="search" onKeyDown={handleSearchOperator} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setTagSuggest(-2)}}><Icon name="search" small/>
-      <input ref={searchRef} role="combobox" aria-label="Поиск по имени, заметке и тегам" aria-autocomplete="list" aria-expanded={tagSuggest>=-1&&suggestions.length>0} aria-controls={tagSuggest>=-1&&suggestions.length?'rs-search-tag-options':undefined} aria-activedescendant={suggestions[tagSuggest]?'rs-search-tag-option-'+tagSuggest:undefined} placeholder="Поиск файлов и тегов" value={query.text} onFocus={()=>setTagSuggest(-1)} onClick={()=>{if(tagSuggest===-2)setTagSuggest(-1)}} onChange={e=>{setQuery(q=>({...q,text:e.target.value}));setTagSuggest(-1)}} onKeyDown={handleSearchKeys}/>
-      {query.text&&<IconButton name="x" label="Очистить поиск" onClick={()=>{setQuery(q=>({...q,text:''}));searchRef.current?.focus();setTagSuggest(-1)}}/>}
+     <div ref={searchBoxRef} className="search" onKeyDown={handleSearchCompositeKeys} onBlur={handleSearchBlur}><Icon name="search" small/>
+      <input ref={searchRef} role="combobox" aria-label="Поиск по имени, заметке и тегам" aria-autocomplete="list" aria-expanded={tagSuggest>=-1&&suggestions.length>0} aria-controls={tagSuggest>=-1&&suggestions.length?'rs-search-tag-options':undefined} aria-activedescendant={suggestions[tagSuggest]?'rs-search-tag-option-'+tagSuggest:undefined} placeholder="Поиск файлов и тегов" value={query.text} onClick={()=>{if(tagSuggest===-2)setTagSuggest(-1)}} onChange={e=>{setQuery(q=>({...q,text:e.target.value}));setTagSuggest(-1)}} onKeyDown={handleSearchKeys}/>
+      {query.text&&<IconButton name="x" label="Очистить поиск" onClick={()=>{setQuery(q=>({...q,text:''}));searchRef.current?.focus();setTagSuggest(-2)}}/>}
       <div className="rs-search-combine" role="group" aria-label="Логика тегов поиска">{(['AND','OR'] as const).map(mode=><button type="button" key={mode} aria-pressed={query.match===mode} title={(mode==='AND'?'Верны все условия, включая исключения':'Верно хотя бы одно условие, включая исключения')+' · Ctrl+Alt+O'} onClick={()=>{chooseTagMatch(mode);setTagSuggest(-2)}}>{mode}</button>)}</div>
       {tagSuggest>=-1&&suggestions.length>0&&<div className="tag-suggestions"><div id="rs-search-tag-options" role="listbox" aria-label="Подсказки тегов">{suggestions.map((t,i)=><div className="rs-search-suggestion-row" role="presentation" key={t.id||'new'}>
        <button type="button" id={'rs-search-tag-option-'+i} role="option" aria-selected={i===tagSuggest} aria-label={t.create?'Создать тег '+t.name:'Включить тег '+t.name} className={'tag-suggestion'+(t.create?' suggestion-create':'')} onClick={e=>void chooseSearchTag(t,e.shiftKey?'exclude':'include')}><Icon name="plus" small/><span className="suggestion-name">{t.create?'Создать «'+t.name+'»':t.name}</span>{query.include.includes(t.id)&&<Icon name="check" small/>}</button>
@@ -752,8 +778,12 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    onClick={e=>{
     const allowed=backdropPressed.current&&pointerOnBackdrop(e);
     backdropPressed.current=false;
-    if(allowed&&!busy&&!connecting&&!staging&&
-      (modal.kind==='preview'||modal.kind==='manager'||modal.kind==='notifications'&&!readingNotices.current.size||modal.kind==='collectionAdd'&&!pickerBusy))close();
+    if(!allowed||busy||connecting||staging||error)return;
+    const dismissible=modal.kind==='preview'||modal.kind==='manager'||
+     modal.kind==='notifications'&&!readingNotices.current.size||
+     modal.kind==='collectionAdd'&&!pickerBusy&&!draftSelected.length||
+     modal.kind==='name'&&!modal.deleteEntity;
+    if(dismissible)close();
    }} onCancel={e=>{e.preventDefault();if(!busy)close()}} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();void confirmModal()}if(modal.kind==='preview'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!['VIDEO','BUTTON'].includes((e.target as HTMLElement).tagName)){e.preventDefault();void goPreview(e.key==='ArrowLeft'?-1:1)}}}>
    <div className="dialog-header"><h2>{modal.title}</h2>{!busy&&<IconButton name="x" label="Закрыть" onClick={close}/>}</div>
    <form className="dialog-body rs-form" onSubmit={e=>{e.preventDefault();void confirmModal()}}>
