@@ -31,8 +31,8 @@ window.addEventListener('keydown',ev=>{
  const target=ev.target;
  if(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"]'))return;
  const key=ev.key.toLowerCase();
- if(key==='v'&&!ev.shiftKey)pasteUntil=clock()+1000;
- if(key==='c'&&!window.getSelection()?.toString())copyUntil=clock()+1000;
+ if((key==='v'||ev.code==='KeyV')&&!ev.shiftKey)pasteUntil=clock()+1000;
+ if((key==='c'||ev.code==='KeyC')&&!window.getSelection()?.toString())copyUntil=clock()+1000;
 },true);
 async function stageDroppedFiles(){
  const drop=pendingDrop;pendingDrop=null;

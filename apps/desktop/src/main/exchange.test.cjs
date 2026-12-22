@@ -102,7 +102,12 @@ test('trusted paste and held pointer each grant only one scoped preload action',
  fire('paste',{composedPath:()=>[editor]});await assert.rejects(api.pasteMedia(),/gesture/);
  fire('paste');await api.pasteMedia();await assert.rejects(api.pasteMedia(),/gesture/);
  fire('keydown',{ctrlKey:true,key:'v'});await api.pasteMedia();await assert.rejects(api.pasteMedia(),/gesture/);
- assert.equal(calls.filter(([ch])=>ch==='rs:paste-media').length,2);
+ fire('keydown',{ctrlKey:true,key:'м',code:'KeyV'});await api.pasteMedia();await assert.rejects(api.pasteMedia(),/gesture/);
+ fire('keydown',{ctrlKey:true,key:'с',code:'KeyC'});await api.copyMedia({ids:['fixture'],mode:'files'});await assert.rejects(api.copyMedia({ids:['fixture'],mode:'files'}),/gesture/);
+ fire('keydown',{ctrlKey:true,shiftKey:true,key:'С',code:'KeyC'});await api.copyMedia({ids:['fixture'],mode:'active-pixels'});
+ fire('keydown',{ctrlKey:true,key:'с',code:'KeyC',target:{closest:()=>true}});await assert.rejects(api.copyMedia({}),/gesture/);
+ assert.equal(calls.filter(([ch])=>ch==='rs:paste-media').length,3);
+ assert.deepEqual(calls.filter(([ch])=>ch==='rs:copy-media').map(([,payload])=>payload.mode),['files','active-pixels']);
  const marker={hasAttribute:key=>key==='data-rs-export-grip'};
  const pointer={pointerType:'mouse',button:0,buttons:1,pointerId:10,composedPath:()=>[marker],clientX:0,clientY:0};
  await api.prepareMediaDrag({ids:['fixture']});

@@ -144,8 +144,8 @@ function App(){
  const chooseFiles=()=>{const bridge=api;return bridge?acceptMedia(async()=>({picks:await bridge.pickImportFiles(),failed:[]})):Promise.resolve()};
  const chooseMoreFiles=chooseFiles;
  const pasteIntoPrep=()=>{const bridge=api;return bridge?acceptMedia(()=>bridge.pasteMedia(),'В буфере обмена нет поддерживаемых медиафайлов.'):Promise.resolve()};
- const onPaste=(e:React.ClipboardEvent)=>{
-  if(editableTarget(e.target)||e.defaultPrevented)return;
+ const onPaste=(e:ClipboardEvent)=>{
+  if(!document.hasFocus()||editableTarget(e.target)||e.defaultPrevented)return;
   if(performance.now()-lastShortcutPaste.current<=250){e.preventDefault();return}
   if(!canStage())return;e.preventDefault();void pasteIntoPrep();
  };
@@ -208,9 +208,9 @@ function App(){
   try {
    const r=await api.copyMedia({ids,mode});
    if(r.copied.length)noteNotice(r.failed.length?'В буфере: '+r.copied.length+' · Не удалось: '+r.failed.length:mode==='files'?'Файлов в буфере: '+r.copied.length:'Скопировано в буфер обмена');
-   if(r.failed.length)setError(failureLines(r.failed).join(' · '));
-   else if(!r.copied.length)setError('Ничего не скопировано в буфер обмена.');
-  }catch(e){setError(unknownError(e))}
+   if(r.failed.length){if(!r.copied.length)noteNotice('Не удалось скопировать в буфер.');setError(failureLines(r.failed).join(' · '))}
+   else if(!r.copied.length){noteNotice('Файлы не скопированы.');setError('Ничего не скопировано в буфер обмена.')}
+  }catch(e){noteNotice('Не удалось скопировать в буфер.');setError(unknownError(e))}
  };
  const exportIds=(id:string)=>selection.has(id)?Array.from(selection):[id];
  const ticketKey=(id:string)=>JSON.stringify([library?.id,revision,exportIds(id)]);
@@ -241,13 +241,24 @@ function App(){
    else if(!r.started)setError('Не удалось начать перетаскивание.');
   }).catch(e=>setError(unknownError(e))).finally(()=>{exportInFlight.current=false});
  };
- const onKeyboard=(e:React.KeyboardEvent)=>{const target=e.target as HTMLElement;const editing=editableTarget(target);if(e.isDefaultPrevented())return;
+ const onClipboardKey=(e:KeyboardEvent)=>{
+  // The selected cards can outlive element focus; body-focused shortcuts must reach the app.
+  if(e.defaultPrevented||!document.hasFocus()||editableTarget(e.target)||!e.ctrlKey||e.altKey||e.metaKey)return;
   const key=e.key.toLowerCase();
-  if(!editing&&e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&key==='v'&&canStage()){e.preventDefault();if(!e.repeat){lastShortcutPaste.current=performance.now();void pasteIntoPrep()}return;}
-  if(!editing&&(!modal||modal.kind==='preview')&&e.ctrlKey&&!e.altKey&&!e.metaKey&&key==='c'&&library&&!(window.getSelection()?.toString())){
-   const mode=e.shiftKey?'active-pixels':'files';
-   if(mode==='active-pixels'?active!==null:selection.size>0){e.preventDefault();void copySelected(mode);return;}
+  const clipboardCopy=key==='c'||e.code==='KeyC',clipboardPaste=key==='v'||e.code==='KeyV';
+  if(!e.shiftKey&&clipboardPaste&&canStage()){
+   e.preventDefault();if(!e.repeat){lastShortcutPaste.current=performance.now();void pasteIntoPrep()}return;
   }
+  if((!modal||modal.kind==='preview')&&clipboardCopy&&library&&!(window.getSelection()?.toString())){
+   const mode=e.shiftKey?'active-pixels':'files';
+   if(mode==='active-pixels'?active!==null:selection.size>0){e.preventDefault();if(!e.repeat)void copySelected(mode);}
+  }
+ };
+ useEffect(()=>{
+  window.addEventListener('keydown',onClipboardKey);window.addEventListener('paste',onPaste);
+  return()=>{window.removeEventListener('keydown',onClipboardKey);window.removeEventListener('paste',onPaste)};
+ });
+ const onKeyboard=(e:React.KeyboardEvent)=>{const target=e.target as HTMLElement;const editing=editableTarget(target);if(e.isDefaultPrevented())return;
   if(modal)return;
   if(e.ctrlKey&&['k','f'].includes(e.key.toLowerCase())){e.preventDefault();searchRef.current?.focus();return}
   if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();void chooseFiles();return}
@@ -306,7 +317,7 @@ function App(){
  const filterActive=!!(query.types.length||query.favorite||query.untagged);
  const openMoreCollection=()=>{if(collection)launch({kind:'collectionAdd',title:'Добавить в «'+collection.name+'»',collection})};
  const mainError=error?<div className="rs-error" role="alert">{error} <button type="button" onClick={clearError} aria-label="Закрыть сообщение">×</button></div>:null;
- return <div ref={rootRef} onKeyDown={onKeyboard} onPaste={onPaste} onDragEnter={onExternalEnter} onDragOver={onExternalOver} onDragLeave={onExternalLeave} onDrop={onExternalDrop}>
+ return <div ref={rootRef} onKeyDown={onKeyboard} onDragEnter={onExternalEnter} onDragOver={onExternalOver} onDragLeave={onExternalLeave} onDrop={onExternalDrop}>
   {!library?<main className="empty-state" aria-label="Начало работы"><Icon name="folder"/><h2>Личная медиатека</h2><p>Откройте папку библиотеки RefShelf или создайте новую.</p><div className="rs-library-actions"><button type="button" className="btn primary" disabled={busy||!api} onClick={()=>void verifyLibrary('open')}>Открыть библиотеку</button><button type="button" className="btn outline" disabled={busy||!api} onClick={()=>void verifyLibrary('new')}>Создать библиотеку</button></div>{busy&&<p role="status">Подключение…</p>}{!api&&<p className="rs-warning">Запустите настольное приложение RefShelf.</p>}{mainError}</main>:
   <div className={'shell'+(!inspector?' no-inspector':' inspector-open')}>
    <aside className={'sidebar'+(nav?' open':'')} aria-label="Навигация медиатеки">
