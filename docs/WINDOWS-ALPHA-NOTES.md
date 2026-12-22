@@ -43,6 +43,22 @@ The following identifies the exact **private**, unsigned release candidate, not 
 
 The ZIP was extracted into a path containing Unicode and spaces. On the Windows development host, a fresh application profile and an environment without development tools on PATH exercised the extracted app and CLI. Quick import succeeded for test PNG, JPEG, GIF and the licensed MDN MP4. PNG/JPEG thumbnails, original PNG viewing, MP4 metadata, catalog integrity and backup listing were checked. Without the additional decoders, full video validation and HEIC import returned `decoder_unavailable` and did not add media. This does **not** establish WebM/HEIC playback, behavior on a clean retail Windows VM, or what SmartScreen will show.
 
-G6 approval for publication of these exact bytes is pending.
+The original archive above was not accepted and must not be published.
+
+## Replacement candidate — awaiting G6
+
+| Artifact / evidence | Verified value |
+| --- | --- |
+| App / CLI / target | `0.1.0-alpha.1` · Windows x64 |
+| Source commit | `1c1a9aba00a46c8592910a24bbd35a3a98f8d08f` (clean) |
+| Candidate ZIP | `RefShelf-0.1.0-alpha.1-windows-x64.zip` · 164,792,161 bytes |
+| ZIP SHA-256 | `2b8dcdba8ca295ce298cf63d5d51d9c65e04101f93581ec61a9490d67c3c9543` |
+| Inner SHA256SUMS digest | `23F43A9F5F972F224ACE99CD05F116CCA997622C4ABAA20F05FF384E467C5FE2`; 177 payload files |
+| CLI / GUI SHA-256 | `150E23CB5DEAE4DD0EFC904066C72E00A66085579E1FDA1079D7471F9EE2B2D4` / `86B546B4FEA6990A7376BD1E424F59567C3F5D80A8F993424A3CA6C4E14734D8` |
+| Window icon SHA-256 | `D2226A695D4CDE7510AA355D035AE235FCED0F8096721835F0A0FDF2E3C83DC0` |
+| Windows executable identity | ProductName, FileDescription, InternalName = RefShelf; OriginalFilename = RefShelf.exe; ProductVersion = 0.1.0-alpha.1; unsigned |
+
+The exact extracted package passed CLI checks and three real Windows desktop regression flows in a disposable profile/library. Favorite on/off preserved the selected card, scroll offset and decoded grid/inspector images; Cancel left tag and saved collections unchanged, explicit dependency confirmation removed only the tag and matching predicates in one revision, all 110 source files and 110 owned copies retained their hashes; jumping from a report with one duplicate and one failure to a card and back preserved the report and retry action. The extracted PE identity and icon were verified; actual Task Manager/taskbar appearance, clean retail Windows and download-time SmartScreen remain unverified. The new archive was privately provided to the owner for manual acceptance. No G6 approval or public release/tag yet.
+
 
 [Build and publication gates](RELEASES.md) · [Safe usage and recovery](QUICKSTART.md) · [Security reports](../SECURITY.md).
