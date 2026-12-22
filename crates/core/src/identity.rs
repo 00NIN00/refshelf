@@ -135,8 +135,17 @@ fn status(result: i32) -> Result<(), Error> {
 
 pub(crate) fn stream(
     file: &mut File,
+    output: impl Write,
+    check_cancel: impl Fn() -> Result<(), Error>,
+) -> Result<(String, u64), Error> {
+    stream_with_progress(file, output, check_cancel, |_| {})
+}
+
+pub(crate) fn stream_with_progress(
+    file: &mut File,
     mut output: impl Write,
     check_cancel: impl Fn() -> Result<(), Error>,
+    mut progress: impl FnMut(u64),
 ) -> Result<(String, u64), Error> {
     file.rewind()?;
     let mut handle = ptr::null_mut();
@@ -166,6 +175,7 @@ pub(crate) fn stream(
         // The entire buffer fits into CNG's length parameter.
         status(unsafe { BCryptHashData(hash.0, bytes.as_ptr(), read as u32, 0) })?;
         size += read as u64;
+        progress(size);
     }
     let mut digest = [0; 32];
     // SHA-256 writes exactly 32 bytes into the result.
@@ -178,9 +188,19 @@ pub(crate) fn stream(
 }
 
 pub(crate) fn verify(path: &Path, fingerprint: &str, size: u64) -> Result<File, Error> {
+    verify_with_progress(path, fingerprint, size, |_| {})
+}
+
+pub(crate) fn verify_with_progress(
+    path: &Path,
+    fingerprint: &str,
+    size: u64,
+    progress: impl FnMut(u64),
+) -> Result<File, Error> {
     let mut file = open(path)?;
     if file.metadata()?.len() == size
-        && stream(&mut file, io::sink(), || Ok(()))? == (fingerprint.to_owned(), size)
+        && stream_with_progress(&mut file, io::sink(), || Ok(()), progress)?
+            == (fingerprint.to_owned(), size)
     {
         Ok(file)
     } else {

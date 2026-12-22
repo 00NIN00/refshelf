@@ -260,3 +260,39 @@ test('external open cancels an in-flight non-active drag preparation before acqu
  await assert.rejects(open,/shell failed/);
  assert.deepEqual(calls.at(-1),['exchange.release',{lease:'open'}]);
 });
+
+
+test('preload binds import progress to one pending request and discards late/old events',async()=>{
+ const vm=require('node:vm'),path=require('node:path');
+ const source=await fs.readFile(path.join(__dirname,'../preload/index.cjs'),'utf8');
+ const listeners=new Map(),requests=[],updates=[];let api;
+ vm.runInNewContext(source,{
+  require(name){assert.equal(name,'electron');return {
+   contextBridge:{exposeInMainWorld(_name,value){api=value;}},
+   ipcRenderer:{on:(channel,fn)=>listeners.set(channel,fn),invoke:(channel,method,params,id)=>{
+    assert.equal(channel,'rs:request');assert.equal(method,'item.import');
+    return new Promise(resolve=>requests.push({params,id,resolve}));
+   }},
+  };},
+  performance:{now:()=>1},window:{addEventListener(){}},
+ });
+ const remove=api.onImportProgress(data=>{updates.push(data);});
+ const progress={phase:'copying',file_index:0,total_files:1,completed_files:0,bytes_done:1,bytes_total:4};
+ const fire=id=>listeners.get('rs:import-progress')({},{id,data:progress});
+ const input={sources:[{handle:'opaque'}]},first=api.request('item.import',input);
+ await assert.rejects(api.request('item.import',input),/busy/);
+ assert.equal(requests.length,1);assert.equal(requests[0].params,input);
+ fire('unrelated');fire(requests[0].id);assert.deepEqual(updates,[progress]);
+ requests[0].resolve({ok:true,value:{added:1}});assert.deepEqual(await first,{added:1});
+ fire(requests[0].id);assert.equal(updates.length,1);
+ const second=api.request('item.import',input);
+ fire(requests[0].id);fire(requests[1].id);assert.equal(updates.length,2);
+ listeners.get('rs:connection-lost')({},{code:'core_disconnected',message:'fixture',generation:1});
+ fire(requests[1].id);assert.equal(updates.length,2);
+ const third=api.request('item.import',input);
+ requests[1].resolve({ok:false,error:{code:'core_disconnected',message:'fixture'}});
+ await assert.rejects(second,/core_disconnected/);
+ fire(requests[2].id);assert.equal(updates.length,3,'old settlement cannot clear the new request');
+ remove();fire(requests[2].id);assert.equal(updates.length,3);
+ requests[2].resolve({ok:true,value:{added:0}});await third;
+});

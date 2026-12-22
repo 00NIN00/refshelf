@@ -33,7 +33,8 @@ pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
 pub use export::{ExportFailure, ExportFile, ExportReport};
 pub use import::{
-    ImportFailure, ImportInput, ImportReport, ImportRequest, Imported, VideoValidation,
+    ImportFailure, ImportInput, ImportPhase, ImportProgress, ImportReport, ImportRequest, Imported,
+    VideoValidation,
 };
 pub use item::ItemInfo;
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};

@@ -44,3 +44,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/test-renderer-review.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-tags-progress.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

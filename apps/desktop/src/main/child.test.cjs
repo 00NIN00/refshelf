@@ -21,6 +21,20 @@ if(mode==='startup-error'){
    if(mode==='after')fs.appendFileSync(data,'committed\n');
    process.exit(17);
   }
+  if(method==='item.import'){
+   const emit=(request,data)=>process.stdout.write(JSON.stringify({event:'import.progress',id:request,data})+'\n');
+   const start={phase:'starting',file_index:0,total_files:2,completed_files:0};
+   emit('elsewhere',start);emit(id,{...start,total_files:99});emit(id,{...start,phase:'private/path'});
+   emit(id,{...start,phase:'copying',bytes_done:8,bytes_total:1});
+   emit(id,{...start,phase:'validating',bytes_done:1,bytes_total:2});
+   emit(id,{...start,phase:'verifying',bytes_done:1});
+   emit(id,{...start,path:'private fixture path',name:'private filename'});
+   emit(id,{...start,phase:'copying',bytes_done:1,bytes_total:8,directory:'private fixture folder'});
+   if(mode==='progress-loss')process.exit(19);
+   reply(id,{added:1});
+   emit(id,{...start,phase:'finished',completed_files:1});
+   return;
+  }
   if(method==='hang')return;
   if(method==='stale'){
    process.stdout.write(JSON.stringify({id,error:{code:'stale_page',message:'Page revision is stale'}})+'\n');return;
@@ -82,7 +96,7 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
  const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
  const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[];
- let failNext=null,libraryId='library-one',win,quits=0;
+ let failNext=null,libraryId='library-one',win,quits=0,importRun;
  class BrowserWindow extends EventEmitter{
   constructor(options){super();assert.equal(path.basename(options.icon),'refshelf.png');win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
    mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},
@@ -92,7 +106,8 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  }
  class TestCore{
   constructor(_exe,folder,notify,lost){this.folder=folder;this.notify=notify;this.lost=lost;this.closed=false;this.pending=new Map();connections.push(this);}
-  async request(method,p={}){
+  async request(method,p={},options={}){
+   if(method==='item.import')return new Promise(resolve=>{importRun={p,options,resolve};});
    if(method==='protocol.info'){if(failNext){const error=failNext;failNext=null;throw error;}return {version:1};}
    if(method==='library.info')return {library_id:libraryId,catalog_revision:1};
    if(method==='item.preview')return {path:file,media_type:'image'};
@@ -148,6 +163,21 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  assert.equal((await ipc('rs:library',{mode:'open'})).error.code,'newer_schema');
  assert.equal((await ipc('rs:request','library.info',{})).value.library_id,'library-one');
  assert.equal(events.length,1);assert.equal(connections[2].closed,false);
+ const [retry]=await ipc('rs:imports');
+ assert.equal((await ipc('rs:request','library.info',{},'7')).ok,false,'progress metadata is import-only');
+ assert.equal((await ipc('rs:request','item.import',{sources:[{handle:retry.handle}],progress:true},'8')).ok,false,'renderer cannot opt into backend output directly');
+ const importing=ipc('rs:request','item.import',{sources:[{handle:retry.handle}]},'8');
+ assert.equal(importRun.p.progress,true);
+ assert.equal(importRun.p.sources[0].path,file);
+ assert.equal(importRun.options.importTotal,1);
+ assert.equal((await ipc('rs:request','item.import',{sources:[{handle:retry.handle}]},'9')).error.code,'busy');
+ const data={phase:'starting',file_index:0,total_files:1,completed_files:0};
+ importRun.options.importProgress(data);
+ assert.equal(events.at(-1).channel,'rs:import-progress');assert.equal(events.at(-1).data.id,'8');
+ assert.equal(events.at(-1).data.data,data);
+ importRun.resolve({added:[{id:'one',index:0,restored:false}],promoted:[],duplicate:[],failed:[]});
+ assert.equal((await importing).value.added[0].source,'sample.png');
+ const after=events.length;importRun.options.importProgress(data);assert.equal(events.length,after);
  const current=await ipc('rs:request','item.preview',{id:'fixture'});
  assert.equal((await protocols.get('rs-media')(new Request(current.value.url,{method:'HEAD'}))).status,200);
 
@@ -285,4 +315,24 @@ test('last-library profile restores once, checks identity, and returns to a safe
  assert.equal(replaced.choices.length,1);
  assert.equal(initializations.length,1,'restore never auto-creates or writes to library');
  replaced.close();
+});
+
+test('core import progress only accepts the current request and sends no source details',async t=>{
+ const s=await session(t),normal=s.open('reader',()=>{}),updates=[];
+ const opts={importTotal:2,importProgress:progress=>updates.push(progress)};
+ const result=await normal.request('item.import',{sources:[{},{}],progress:true},opts);
+ assert.deepEqual(result,{added:1});
+ await normal.request('inspect'); // Late frame has reached the same read loop.
+ assert.deepEqual(updates,[
+  {phase:'starting',file_index:0,total_files:2,completed_files:0},
+  {phase:'copying',file_index:0,total_files:2,completed_files:0,bytes_done:1,bytes_total:8},
+ ]);
+ assert.equal(normal.pending.size,0);
+ const refused=s.open('reader',()=>{});
+ assert.deepEqual(await refused.request('item.import',{sources:[{},{}]}),{added:1});
+ const died=s.open('progress-loss',()=>{}),partial=[];
+ await died.request('protocol.info');died.ready=true;
+ await assert.rejects(died.request('item.import',{sources:[{},{}],progress:true},{importTotal:2,importProgress:p=>partial.push(p)}),e=>e.code==='core_disconnected');
+ assert.ok(partial.length>0&&partial.every(p=>p.phase!=='finished'));
+ assert.equal(died.pending.size,0);
 });

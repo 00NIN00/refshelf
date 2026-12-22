@@ -3,6 +3,22 @@ const {spawn}=require('node:child_process');
 const readline=require('node:readline');
 
 const MAX_REQUEST=1024*1024, MAX_STARTUP_STDERR=16*1024;
+const IMPORT_PHASES=new Set(['starting','hashing','copying','verifying','validating','saving','finished']);
+const IMPORT_BYTE_PHASES=new Set(['hashing','copying','verifying']);
+function publicImportProgress(value,total){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null;
+ const {phase,file_index,total_files,completed_files,bytes_done,bytes_total}=value;
+ if(!IMPORT_PHASES.has(phase)||total_files!==total||!Number.isSafeInteger(file_index)||file_index<0||file_index>=total||
+    completed_files!==file_index+(phase==='finished'?1:0))return null;
+ const data={phase,file_index,total_files,completed_files};
+ if(bytes_done!==undefined||bytes_total!==undefined){
+  if(!IMPORT_BYTE_PHASES.has(phase)||!Number.isSafeInteger(bytes_done)||!Number.isSafeInteger(bytes_total)||
+     bytes_done<0||bytes_total<0||bytes_done>bytes_total)return null;
+  Object.assign(data,{bytes_done,bytes_total});
+ }
+ // Never forward arbitrary properties from a child frame (paths, names, etc.).
+ return data;
+}
 const startupMessages=Object.freeze({
  library_not_found:'Библиотека не найдена. Проверьте, что её папка доступна.',
  incompatible_format:'Эта папка не содержит совместимую библиотеку RefShelf.',
@@ -55,6 +71,13 @@ class Core {
     return;
    }
    const p=this.pending.get(m.id);if(!p)return;
+   if(m.event==='import.progress'){
+    if(p.importProgress){
+     const data=publicImportProgress(m.data,p.importTotal);
+     if(data)p.importProgress(data);
+    }
+    return;
+   }
    if(m.error&&typeof m.error.code==='string'&&typeof m.error.message==='string'){
     this.pending.delete(m.id);clearTimeout(p.timer);p.reject(new CoreError(m.error.code,m.error.message));
    }else if(Object.hasOwn(m,'result')){
@@ -76,6 +99,10 @@ class Core {
   if(Buffer.byteLength(frame)>MAX_REQUEST)return Promise.reject(new CoreError('request_too_large','Запрос превышает 1 МиБ.'));
   return new Promise((resolve,reject)=>{
    const p={resolve,reject};this.pending.set(id,p);
+   if(method==='item.import'&&params.progress===true&&typeof options.importProgress==='function'&&
+      Number.isSafeInteger(options.importTotal)&&options.importTotal>0&&options.importTotal<=512){
+    p.importProgress=options.importProgress;p.importTotal=options.importTotal;
+   }
    // Only the handshake and an idle-only health check use this bound.
    // In particular, a full-video import must not be killed by a short generic timeout.
    if(options.timeoutMs>0){

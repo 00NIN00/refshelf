@@ -40,7 +40,13 @@ type PickFields={id:string;tags:string[];collections:string[]};
 export type SelectionPage={items:SelectionCard[];total:number;next_page:Page|null;previous_page?:Page|null;catalog_revision:number};
 export type CatalogNotice={id:string;card_id:string|null;kind:string;path:string;unread:boolean;created_at:string};
 export type Patch = {add_tags?:string[];remove_tags?:string[];add_collections?:string[];remove_collections?:string[]};
+export type ImportProgress={
+ phase:'starting'|'hashing'|'copying'|'verifying'|'validating'|'saving'|'finished';
+ file_index:number;total_files:number;completed_files:number;
+ bytes_done?:number;bytes_total?:number;
+};
 type RefShelf = {
+ onImportProgress(cb:(progress:ImportProgress)=>void):()=>void;
   request<T=unknown>(method:string,params?:Record<string,unknown>):Promise<T>;
   pickLibrary(input:{mode:LibraryMode}):Promise<Lib|null>;
   restoreLastLibrary():Promise<Lib|null>;

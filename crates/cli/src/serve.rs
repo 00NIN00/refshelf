@@ -1,6 +1,6 @@
 use refshelf_core::{
-    AssignmentPatch, CatalogSort, Error, ImportInput, ImportRequest, Library, Page, PageDirection,
-    QuerySpec, SearchResult, SmartCollection, VideoValidation,
+    AssignmentPatch, CatalogSort, Error, ImportInput, ImportProgress, ImportRequest, Library, Page,
+    PageDirection, QuerySpec, SearchResult, SmartCollection, VideoValidation,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -189,6 +189,8 @@ impl From<DesktopVideoValidation> for VideoValidation {
 struct Import {
     sources: Vec<ImportSource>,
     #[serde(default)]
+    progress: bool,
+    #[serde(default)]
     video_validation: DesktopVideoValidation,
     #[serde(default)]
     tags: Vec<String>,
@@ -343,6 +345,7 @@ fn dispatch(
     exchange: &mut ExchangeState,
     method: &str,
     params: Value,
+    on_progress: impl FnMut(ImportProgress),
 ) -> Result<Value, Failure> {
     let read = || Library::open_read_only(root).map_err(Failure::from);
     let write = || Library::open(root).map_err(Failure::from);
@@ -460,6 +463,7 @@ fn dispatch(
                 tags,
                 collections,
                 video_validation,
+                progress,
             } = parse(params)?;
             if sources.is_empty()
                 || sources.len() > MAX_IMPORTS
@@ -477,15 +481,20 @@ fn dispatch(
                     name: source.name,
                 })
                 .collect();
-            Ok(json!(write()?.import_with_video_validation(
-                ImportRequest {
-                    sources,
-                    tags,
-                    collections,
-                    ..Default::default()
-                },
-                video_validation.into(),
-            )))
+            let library = write()?;
+            let request = ImportRequest {
+                sources,
+                tags,
+                collections,
+                ..Default::default()
+            };
+            let mode = video_validation.into();
+            let report = if progress {
+                library.import_with_progress(request, mode, on_progress)
+            } else {
+                library.import_with_video_validation(request, mode)
+            };
+            Ok(json!(report))
         }
         "item.trash" => {
             let Ids { ids } = parse(params)?;
@@ -620,7 +629,27 @@ fn run(
                 continue;
             }
         };
-        let response = match dispatch(root, &mut exchange, &request.method, request.params) {
+        let mut progress_error = None;
+        let result = dispatch(
+            root,
+            &mut exchange,
+            &request.method,
+            request.params,
+            |progress| {
+                // An output pipe failure must not change the ongoing import.
+                if progress_error.is_none() {
+                    progress_error = send(
+                        &mut output,
+                        &json!({"event":"import.progress","id":request.id,"data":progress}),
+                    )
+                    .err();
+                }
+            },
+        );
+        if let Some(error) = progress_error {
+            return Err(error);
+        }
+        let response = match result {
             Ok(result) => json!({"id":request.id,"result":result}),
             Err(error) => json!({"id":request.id,"error":error}),
         };

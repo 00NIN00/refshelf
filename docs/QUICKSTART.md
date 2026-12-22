@@ -27,6 +27,19 @@ Outside text fields:
 
 What can be pasted or dropped depends on the source and receiving application. Compatibility is not guaranteed for every app.
 
+## CLI: первые команды в PowerShell
+
+Откройте PowerShell в распакованной папке приложения. В её корне `RefShelf.exe` открывает окно, а `resources\refshelf.exe` принимает команды. Эти команды не добавляют и не удаляют файлы; в последней подставьте путь к **уже созданной библиотеке RefShelf**, а не к произвольной папке с фотографиями.
+
+```powershell
+$cli = '.\resources\refshelf.exe'
+& $cli --help
+& $cli --version
+& $cli library info 'C:\path\Library' --json
+```
+
+Команды импорта, поиска, тегов и резервных копий — в [справочнике CLI](API.md). Для автоматизации см. [сценарий работы агента](CLI-AGENT-GUIDE.md).
+
 ## Protect your originals · Сохранность файлов
 
 - **В системную корзину** (Move to Recycle Bin) affects the actual file, including an external original from a connected folder. It is not the same as removing a tag or collection membership. RefShelf does not silently fall back to permanent deletion.

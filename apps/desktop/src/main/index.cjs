@@ -37,7 +37,7 @@ const startupMessages=Object.freeze({
  renderer:'Окно RefShelf неожиданно остановилось. Откройте приложение снова и проверьте результат незавершённых операций: они не повторятся автоматически.',
 });
 const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set();
-let fallbackDragIcon;
+let fallbackDragIcon,runningImport;
 function dragFileIcon(){
  if(fallbackDragIcon)return fallbackDragIcon;
  const width=32,height=32,bitmap=Buffer.alloc(width*height*4);
@@ -77,6 +77,7 @@ function active(){
  return core;
 }
 async function clearSession(){
+ runningImport=null;
  thumbnails.reset();files.clear();previews.clear();byItem.clear();
  for(const stream of streams)stream.destroy();
  streams.clear();
@@ -275,7 +276,9 @@ async function openOriginalItem(input){
   throw new CoreError('open_original_failed','Не удалось открыть оригинал. Файл может быть недоступен или выбранное приложение не поддерживает его.');
  }finally{dialogOpen=false;}
 }
-async function request(method,params){
+async function request(method,params,progressId){
+ if(progressId!==undefined&&(method!=='item.import'||typeof progressId!=='string'||!/^[1-9]\d{0,14}$/u.test(progressId)))
+  throw Error('Недопустимый запрос прогресса.');
  if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
  const client=active();
  if(method==='item.thumbnail')return thumbnails.grant(client,params);
@@ -285,8 +288,11 @@ async function request(method,params){
    let token=byItem.get(params.id);if(!token){token=randomUUID();byItem.set(params.id,token);previews.set(token,params.id);}
    return {url:'rs-media://local/'+token,media_type};
  }
+ if(method==='item.import'&&runningImport)throw new CoreError('busy','Импорт уже выполняется.');
  const importing=method==='item.import'?files.begin(params):null;
- if(importing)params=importing.params;
+ const job=importing?{client,owner:win,id:progressId}:null;
+ if(job)runningImport=job;
+ if(importing)params=progressId===undefined?importing.params:{...importing.params,progress:true};
  const write=method==='notification.read'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
  if(write)mutating++;
  try{
@@ -298,13 +304,23 @@ async function request(method,params){
    params={ids};
   }
   if(client!==core)throw connectionProblem??libraryChanged();
-  const result=await client.request(method,params);
+  const progress=job?.id===undefined?undefined:{
+   importTotal:importing.handles.length,
+   importProgress:data=>{
+    if(runningImport!==job||client!==core||win!==job.owner||job.owner.isDestroyed()||job.owner.webContents.isDestroyed())return;
+    try{job.owner.webContents.send('rs:import-progress',{id:job.id,data});}catch{}
+   },
+  };
+  const result=await client.request(method,params,progress);
   if(client!==core)throw connectionProblem??libraryChanged();
   if(method==='library.info'&&result?.library_id!==approvedLibrary?.id){
    const reason=libraryChanged();client.fail(reason);throw reason;
   }
   return importing?files.finish(importing,result):result;
- }finally{if(importing)files.unlock(importing);if(write)mutating--;}
+ }finally{
+  if(runningImport===job)runningImport=null;
+  if(importing)files.unlock(importing);if(write)mutating--;
+ }
 }
 function openWindow(){
  const owner=win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',icon:path.resolve(__dirname,'../../assets/refshelf.png'),webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});

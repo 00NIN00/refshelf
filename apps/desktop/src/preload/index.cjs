@@ -1,10 +1,10 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
 let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken,originalPermit,ctrlHeld=false;
-const dragResults=new Map(),connectionListeners=new Set();
-let connectionEpoch=0,connectionLoss=null,closedGeneration=0;
+const dragResults=new Map(),connectionListeners=new Set(),importListeners=new Set();
+let connectionEpoch=0,connectionLoss=null,closedGeneration=0,importSequence=0,importRequest=null;
 function resetConnectionState(problem){
- connectionEpoch++;
+ connectionEpoch++;importRequest=null;
  pendingDrop=undefined;pasteUntil=0;copyUntil=0;dragPermit=undefined;preparedToken=undefined;originalPermit=undefined;ctrlHeld=false;
  for(const pending of dragResults.values())pending({started:false,failed:[problem]});
  dragResults.clear();
@@ -22,6 +22,17 @@ async function outcome(channel,...args){
  if(result?.ok===true)return result.value;
  if(result?.ok===false)throw bridgeError(result.error);
  throw Error('core_protocol: Invalid response from the RefShelf desktop bridge.');
+}
+ipcRenderer.on('rs:import-progress',(_event,event)=>{
+ if(!importRequest||event?.id!==importRequest.id||importRequest.epoch!==connectionEpoch)return;
+ for(const fn of importListeners)try{fn(event.data);}catch{}
+});
+async function request(method,params={}){
+ if(method!=='item.import')return outcome('rs:request',method,params);
+ if(importRequest)throw Error('busy: Импорт уже выполняется.');
+ const current={id:String(++importSequence),epoch:connectionEpoch};importRequest=current;
+ try{return await outcome('rs:request',method,params,current.id);}
+ finally{if(importRequest===current)importRequest=null;}
 }
 async function openLibrary(channel,...args){
  const info=await outcome(channel,...args);if(!info)return null;
@@ -113,7 +124,11 @@ async function stageDroppedFiles(){
  sameConnection();return {picks,failed};
 }
 contextBridge.exposeInMainWorld('refshelf',Object.freeze({
- request:(method,params={})=>outcome('rs:request',method,params),
+ request,
+ onImportProgress:(fn)=>{
+  if(typeof fn!=='function')throw Error('Callback required');
+  importListeners.add(fn);return ()=>importListeners.delete(fn);
+ },
  pickLibrary:(options)=>openLibrary('rs:library',options),
  restoreLastLibrary:()=>openLibrary('rs:restore-library'),
  leaveLibrary,

@@ -22,6 +22,7 @@ struct Session {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     changes: Vec<i64>,
+    progress: Vec<Value>,
 }
 
 impl Session {
@@ -40,6 +41,7 @@ impl Session {
             input,
             output,
             changes: Vec::new(),
+            progress: Vec::new(),
         }
     }
 
@@ -58,7 +60,9 @@ impl Session {
                 "missing response to {method}"
             );
             let value: Value = serde_json::from_str(&line).unwrap();
-            if value["event"] == "catalog.changed" {
+            if value["event"] == "import.progress" {
+                self.progress.push(value);
+            } else if value["event"] == "catalog.changed" {
                 self.changes
                     .push(value["data"]["catalog_revision"].as_i64().unwrap());
             } else {
@@ -827,4 +831,94 @@ fn explicit_tag_delete_requires_current_smart_snapshots_and_preserves_originals(
     );
     assert_eq!(std::fs::read(&source).unwrap(), original);
     assert_eq!(std::fs::read(owned).unwrap(), original);
+}
+
+#[cfg(windows)]
+#[test]
+fn import_opt_in_reports_real_request_bound_bytes_without_changing_results() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let good = area.path().join("synthetic.mp4");
+    let retry = area.path().join("duplicate.mp4");
+    let missing = area.path().join("missing.mp4");
+    let payload: u32 = 256 * 1024;
+    let mut media = b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00mp42".to_vec();
+    media.extend_from_slice(&(payload + 8).to_be_bytes());
+    media.extend_from_slice(b"mdat");
+    media.resize(media.len() + payload as usize, 24);
+    std::fs::write(&good, &media).unwrap();
+    std::fs::write(&retry, &media).unwrap();
+    let mut session = Session::start(&root);
+    let response = session.request(
+        "import-1",
+        "item.import",
+        json!({"sources":[{"path": good},{"path":retry},{"path":missing}],"progress":true}),
+    );
+    let report = &response["result"];
+    assert_eq!(report["added"][0]["index"], 0, "{response}");
+    assert_eq!(report["duplicate"][0]["index"], 1);
+    assert_eq!(report["failed"][0]["index"], 2);
+    assert_eq!(report["added"][0]["id"], report["duplicate"][0]["id"]);
+    let data: Vec<_> = session
+        .progress
+        .iter()
+        .map(|event| {
+            assert_eq!(event["id"], "import-1");
+            assert_eq!(event["data"]["total_files"], 3);
+            assert!(event["data"].get("path").is_none());
+            assert!(event["data"].get("name").is_none());
+            &event["data"]
+        })
+        .collect();
+    for index in 0..3 {
+        let steps: Vec<_> = data.iter().filter(|d| d["file_index"] == index).collect();
+        assert_eq!(steps[0]["phase"], "starting");
+        assert_eq!(steps[0]["completed_files"], index);
+        assert_eq!(steps.last().unwrap()["phase"], "finished");
+        assert_eq!(steps.last().unwrap()["completed_files"], index + 1);
+    }
+    assert!(
+        data.windows(2)
+            .all(|pair| pair[0]["file_index"].as_u64() <= pair[1]["file_index"].as_u64())
+    );
+    assert_eq!(data.last().unwrap()["completed_files"], 3);
+    for phase in ["hashing", "copying", "verifying"] {
+        let counts: Vec<_> = data
+            .iter()
+            .filter(|d| d["file_index"] == 0 && d["phase"] == phase)
+            .map(|d| {
+                assert_eq!(d["bytes_total"], media.len() as u64);
+                d["bytes_done"].as_u64().unwrap()
+            })
+            .collect();
+        assert_eq!(counts.first(), Some(&0));
+        assert_eq!(counts.last(), Some(&(media.len() as u64)));
+        assert!(
+            counts
+                .iter()
+                .any(|&count| count > 0 && count < media.len() as u64),
+            "{phase}: {counts:?}"
+        );
+        assert!(counts.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+    for phase in ["validating", "saving"] {
+        let step = data
+            .iter()
+            .find(|d| d["file_index"] == 0 && d["phase"] == phase)
+            .unwrap();
+        assert!(step.get("bytes_done").is_none());
+        assert!(step.get("bytes_total").is_none());
+    }
+    session.progress.clear();
+    let legacy = session.request(
+        "import-legacy",
+        "item.import",
+        json!({"sources":[{"path":retry}]}),
+    );
+    assert_eq!(
+        legacy["result"]["duplicate"][0]["id"],
+        report["added"][0]["id"]
+    );
+    assert!(session.progress.is_empty());
 }
