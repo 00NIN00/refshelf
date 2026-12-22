@@ -1,5 +1,7 @@
 # Quick start · Быстрый старт
 
+[English version](en/getting-started.md) · [Русская версия](ru/getting-started.md)
+
 Download the [Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1), verify the ZIP checksum, extract the **whole** archive and run `RefShelf.exe`. Check with `Get-FileHash -Algorithm SHA256 -LiteralPath path-to-downloaded.zip` in PowerShell. This build is unsigned; do not disable Windows protections.
 
 Скачайте архив со страницы релиза, сверьте SHA-256, распакуйте целиком и запустите RefShelf.exe. Начните с тестовой библиотеки.

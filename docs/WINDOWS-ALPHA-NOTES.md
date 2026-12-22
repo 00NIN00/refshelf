@@ -1,5 +1,7 @@
 # RefShelf 0.1.0-alpha.1 · Windows release notes
 
+[English compatibility guide](en/formats.md) · [Форматы и совместимость на русском](ru/formats.md)
+
 **[Published Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1).** G6 approved the seventh candidate, source 8ca52e8. [Exact download and SHA-256](STATUS.md). Earlier build records below are historical and must not be used to verify this download.
 
 ## What it does · Что работает в приложении

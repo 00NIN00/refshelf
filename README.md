@@ -23,19 +23,19 @@ Extract the entire ZIP and run `RefShelf.exe`. No installer is needed. This is a
 
 [See tag filtering in action](docs/media/refshelf-alpha-search.png)
 
-The current interface is in Russian. Video playback depends on codecs; some formats and external-app integrations have limits. [Compatibility and format details](docs/WINDOWS-ALPHA-NOTES.md).
+The current interface is in Russian. Video playback depends on codecs; some formats and external-app integrations have limits. [Compatibility and format details](docs/en/formats.md).
 
 ## Documentation
 
 | If you want to… | Read |
 | --- | --- |
-| Start using the app | [Quick start](docs/QUICKSTART.md) |
-| Use RefShelf from a terminal or agent | [CLI guide for agents](docs/CLI-AGENT-GUIDE.md) · [RefShelf skill](skills/refshelf/SKILL.md) |
-| Build or contribute to the application | [Contributing](CONTRIBUTING.md) |
-| Explore the technical details | [Documentation index](docs/README.md) |
+| Start using the app | [Quick start](docs/en/getting-started.md) |
+| Use RefShelf from a terminal or agent | [CLI guide for agents](docs/en/cli.md) · [RefShelf skill](docs/en/agent-skill.md) |
+| Build or contribute to the application | [Contributing](docs/en/contributing.md) |
+| Explore the technical details | [Documentation index](docs/en/index.md) |
 
 ## Contributing
 
-Bug reports and feature suggestions are welcome in [Issues](https://github.com/00NIN00/refshelf/issues). For security issues, use [private disclosure](SECURITY.md).
+Bug reports and feature suggestions are welcome in [Issues](https://github.com/00NIN00/refshelf/issues). For security issues, use [private disclosure](docs/en/security.md).
 
-RefShelf is licensed under [MIT](LICENSE). Demo media and packaged dependencies have their own [third-party notices](THIRD_PARTY_NOTICES.md).
+RefShelf is open source under MIT. [License and third-party notices](docs/en/licenses.md).

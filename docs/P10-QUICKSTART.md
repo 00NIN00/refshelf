@@ -1,5 +1,7 @@
 # RefShelf 0.1.0-alpha.1: Windows x64
 
+[English getting started](en/getting-started.md) · [Русский быстрый старт](ru/getting-started.md)
+
 1. Download the ZIP and its matching `.sha256` from the [official release](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1).
 2. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\RefShelf-0.1.0-alpha.1-windows-x64.zip` and compare the entire hex digest with the downloaded checksum. Do not open an unexpected or mismatching archive.
 3. Extract the whole ZIP to a writable folder and open `RefShelf.exe`. Do not launch it from inside the ZIP or move the EXE apart from its supporting files.

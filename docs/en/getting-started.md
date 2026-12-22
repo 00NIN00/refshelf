@@ -1,0 +1,36 @@
+# Get started on Windows
+
+**English** · [Русский](../ru/getting-started.md) · [Documentation](index.md)
+
+## Download and verify
+
+1. Download `RefShelf-0.1.0-alpha.1-windows-x64.zip` and its matching `.sha256` from the [official release](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1). This is the portable Windows x64 alpha, not an installer. Node.js and Rust are not needed to run it.
+2. Open PowerShell in the download folder and run:
+
+   ```powershell
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\RefShelf-0.1.0-alpha.1-windows-x64.zip'
+   ```
+
+   Compare the entire result with the release checksum: `819a9197fefa1268fbe1db67fb1a7f0e3c3a53858560df1490cbb4c452759fa5`. Do not open a mismatched archive. The checksum identifies the bytes, not the publisher.
+3. Extract **everything** into a writable folder and run `RefShelf.exe` there. Keep its supporting files together. The build is unsigned. If Windows or organizational policy blocks it, stop; do not disable protections. See [security](security.md).
+
+## Make a small test library
+
+The interface is in Russian. Choose **Создать библиотеку** (Create library) and a new empty folder separate from your originals. For an existing RefShelf folder choose **Открыть библиотеку** (Open library).
+
+Choose **＋ Импорт** (Import), select a few test files, optionally assign tags or a manual collection, then press **Добавить** (Add). Import copies originals; identical content is reported as a duplicate. Select a card, choose **Добавить тег** (Add tag) in the inspector, then find it with **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** for the full preview. Use **＋** beside **Умные коллекции** (Smart collections) to save the current query.
+
+| Outside a text field | Result |
+| --- | --- |
+| Ctrl+V or drop files into the grid | Prepare an import. |
+| Ctrl+click | Add or remove a card from the selection. |
+| Ctrl+C | Copy selected originals as files. |
+| Ctrl+Shift+C | Copy pixels of the active supported still, or a whole GIF/video file rather than one frame. |
+| Drag cards into another app | Transfer the selected originals without moving them. Receiver support varies. |
+| Ctrl+drag onto a manual collection | Add membership without copying the file. **Добавить файлы** (Add files) also works. |
+
+## Protect your originals
+
+**В системную корзину** (Move to Recycle Bin) affects the actual file, even an external original. To remove an item from a collection, remove its membership instead. For a full backup, close RefShelf and copy the library folder to a separate location; back up connected external folders separately. A catalog snapshot contains metadata, not media.
+
+Manage connected folders and snapshots with the [bundled CLI](cli.md). Restore a snapshot into a **new, nonexistent** folder and check it before changing the old library. After a lost connection, **Открыть снова** (Reopen) reconnects without replaying writes: check the last change before repeating it. See [supported formats](formats.md) before importing videos or HEIC.
