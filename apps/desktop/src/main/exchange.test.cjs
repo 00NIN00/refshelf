@@ -87,13 +87,14 @@ test('trusted paste and held pointer each grant only one scoped preload action',
  const source=await fs.readFile(path.join(__dirname,'../preload/index.cjs'),'utf8');
  const listeners=new Map(),calls=[];
  let api,now=1;
+ const windowStub={getSelection:()=>null,addEventListener:(event,fn)=>listeners.set(event,fn)};
  vm.runInNewContext(source,{
   require(name){assert.equal(name,'electron');return {
    contextBridge:{exposeInMainWorld(_name,value){api=value;}},
    ipcRenderer:{invoke(channel,params){calls.push([channel,params]);return Promise.resolve(channel==='rs:prepare-media-drag'?{token:'known'}:{});}},
   };},
   performance:{now:()=>now},
-  window:{getSelection:()=>null,addEventListener:(event,fn)=>listeners.set(event,fn)},
+  window:windowStub,
  });
  const fire=(event,params={})=>listeners.get(event)({isTrusted:true,...params});
  const editor={matches:()=>true};
@@ -107,6 +108,10 @@ test('trusted paste and held pointer each grant only one scoped preload action',
  await api.prepareMediaDrag({ids:['fixture']});
  await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
  fire('pointerdown',pointer);
+ fire('blur',{target:windowStub});
+ fire('pointermove',{...pointer,clientX:9});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ fire('pointerdown',pointer);
+ fire('blur',{target:editor});
  fire('pointermove',{...pointer,clientX:9,isTrusted:false});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
  fire('pointermove',{...pointer,clientX:9,buttons:0});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
  fire('pointermove',{...pointer,clientX:3});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);

@@ -21,8 +21,11 @@ window.addEventListener('pointermove',ev=>{
  if(ev.isTrusted&&p&&!p.used&&ev.pointerType==='mouse'&&ev.pointerId===p.id&&(ev.buttons&1)&&grip(ev)===p.target&&
     Math.hypot(ev.clientX-p.x,ev.clientY-p.y)>=4)p.until=clock()+1000;
 },true);
-for(const event of ['pointerup','pointercancel','blur'])
- window.addEventListener(event,ev=>{if(ev.isTrusted&&(event==='blur'||ev.pointerId===dragPointer?.id))dragPointer=null;},true);
+for(const event of ['pointerup','pointercancel'])
+ window.addEventListener(event,ev=>{if(ev.isTrusted&&ev.pointerId===dragPointer?.id)dragPointer=null;},true);
+// Moving focus onto a grip blurs the previously focused element during
+// pointerdown; only loss of window focus should cancel the pending drag.
+window.addEventListener('blur',ev=>{if(ev.isTrusted&&ev.target===window)dragPointer=null;});
 window.addEventListener('keydown',ev=>{
  if(!ev.isTrusted||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.repeat)return;
  const target=ev.target;
