@@ -61,4 +61,18 @@ The original archive above was not accepted and must not be published.
 The exact extracted package passed CLI checks and three real Windows desktop regression flows in a disposable profile/library. Favorite on/off preserved the selected card, scroll offset and decoded grid/inspector images; Cancel left tag and saved collections unchanged, explicit dependency confirmation removed only the tag and matching predicates in one revision, all 110 source files and 110 owned copies retained their hashes; jumping from a report with one duplicate and one failure to a card and back preserved the report and retry action. The extracted PE identity and icon were verified; actual Task Manager/taskbar appearance, clean retail Windows and download-time SmartScreen remain unverified. The archive was privately provided to the owner; additional feedback (D-25–D-29) supersedes it. Do not publish this archive. No G6 approval or public release/tag yet.
 
 
+## Third private candidate — awaiting G6
+
+| Artifact / evidence | Verified value |
+| --- | --- |
+| App / CLI / target | `0.1.0-alpha.1` · Windows x64 |
+| Source commit | `b04b9a61a3bfd025314bd471e8afb6db59d4b71d` (clean) |
+| Candidate ZIP | `RefShelf-0.1.0-alpha.1-windows-x64.zip` · 164,792,880 bytes |
+| ZIP SHA-256 | `3cef9e4c4e117ea7f7769a89af12f687e8bdd70a32732fce64fe27d55b78c696` |
+| Inner SHA256SUMS digest | `3C50A42248C25A01F3D992FEC2EDB541FDCFBE70E9BCA404799BFC822D707538`; 179 payload files |
+| CLI / GUI SHA-256 | `102101A6B2571DB8B2F598665A91A2160293529A9517833BD0E2D93E2DB3E711` / `86B546B4FEA6990A7376BD1E424F59567C3F5D80A8F993424A3CA6C4E14734D8` |
+| Preload SHA-256 | `E4387C3CF02A63C28C446AD1D868CE7503E69B4B6B7909C55DAA9FC082139FF2` |
+
+The exact extracted package passed CLI/manifest and PE identity checks. In a disposable Windows profile/library, verified favorite/selection/thumbnail stability, inline note save, dependent tag cancellation/consent with 110 source and owned hashes, return to a partial import report, clean import auto-close/count, and return from the library chooser preserving the saved note. Separate synthetic UI and desktop tests verified the original-file action permissions and launch parameters; actual third-party viewer/editor launches were not exercised. Real hidden Electron restart testing on isolated fixtures confirmed automatic restore of the last matching library and safe chooser behavior. Build is unsigned; clean consumer Windows and download-time SmartScreen remain unverified. [Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51068131096) and [Windows packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51068130918) passed at the exact source SHA. The archive is privately provided to the owner; G6 publication remains unapproved.
+
 [Build and publication gates](RELEASES.md) · [Safe usage and recovery](QUICKSTART.md) · [Security reports](../SECURITY.md).
