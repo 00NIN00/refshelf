@@ -1,10 +1,10 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
 let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken,originalPermit,ctrlHeld=false;
-const dragResults=new Map(),connectionListeners=new Set(),importListeners=new Set();
-let connectionEpoch=0,connectionLoss=null,closedGeneration=0,importSequence=0,importRequest=null;
+const dragResults=new Map(),connectionListeners=new Set(),importListeners=new Set(),sourceListeners=new Set();
+let connectionEpoch=0,connectionLoss=null,closedGeneration=0,importSequence=0,importRequest=null,sourceSequence=0,sourceRequest=null;
 function resetConnectionState(problem){
- connectionEpoch++;importRequest=null;
+ connectionEpoch++;importRequest=null;sourceRequest=null;
  pendingDrop=undefined;pasteUntil=0;copyUntil=0;dragPermit=undefined;preparedToken=undefined;originalPermit=undefined;ctrlHeld=false;
  for(const pending of dragResults.values())pending({started:false,failed:[problem]});
  dragResults.clear();
@@ -27,6 +27,16 @@ ipcRenderer.on('rs:import-progress',(_event,event)=>{
  if(!importRequest||event?.id!==importRequest.id||importRequest.epoch!==connectionEpoch)return;
  for(const fn of importListeners)try{fn(event.data);}catch{}
 });
+ipcRenderer.on('rs:source-progress',(_event,event)=>{
+ if(!sourceRequest||event?.id!==sourceRequest.id||sourceRequest.epoch!==connectionEpoch)return;
+ for(const fn of sourceListeners)try{fn(event.data);}catch{}
+});
+async function scanSources(input={}){
+ if(sourceRequest)throw Error('busy: Сканирование уже выполняется.');
+ const current={id:String(++sourceSequence),epoch:connectionEpoch};sourceRequest=current;
+ try{return await outcome('rs:scan-sources',input,current.id);}
+ finally{if(sourceRequest===current)sourceRequest=null;}
+}
 async function request(method,params={}){
  if(method!=='item.import')return outcome('rs:request',method,params);
  if(importRequest)throw Error('busy: Импорт уже выполняется.');
@@ -128,6 +138,14 @@ contextBridge.exposeInMainWorld('refshelf',Object.freeze({
  onImportProgress:(fn)=>{
   if(typeof fn!=='function')throw Error('Callback required');
   importListeners.add(fn);return ()=>importListeners.delete(fn);
+ },
+ listSources:()=>outcome('rs:list-sources'),
+ connectSource:()=>outcome('rs:connect-source'),
+ scanSources,
+ disconnectSource:input=>outcome('rs:disconnect-source',input),
+ onSourceProgress:fn=>{
+  if(typeof fn!=='function')throw Error('Callback required');
+  sourceListeners.add(fn);return ()=>sourceListeners.delete(fn);
  },
  pickLibrary:(options)=>openLibrary('rs:library',options),
  restoreLastLibrary:()=>openLibrary('rs:restore-library'),

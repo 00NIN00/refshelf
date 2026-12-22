@@ -5,13 +5,14 @@ import {api,call as request,Card,CatalogNotice,connectionProblem,ConnectionProbl
 import {InspectorTags,tagKey} from './InspectorTags';
 import {TagFilterPopup,tagMatchShortcut} from './TagFilterPopup';
 import {ImportProgressPanel,makeImportRun,type ImportRun} from './ImportProgressPanel';
+import {ConnectedSourcesDialog} from './ConnectedSourcesDialog';
 import {InspectorNote,type NoteDrafts} from './InspectorNote';
 import {InspectorBulkNote,type BulkMetadata,type BulkEditResult} from './InspectorBulkNote';
 import {tagDeletionPlan} from './tagDeletion';
 import {ThumbnailContext,ThumbnailQueue,thumbnailSize} from './thumbnails';
 import './RefShelf.css';
 
-type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'manager'|'collectionAdd'|'notifications';deleteEntity?:boolean;tagDependencies?:Smart[];path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];exchangeNotes?:string[];collection?:Tag;group?:'tag'|'collection'|'smart'};
+type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'manager'|'collectionAdd'|'notifications'|'sources';deleteEntity?:boolean;tagDependencies?:Smart[];path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];exchangeNotes?:string[];collection?:Tag;group?:'tag'|'collection'|'smart'};
 type ImportReport={duplicate:Array<{id:string;index:number}>;failed:Array<{index:number;message:string;handle?:string;code?:string}>;added:number;promoted:number};
 type SuspendedImport={modal:Modal;report:ImportReport;value:string;draftTags:string[];draftCollection:string;draftNewTags:string[];newCollectionName:string;fullVideoValidation:boolean};
 type Menu={kind:'tags'|'filters'|'sort'|'view'|'item'|'entity';x:number;y:number;card?:Card;entity?:Tag;group?:'collection'|'smart'};
@@ -137,6 +138,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const searchBoxRef=useRef<HTMLDivElement>(null),searchRef=useRef<HTMLInputElement>(null),dialogRef=useRef<HTMLDialogElement>(null),rootRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
  const backdropPressed=useRef(false),viewButton=useRef<HTMLButtonElement>(null);
  const [viewPopupStyle,setViewPopupStyle]=useState<React.CSSProperties>();
+ const sourceRevision=useRef(library.catalog_revision);
  const modalCurrent=useRef<Modal|null>(null),dragDepth=useRef(0),exchangeGate=useRef(false),lastShortcutPaste=useRef(-Infinity),exportInFlight=useRef(false),dragTicket=useRef<{key:string;token:string|null;expires:number;pending:boolean;failed:ExchangeFailure[]}|null>(null);
  const anchor=useRef<string|null>(null),queryEpoch=useRef(0),bulkEpoch=useRef(0),previewPage=useRef(false),pendingFocus=useRef<string|null>(null),beforeModal=useRef<HTMLElement|null>(null),pageBusy=useRef(false),refRev=useRef(library.catalog_revision);
  const resolvedQuery={...query,collection:collections.some(c=>c.id===scope)?scope:query.collection,favorite:scope==='favorites'||query.favorite,untagged:scope==='untagged'||query.untagged};
@@ -770,7 +772,10 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     <nav aria-label="Ручные коллекции">{collections.map(c=>navigate(c.id,c.name,'folder',c,'collection'))}</nav>
     <div className="group-label">Умные коллекции<IconButton name="plus" label="Создать умную коллекцию" onClick={saveSmart}/></div>
     <nav aria-label="Умные коллекции">{smart.map(c=>navigate(c.id,c.name,'smart',c,'smart',c.query))}</nav>
-    <div className="sidebar-bottom"><button className="nav-button" onClick={()=>launch({kind:'manager',group:'tag',title:'Теги'})}><Icon name="tag"/><span>Управление тегами</span></button><button className="nav-button" onClick={()=>launch({kind:'notifications',title:'Уведомления'})}><Icon name="info"/><span>Уведомления {rediscovered.length||''}</span></button><button className="nav-button" aria-disabled={connecting||busy||staging||!!modal||!!suspendedImport}
+    <div className="sidebar-bottom">{api?.listSources&&<button type="button" className="nav-button" aria-disabled={connecting||busy||staging||!!modal} onClick={()=>{
+     if(!session.live||connecting||busy||staging||modalCurrent.current||exchangeGate.current||exportInFlight.current||importJumpInFlight.current)return;
+     sourceRevision.current=refRev.current;launch({kind:'sources',title:'Подключённые папки'});
+    }}><Icon name="folder"/><span>Подключённые папки</span></button>}<button className="nav-button" onClick={()=>launch({kind:'manager',group:'tag',title:'Теги'})}><Icon name="tag"/><span>Управление тегами</span></button><button className="nav-button" onClick={()=>launch({kind:'notifications',title:'Уведомления'})}><Icon name="info"/><span>Уведомления {rediscovered.length||''}</span></button><button className="nav-button" aria-disabled={connecting||busy||staging||!!modal||!!suspendedImport}
     title={suspendedImport?'Сначала вернитесь к результатам импорта и закройте их.':undefined} onClick={()=>{
      if(connecting||busy||staging||modalCurrent.current||suspendedImport||exchangeGate.current||exportInFlight.current||importJumpInFlight.current)return;
      void leave();
@@ -850,7 +855,10 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    {menu.kind==='entity'&&menu.entity&&menu.group&&<>{button('Переименовать',()=>renameEntity(menu.group!,menu.entity!),'menu-item')}{button('Удалить коллекцию',()=>removeEntity(menu.group!,menu.entity!),'menu-item danger')}</>}
   </div>}
   {dragOver&&!modal&&<div className="drag-overlay rs-external-drag" aria-hidden="true"><Icon name="upload"/><h2>Добавить в медиатеку</h2><p>Отпустите изображения, GIF или видео</p></div>}
-  {modal&&<dialog ref={dialogRef} className={'dialog '+(dragOver&&modal.kind==='import'?'rs-import-drag-ready ':'')+(modal.kind==='preview'?'preview-dialog':modal.kind==='import'?'import-review':modal.kind==='collectionAdd'?'collection-picker':'')} onPointerDown={e=>{backdropPressed.current=e.button===0&&pointerOnBackdrop(e)}}
+  {modal?.kind==='sources'&&api&&<ConnectedSourcesDialog bridge={api} onClose={close}
+   onError={problem=>{if(session.live&&endsConnection(problem.code))onLost(problem)}}
+   onChanged={()=>{reconcileAfterMutation(sourceRevision.current);sourceRevision.current=refRev.current}}/>}
+  {modal&&modal.kind!=='sources'&&<dialog ref={dialogRef} className={'dialog '+(dragOver&&modal.kind==='import'?'rs-import-drag-ready ':'')+(modal.kind==='preview'?'preview-dialog':modal.kind==='import'?'import-review':modal.kind==='collectionAdd'?'collection-picker':'')} onPointerDown={e=>{backdropPressed.current=e.button===0&&pointerOnBackdrop(e)}}
    onPointerCancel={()=>{backdropPressed.current=false}}
    onClick={e=>{
     const allowed=backdropPressed.current&&pointerOnBackdrop(e);

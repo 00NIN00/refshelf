@@ -35,6 +35,18 @@ if(mode==='startup-error'){
    emit(id,{...start,phase:'finished',completed_files:1});
    return;
   }
+  if(method==='source.scan'){
+   const emit=(request,data)=>process.stdout.write(JSON.stringify({event:'source.progress',id:request,data})+'\n');
+   emit('elsewhere',{phase:'indexing',attempted:99});
+   emit(id,{phase:'discovering',attempted:0,path:'must not leak'});
+   emit(id,{phase:'indexing',attempted:3});
+   emit(id,{phase:'indexing',attempted:2});
+   emit(id,{phase:'fake',attempted:7});
+   emit(id,{phase:'indexing',attempted:4.5});
+   reply(id,{scanned:2,failures:[]});
+   emit(id,{phase:'indexing',attempted:4});
+   return;
+  }
   if(method==='hang')return;
   if(method==='stale'){
    process.stdout.write(JSON.stringify({id,error:{code:'stale_page',message:'Page revision is stale'}})+'\n');return;
@@ -95,8 +107,8 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  await fs.writeFile(file,Buffer.from('89504e470d0a1a0a00000000','hex'));
  const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
  const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
- const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[],bulkCalls=[];
- let failNext=null,libraryId='library-one',win,quits=0,importRun,bulkRun;
+ const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[],bulkCalls=[],sourceCalls=[];
+ let failNext=null,libraryId='library-one',win,quits=0,importRun,bulkRun,scanRun,sourceConfirm=0;
  class BrowserWindow extends EventEmitter{
   constructor(options){super();assert.equal(path.basename(options.icon),'refshelf.png');win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
    mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},
@@ -107,6 +119,14 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  class TestCore{
   constructor(_exe,folder,notify,lost){this.folder=folder;this.notify=notify;this.lost=lost;this.closed=false;this.pending=new Map();connections.push(this);}
   async request(method,p={},options={}){
+   if(method.startsWith('source.')){
+    sourceCalls.push([method,p]);
+    const row={id:'fixture-source',path:s.dir,enabled:true,generation:1,availability:'online'};
+    if(method==='source.list')return [row];
+    if(method==='source.add')return row;
+    if(method==='source.scan')return new Promise(resolve=>{scanRun={options,resolve};});
+    if(method==='source.remove')return {removed:p.id};
+   }
    if(method==='item.import')return new Promise(resolve=>{importRun={p,options,resolve};});
    if(method==='item.metadata'){
     bulkCalls.push({method,p});
@@ -127,7 +147,7 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  }
  const child=requireMain('./child.cjs');
  const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true},isPackaged:false,whenReady:()=>Promise.resolve(),quit(){quits++;}});
- const electron={app,BrowserWindow,dialog:{showErrorBox:(...args)=>fatal.push(args),showOpenDialog:async(_w,opt)=>{
+ const electron={app,BrowserWindow,dialog:{showErrorBox:(...args)=>fatal.push(args),showMessageBox:async()=>({response:sourceConfirm}),showOpenDialog:async(_w,opt)=>{
   const choices=opt.properties.includes('openFile')?[file]:[s.dir];chooser.push(opt.properties);return {canceled:false,filePaths:choices};
  }},protocol:{registerSchemesAsPrivileged(){},handle:(name,fn)=>protocols.set(name,fn)},ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn),on:(ch,fn)=>handlers.set(ch,fn)},
   nativeImage:{createFromBitmap:()=>({isEmpty:()=>false}),createThumbnailFromPath:async()=>null},
@@ -141,6 +161,35 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  assert.equal(fresh.ok,true);assert.equal(fresh.value,null);assert.equal(chooser.length,0);
  const open=await ipc('rs:library',{mode:'open'});
  assert.equal(open.ok,true);assert.equal(open.value.id,'library-one');assert.equal(connections.length,1);
+ assert.ok(handlers.has('rs:list-sources'),'desktop source operations are explicit IPC methods');
+ assert.equal((await ipc('rs:list-sources')).value[0].availability,'online');
+ assert.equal((await ipc('rs:request','source.add',{path:'renderer path'})).ok,false);
+ assert.equal((await ipc('rs:connect-source','renderer path')).ok,false);
+ assert.equal((await ipc('rs:scan-sources',{path:'renderer path'},'1')).ok,false);
+ assert.equal((await ipc('rs:disconnect-source',{id:'fixture-source',path:'renderer path'})).ok,false);
+ assert.equal(sourceCalls.length,1);
+ const connect=await ipc('rs:connect-source');
+ assert.equal(connect.value.id,'fixture-source');
+ assert.equal(sourceCalls.at(-1)[0],'source.add');assert.equal(sourceCalls.at(-1)[1].path,s.dir);
+ chooser.pop();
+ const scan=ipc('rs:scan-sources',{id:'fixture-source'},'1');
+ assert.equal(sourceCalls.at(-1)[0],'source.scan');
+ assert.equal(sourceCalls.at(-1)[1].id,'fixture-source');
+ assert.equal((await ipc('rs:leave-library')).error.code,'busy');
+ assert.equal((await ipc('rs:scan-sources',{},'2')).error.code,'busy');
+ assert.equal((await ipc('rs:request','item.edit_many',{ids:['a'],favorite:true})).error.code,'busy');
+ const report={scanned:1,added:1,updated:1,failures:[],warnings:[]};
+ scanRun.options.sourceProgress({phase:'indexing',attempted:1});
+ assert.equal(events.at(-1).channel,'rs:source-progress');
+ assert.equal(events.pop().data.id,'1');
+ scanRun.resolve(report);assert.deepEqual((await scan).value,report);
+ scanRun.options.sourceProgress({phase:'indexing',attempted:2});
+ assert.equal(events.length,0);
+ assert.equal((await ipc('rs:disconnect-source',{id:'fixture-source'})).value.cancelled,true);
+ assert.equal(sourceCalls.some(([method])=>method==='source.remove'),false);
+ sourceConfirm=1;
+ assert.equal((await ipc('rs:disconnect-source',{id:'fixture-source'})).value.cancelled,false);
+ assert.equal(sourceCalls.at(-1)[0],'source.remove');
  const ids=['a','b'];
  const summary=await ipc('rs:request','item.metadata',{ids});
  assert.equal(summary.ok,true);
@@ -380,4 +429,16 @@ test('core import progress only accepts the current request and sends no source 
  await assert.rejects(died.request('item.import',{sources:[{},{}],progress:true},{importTotal:2,importProgress:p=>partial.push(p)}),e=>e.code==='core_disconnected');
  assert.ok(partial.length>0&&partial.every(p=>p.phase!=='finished'));
  assert.equal(died.pending.size,0);
+});
+
+test('core source progress is monotonic, request-bound and strips paths',async t=>{
+ const s=await session(t),progress=[];
+ const client=s.open('reader',()=>assert.fail('valid source progress is nonterminal'));
+ await client.request('protocol.info');client.ready=true;
+ const result=await client.request('source.scan',{progress:true},{sourceProgress:data=>progress.push(data)});
+ assert.deepEqual(result,{scanned:2,failures:[]});
+ await client.request('inspect');
+ assert.deepEqual(progress,[{phase:'discovering',attempted:0},{phase:'indexing',attempted:3}]);
+ await client.request('source.scan',{}, {sourceProgress:data=>progress.push(data)});
+ assert.equal(progress.length,2,'progress requires explicit internal subscription');
 });

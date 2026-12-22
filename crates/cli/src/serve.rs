@@ -1,11 +1,12 @@
 use refshelf_core::{
     AssignmentPatch, CatalogSort, Error, ImportInput, ImportProgress, ImportRequest,
     ItemMetadataEdit, Library, Page, PageDirection, QuerySpec, SearchResult, SmartCollection,
-    VideoValidation,
+    SourceProgress, UpdateRequest, VideoValidation,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     fs,
     io::{self, BufRead, Read, Write},
     path::{Component, Path, PathBuf},
@@ -214,6 +215,25 @@ struct Import {
     collections: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceAdd {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceScan {
+    id: Option<String>,
+    #[serde(default)]
+    progress: bool,
+}
+
+enum Progress {
+    Import(ImportProgress),
+    Source(SourceProgress),
+}
+
 fn parse<T: DeserializeOwned>(params: Value) -> Result<T, Failure> {
     serde_json::from_value(params)
         .map_err(|error| Failure::new("invalid_params", error.to_string()))
@@ -361,7 +381,7 @@ fn dispatch(
     exchange: &mut ExchangeState,
     method: &str,
     params: Value,
-    on_progress: impl FnMut(ImportProgress),
+    mut on_progress: impl FnMut(Progress),
 ) -> Result<Value, Failure> {
     let read = || Library::open_read_only(root).map_err(Failure::from);
     let write = || Library::open(root).map_err(Failure::from);
@@ -532,11 +552,43 @@ fn dispatch(
             };
             let mode = video_validation.into();
             let report = if progress {
-                library.import_with_progress(request, mode, on_progress)
+                library.import_with_progress(request, mode, |event| {
+                    on_progress(Progress::Import(event))
+                })
             } else {
                 library.import_with_video_validation(request, mode)
             };
             Ok(json!(report))
+        }
+        "source.list" => {
+            parse::<Empty>(params)?;
+            Ok(json!(read()?.sources()?))
+        }
+        "source.add" => {
+            let SourceAdd { path } = parse(params)?;
+            if !path.is_absolute() {
+                return Err(Failure::new(
+                    "invalid_params",
+                    "Expected an approved absolute source path",
+                ));
+            }
+            Ok(json!(write()?.add_source(&path)?))
+        }
+        "source.remove" => {
+            let Id { id } = parse(params)?;
+            write()?.remove_source(&id)?;
+            Ok(json!({"removed":id}))
+        }
+        "source.scan" => {
+            let SourceScan { id, progress } = parse(params)?;
+            let observer = RefCell::new(&mut on_progress);
+            let emit = |event| observer.borrow_mut()(Progress::Source(event));
+            Ok(json!(write()?.update(UpdateRequest {
+                source_id: id,
+                video_validation: Some(VideoValidation::Quick),
+                source_progress: progress.then_some(&emit as &dyn Fn(SourceProgress)),
+                ..Default::default()
+            })?))
         }
         "item.trash" => {
             let Ids { ids } = parse(params)?;
@@ -678,13 +730,17 @@ fn run(
             &request.method,
             request.params,
             |progress| {
-                // An output pipe failure must not change the ongoing import.
+                // A failed output pipe must not change an ongoing operation.
                 if progress_error.is_none() {
-                    progress_error = send(
-                        &mut output,
-                        &json!({"event":"import.progress","id":request.id,"data":progress}),
-                    )
-                    .err();
+                    let frame = match progress {
+                        Progress::Import(data) => {
+                            json!({"event":"import.progress","id":request.id,"data":data})
+                        }
+                        Progress::Source(data) => {
+                            json!({"event":"source.progress","id":request.id,"data":data})
+                        }
+                    };
+                    progress_error = send(&mut output, &frame).err();
                 }
             },
         );

@@ -10,11 +10,28 @@ use std::{
 #[derive(Default)]
 pub struct UpdateRequest<'a> {
     pub source_id: Option<String>,
+    /// Defaults to full validation for existing CLI/core callers.
+    pub video_validation: Option<crate::VideoValidation>,
     pub ffmpeg: Option<PathBuf>,
     pub heif_directory: Option<PathBuf>,
     pub cancel: Option<&'a AtomicBool>,
     pub progress: Option<&'a dyn Fn(&Path)>,
+    pub source_progress: Option<&'a dyn Fn(SourceProgress)>,
 }
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourcePhase {
+    Discovering,
+    Indexing,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct SourceProgress {
+    pub phase: SourcePhase,
+    pub attempted: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct UpdateFailure {
     pub source_id: String,

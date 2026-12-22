@@ -47,7 +47,7 @@ pub use query::{
 };
 pub use snapshot_restore::{RestoreIssue, RestoreReport};
 pub use sources::Source;
-pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
+pub use sync::{SourcePhase, SourceProgress, UpdateFailure, UpdateReport, UpdateRequest};
 pub use trash::{TrashFailure, TrashReport, TrashedItem};
 
 #[cfg(test)]

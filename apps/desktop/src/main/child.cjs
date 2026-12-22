@@ -71,6 +71,14 @@ class Core {
     return;
    }
    const p=this.pending.get(m.id);if(!p)return;
+   if(m.event==='source.progress'){
+    const {phase,attempted}=m.data??{};
+    if(p.sourceProgress&&(phase==='discovering'||phase==='indexing')&&
+       Number.isSafeInteger(attempted)&&attempted>=p.lastAttempted){
+     p.lastAttempted=attempted;p.sourceProgress({phase,attempted});
+    }
+    return;
+   }
    if(m.event==='import.progress'){
     if(p.importProgress){
      const data=publicImportProgress(m.data,p.importTotal);
@@ -102,6 +110,9 @@ class Core {
    if(method==='item.import'&&params.progress===true&&typeof options.importProgress==='function'&&
       Number.isSafeInteger(options.importTotal)&&options.importTotal>0&&options.importTotal<=512){
     p.importProgress=options.importProgress;p.importTotal=options.importTotal;
+   }
+   if(method==='source.scan'&&params.progress===true&&typeof options.sourceProgress==='function'){
+    p.sourceProgress=options.sourceProgress;p.lastAttempted=0;
    }
    // Only the handshake and an idle-only health check use this bound.
    // In particular, a full-video import must not be killed by a short generic timeout.

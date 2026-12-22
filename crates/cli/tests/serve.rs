@@ -60,7 +60,7 @@ impl Session {
                 "missing response to {method}"
             );
             let value: Value = serde_json::from_str(&line).unwrap();
-            if value["event"] == "import.progress" {
+            if value["event"] == "import.progress" || value["event"] == "source.progress" {
                 self.progress.push(value);
             } else if value["event"] == "catalog.changed" {
                 self.changes
@@ -1068,4 +1068,84 @@ fn bulk_metadata_is_exact_atomic_revision_guarded_and_idempotent() {
         "untouched"
     );
     assert_eq!(session.changes, [revision + 1, revision + 2, revision + 3]);
+}
+
+#[cfg(windows)]
+#[test]
+fn connected_source_rpc_status_progress_and_disconnect_preserve_originals() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let source = area.path().join("source");
+    let offline = area.path().join("offline");
+    std::fs::create_dir(&source).unwrap();
+    let original = source.join("fixture.gif");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif");
+    let bytes = std::fs::read(fixture).unwrap();
+    std::fs::write(&original, &bytes).unwrap();
+    let video_bytes = b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00mp42\x00\x00\x00\x09mdat\x00";
+    std::fs::write(source.join("quick.mp4"), video_bytes).unwrap();
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    let list = |s: &mut Session| s.request("list", "source.list", json!({}))["result"].clone();
+    assert_eq!(list(&mut session), json!([]));
+    assert_eq!(
+        session.request("relative", "source.add", json!({"path":"relative"}))["error"]["code"],
+        "invalid_params"
+    );
+    let added = session.request("add", "source.add", json!({"path":source}));
+    let row = &added["result"];
+    let id = row["id"].as_str().unwrap_or_else(|| panic!("{added}"));
+    assert_eq!(row["availability"], "unverified");
+    assert_eq!(list(&mut session), json!([row]));
+    let scan = session.request("scan", "source.scan", json!({"id":id,"progress":true}));
+    assert_eq!(scan["result"]["added"], 2, "{scan}");
+    assert_eq!(scan["result"]["scanned"], 2);
+    assert_eq!(scan["result"]["failures"], json!([]));
+    let events = &session.progress;
+    assert_eq!(
+        events[0],
+        json!({"event":"source.progress","id":"scan","data":{"phase":"discovering","attempted":0}})
+    );
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"source.progress","id":"scan","data":{"phase":"indexing","attempted":2}})
+    );
+    assert_eq!(list(&mut session)[0]["availability"], "online");
+    let found = session.request("cards", "catalog.search", json!({}));
+    let rows = found["result"]["items"].as_array().unwrap();
+    let item = rows
+        .iter()
+        .find(|row| row["name"] == "fixture.gif")
+        .unwrap();
+    let card = item["id"].as_str().unwrap();
+    assert!(item["own_path"].is_null());
+    assert!(rows.iter().any(|row| row["name"] == "quick.mp4"
+        && row["media_type"] == "mp4"
+        && row["own_path"].is_null()));
+    session.request("note", "item.edit", json!({"id":card,"note":"retain note"}));
+    std::fs::rename(&source, &offline).unwrap();
+    assert_eq!(list(&mut session)[0]["availability"], "online");
+    session.progress.clear();
+    let report = session.request("offline", "source.scan", json!({"id":id}));
+    assert_eq!(report["result"]["failures"][0]["source_id"], id);
+    assert!(session.progress.is_empty());
+    assert_eq!(list(&mut session)[0]["availability"], "root_offline");
+    std::fs::rename(&offline, &source).unwrap();
+    assert_eq!(
+        session.request("remove", "source.remove", json!({"id":id}))["result"],
+        json!({"removed":id})
+    );
+    assert_eq!(list(&mut session), json!([]));
+    let again = session.request("add", "source.add", json!({"path":source}));
+    assert_eq!(again["result"]["id"], id);
+    assert_eq!(again["result"]["availability"], "unverified");
+    session.request("again", "source.scan", json!({}));
+    let info = session.request("card", "item.info", json!({"id":card}));
+    assert_eq!(info["result"]["note"], "retain note");
+    assert!(info["result"]["own_path"].is_null());
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(source.join("quick.mp4")).unwrap(),
+        video_bytes
+    );
 }
