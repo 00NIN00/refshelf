@@ -11,6 +11,7 @@ mod backup;
 mod catalog;
 mod exchange;
 mod items;
+mod release_info;
 mod serve;
 use serde_json::json;
 
@@ -22,12 +23,19 @@ fn main() -> ExitCode {
     if json {
         args.pop();
     }
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
+        return release_info::version(json);
+    }
+    if args.len() == 1 && args[0] == "capabilities" {
+        return release_info::capabilities(json);
+    }
     if args.len() == 1 && args[0] == "--help" && !json {
         println!(
-            "{USAGE}\n{}\n{}\n{}",
+            "{USAGE}\n{}\n{}\n{}\n{}",
             catalog::USAGE,
             exchange::CLIPBOARD_USAGE,
-            backup::USAGE
+            backup::USAGE,
+            release_info::USAGE
         );
         return ExitCode::SUCCESS;
     }

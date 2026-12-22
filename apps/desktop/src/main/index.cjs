@@ -15,11 +15,17 @@ const {Thumbnails,decodeByHelper}=require('./thumbnails.cjs');
 protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
 const entry='refshelf://app/index.html';
 const dist=path.resolve(__dirname,'../../dist');
+const preload=path.resolve(__dirname,'../preload/index.cjs');
 const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
 const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data:; media-src rs-media:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'";
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 const HANDSHAKE_TIMEOUT=12000, HEALTH_TIMEOUT=12000;
-let win,core,approvedLibrary,connectionProblem,connectionGeneration=0,selecting=false,mutating=0,dialogOpen=false,timer,polling=false;
+let win,core,openingCore,approvedLibrary,connectionProblem,connectionGeneration=0,selecting=false,mutating=0,dialogOpen=false,timer,polling=false,shuttingDown=false;
+const startupMessages=Object.freeze({
+ incomplete:'В папке RefShelf не хватает файлов приложения. Распакуйте весь ZIP в новую папку и запустите RefShelf.exe оттуда.',
+ startup:'Не удалось запустить окно RefShelf. Попробуйте заново распаковать весь ZIP в отдельную папку.',
+ renderer:'Окно RefShelf неожиданно остановилось. Откройте приложение снова и проверьте результат незавершённых операций: они не повторятся автоматически.',
+});
 const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set();
 let fallbackDragIcon;
 function dragFileIcon(){
@@ -53,7 +59,7 @@ const thumbnails=new Thumbnails({
  current:client=>client===core&&!client.closed,
  decode:(file,size,signal)=>decodeByHelper(exe,file,size,signal),
 });
-function assertFrame(ev){if(!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
+function assertFrame(ev){if(shuttingDown||!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
 function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
 function active(){
  if(selecting)throw new CoreError('busy','Дождитесь открытия библиотеки.');
@@ -65,6 +71,29 @@ async function clearSession(){
  for(const stream of streams)stream.destroy();
  streams.clear();
  await exchange.clear();
+}
+async function closeLibrary(){
+ const previous=core,candidate=openingCore;
+ core=null;openingCore=null;approvedLibrary=null;connectionProblem=null;
+ previous?.stop();if(candidate&&candidate!==previous)candidate.stop();
+ await clearSession();
+}
+async function hasPackageLayout(){
+ try{
+  const required=[path.join(dist,'index.html'),preload,exe];
+  const found=await Promise.all(required.map(file=>fs.lstat(file)));
+  return found.every(file=>file.isFile()&&!file.isSymbolicLink()&&file.size>0);
+ }catch{return false;}
+}
+async function closeWithError(kind){
+ if(shuttingDown)return;
+ shuttingDown=true;clearInterval(timer);
+ let deadline;
+ try{
+  await Promise.race([closeLibrary().catch(()=>{}),new Promise(resolve=>{deadline=setTimeout(resolve,1200);})]);
+ }finally{clearTimeout(deadline);}
+ // Diagnostics are constant product instructions, never an exception path or stderr.
+ try{dialog.showErrorBox('RefShelf',startupMessages[kind]);}catch{}finally{app.quit();}
 }
 function disconnected(client,reason){
  if(core!==client)return; // An old process cannot invalidate a new generation.
@@ -135,19 +164,20 @@ async function chooseLibrary(options){
   let dir=prior?.directory;
   if(!dir){
    const r=await dialog.showOpenDialog(owner,{title:options.mode==='new'?'Выберите пустую папку для новой библиотеки':'Откройте библиотеку RefShelf',properties:['openDirectory',...(options.mode==='new'?['createDirectory']:[])]});
-   if(r.canceled||r.filePaths.length!==1)return null;
+   if(shuttingDown||r.canceled||r.filePaths.length!==1)return null;
    dir=r.filePaths[0];
    if(options.mode==='new'){
     try{await exec(exe,['library','init',dir,'--json'],{windowsHide:true,maxBuffer:1024*1024});}
     catch(error){throw safeStartupError(Buffer.from(typeof error?.stderr==='string'?error.stderr.slice(0,16385):''));}
    }
   }
-  next=new Core(exe,dir,data=>{
+  if(shuttingDown||win!==owner||owner.isDestroyed())return null;
+  openingCore=next=new Core(exe,dir,data=>{
    if(core===next&&win===owner&&!owner.isDestroyed()&&!owner.webContents.isDestroyed()){
     thumbnails.invalidate();owner.webContents.send('rs:changed',data);
    }
   },reason=>disconnected(next,reason));
-    const timeout={timeoutMs:HANDSHAKE_TIMEOUT};
+  const timeout={timeoutMs:HANDSHAKE_TIMEOUT};
   const handshake=async method=>{
    try{return await next.request(method,{},timeout);}
    catch(error){
@@ -161,14 +191,14 @@ async function chooseLibrary(options){
   if(typeof info?.library_id!=='string'||!info.library_id||!Number.isSafeInteger(info.catalog_revision)||info.catalog_revision<0)
    throw new CoreError('core_protocol','Библиотека вернула неполные данные.');
   if(prior&&prior.id!==info.library_id)throw libraryChanged();
-  if(win!==owner||owner.isDestroyed()||next.closed)throw next.reason??new CoreError('core_disconnected','Библиотека не открылась.');
+  if(shuttingDown||win!==owner||owner.isDestroyed()||next.closed)throw next.reason??new CoreError('core_disconnected','Библиотека не открылась.');
   await clearSession();
-  if(win!==owner||owner.isDestroyed()||next.closed)throw next.reason??new CoreError('core_disconnected','Библиотека не открылась.');
+  if(shuttingDown||win!==owner||owner.isDestroyed()||next.closed)throw next.reason??new CoreError('core_disconnected','Библиотека не открылась.');
   const previous=core;
   core=next;next.ready=true;connectionProblem=null;approvedLibrary={directory:dir,id:info.library_id};connectionGeneration++;
   previous?.stop();
   return {...info,id:info.library_id,connection_generation:connectionGeneration};
- }finally{if(next&&next!==core)next.stop();selecting=false;}
+ }finally{if(openingCore===next)openingCore=null;if(next&&next!==core)next.stop();selecting=false;}
 }
 async function chooseFiles(){
  const client=active();if(dialogOpen)throw Error('Диалог уже открыт');dialogOpen=true;
@@ -210,15 +240,23 @@ async function request(method,params){
  }finally{if(importing)files.unlock(importing);if(write)mutating--;}
 }
 function openWindow(){
- win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',webPreferences:{preload:path.resolve(__dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
- win.removeMenu();win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());win.webContents.on('will-attach-webview',e=>e.preventDefault());
- win.on('closed',()=>{
-  const previous=core;core=null;approvedLibrary=null;connectionProblem=null;win=null;
-  previous?.stop();void clearSession().catch(()=>{});
+ const owner=win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
+ owner.removeMenu();owner.webContents.setWindowOpenHandler(()=>({action:'deny'}));owner.webContents.on('will-navigate',e=>e.preventDefault());owner.webContents.on('will-attach-webview',e=>e.preventDefault());
+ owner.on('closed',()=>{
+  if(win!==owner)return;
+  win=null;void closeLibrary().catch(()=>{});
  });
- win.loadURL(entry);return win;
+ owner.webContents.on('render-process-gone',(_event,details)=>{
+  if(win===owner&&!owner.isDestroyed()&&details.reason!=='clean-exit')void closeWithError('renderer');
+ });
+ Promise.resolve(owner.loadURL(entry)).catch(()=>{
+  if(win===owner&&!owner.isDestroyed())void closeWithError('startup');
+ });
+ return owner;
 }
-app.whenReady().then(()=>{
+void app.whenReady().then(async()=>{
+ if(app.isPackaged&&!await hasPackageLayout()){await closeWithError('incomplete');return;}
+ if(shuttingDown)return;
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));session.defaultSession.setPermissionCheckHandler(()=>false);
  session.defaultSession.on('will-download',e=>e.preventDefault());
  protocol.handle('refshelf',asset);protocol.handle('rs-media',preview);
@@ -260,5 +298,7 @@ app.whenReady().then(()=>{
   }catch(error){if(core===client&&unusable.has(error?.code))client.fail(safeCatalogError(error.code));}
   finally{polling=false;}
  },1500);timer.unref();
-});
-app.on('window-all-closed',()=>app.quit());app.on('will-quit',()=>{clearInterval(timer);core?.stop()});
+}).catch(()=>closeWithError('startup'));
+app.on('window-all-closed',()=>app.quit());
+app.on('before-quit',()=>{shuttingDown=true;clearInterval(timer);});
+app.on('will-quit',()=>{void closeLibrary().catch(()=>{});});

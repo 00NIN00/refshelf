@@ -24,6 +24,8 @@ mod sync;
 mod tags;
 mod trash;
 
+pub const CATALOG_SCHEMA_VERSION: i64 = db::SCHEMA_VERSION;
+
 pub use availability::CleanupResult;
 pub use backup::{BackupInfo, BackupKind};
 pub use catalog::{AssignmentPatch, NamedEntity};

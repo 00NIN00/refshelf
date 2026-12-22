@@ -1,9 +1,13 @@
-# Безопасность
+# Security · Безопасность
 
-RefShelf пока является интерфейсным прототипом. Готового desktop-релиза и обещания безопасности для работы с личной медиатекой ещё нет.
+RefShelf's Windows desktop alpha is being prepared. The HTML prototype is not a desktop release. Use an isolated test library, keep a separate copy of important media, and follow the notes for the exact build you test.
 
-Используйте GitHub Security → Report a vulnerability, если частная отправка доступна. Не раскрывайте детали уязвимости и личные медиа в публичном issue. Если частная отправка недоступна, создайте issue только с просьбой открыть приватный канал, без описания эксплуатации и приватных данных.
+## Report privately · Как сообщить приватно
 
-Достаточно минимального воспроизведения на синтетических файлах, версии/коммита, ожидаемого и фактического результата. Токены, базу личной медиатеки и полные личные пути не прикладывать.
+Use **Report a vulnerability** on the repository’s [Security page](https://github.com/00NIN00/refshelf/security) if private reporting is enabled. If unavailable, open a public issue asking for a private channel, **without** disclosing the vulnerability or any personal data.
 
-Оригиналы не заменяются превью. Импорт сохраняет исходник; удаление использует корзину; ошибка не приводит к безвозвратному fallback. Проверки путей, транзакции, отсутствие потери данных карточек и изоляция renderer обязательны по ТЗ. Публичный релиз требует реальных испытаний этих свойств.
+Если приватный отчёт на GitHub недоступен, создайте issue только с просьбой о приватном канале. Не описывайте уязвимость публично. Достаточно версии/коммита, кратких шагов на синтетических файлах и ожидаемого и фактического результата. Не отправляйте токены, личные медиа, базы или полные пути.
+
+## Data handling · Как обрабатываются данные
+
+Import copies source files. Thumbnails do not replace originals. Sending a file to the Windows Recycle Bin is a distinct, confirmed action and can affect a connected external original; there is no silent permanent-delete fallback. Catalog snapshots are not backups of media files. For precautions and recovery, see [Quick start](docs/QUICKSTART.md).

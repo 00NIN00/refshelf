@@ -81,8 +81,8 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  await fs.writeFile(file,Buffer.from('89504e470d0a1a0a00000000','hex'));
  const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
  const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
- const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[];
- let failNext=null,libraryId='library-one',win;
+ const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[];
+ let failNext=null,libraryId='library-one',win,quits=0;
  class BrowserWindow extends EventEmitter{
   constructor(){super();win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
    mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},
@@ -103,15 +103,15 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
   stop(){this.closed=true;}
  }
  const child=requireMain('./child.cjs');
- const app=Object.assign(new EventEmitter(),{isPackaged:false,whenReady:()=>Promise.resolve(),quit(){}});
- const electron={app,BrowserWindow,dialog:{showOpenDialog:async(_w,opt)=>{
+ const app=Object.assign(new EventEmitter(),{isPackaged:false,whenReady:()=>Promise.resolve(),quit(){quits++;}});
+ const electron={app,BrowserWindow,dialog:{showErrorBox:(...args)=>fatal.push(args),showOpenDialog:async(_w,opt)=>{
   const choices=opt.properties.includes('openFile')?[file]:[s.dir];chooser.push(opt.properties);return {canceled:false,filePaths:choices};
  }},protocol:{registerSchemesAsPrivileged(){},handle:(name,fn)=>protocols.set(name,fn)},ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn),on:(ch,fn)=>handlers.set(ch,fn)},
   nativeImage:{createFromBitmap:()=>({isEmpty:()=>false}),createThumbnailFromPath:async()=>null},
   session:{defaultSession:{setPermissionRequestHandler(){},setPermissionCheckHandler(){},on(){}}}};
  const source=await fs.readFile(mainPath,'utf8');
  vm.runInNewContext(source,{require:(id)=>id==='electron'?electron:id==='./child.cjs'?{...child,Core:TestCore}:requireMain(id),
-  __dirname,Buffer,URL,Response,process,setTimeout,clearTimeout,setInterval:()=>({unref(){}})});
+  __dirname,Buffer,URL,Response,process,setTimeout,clearTimeout,clearInterval,setInterval:()=>({unref(){}})});
  await new Promise(resolve=>setImmediate(resolve));
  const ipc=(channel,...args)=>handlers.get(channel)({sender:win.webContents,senderFrame:win.webContents.mainFrame,reply:(...data)=>replies.push(data)},...args);
  const open=await ipc('rs:library',{mode:'open'});
@@ -144,4 +144,58 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  assert.equal((await ipc('rs:library',{mode:'open'})).error.code,'newer_schema');
  assert.equal((await ipc('rs:request','library.info',{})).value.library_id,'library-one');
  assert.equal(events.length,1);assert.equal(connections[2].closed,false);
+ const current=await ipc('rs:request','item.preview',{id:'fixture'});
+ assert.equal((await protocols.get('rs-media')(new Request(current.value.url,{method:'HEAD'}))).status,200);
+
+ win.webContents.emit('render-process-gone',{}, {reason:'clean-exit'});
+ assert.equal(connections[2].closed,false);
+ win.webContents.emit('render-process-gone',{}, {reason:'crashed',diagnostic:'must-not-expose-private-detail'});
+ win.webContents.emit('render-process-gone',{}, {reason:'killed'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(connections[2].closed,true);assert.equal(quits,1);assert.equal(fatal.length,1);
+ assert.ok(!JSON.stringify(fatal).includes('must-not-expose'));
+ assert.equal((await protocols.get('rs-media')(new Request(current.value.url,{method:'HEAD'}))).status,404);
+ assert.throws(()=>ipc('rs:request','library.info',{}),/Untrusted window/);
+});
+
+test('portable main rejects incomplete resources and never shows raw startup errors',async t=>{
+ const s=await session(t);
+ const resources=path.join(s.dir,'Портативная сборка с пробелами','resources');
+ const root=path.join(resources,'app');
+ await fs.mkdir(path.join(root,'dist'),{recursive:true});
+ await fs.writeFile(path.join(root,'dist','index.html'),'<!doctype html><title>Fixture</title>');
+ await fs.mkdir(path.join(root,'src','preload'),{recursive:true});
+ await fs.writeFile(path.join(root,'src','preload','index.cjs'),'module.exports = {};');
+ const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
+ const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
+ const source=await fs.readFile(mainPath,'utf8');
+ function launch(failLoad=false){
+  let windows=0,display;
+  const quit=new Promise(resolve=>{
+   const app=Object.assign(new EventEmitter(),{isPackaged:true,whenReady:()=>Promise.resolve(),quit:resolve});
+   class BrowserWindow extends EventEmitter{
+    constructor(){super();windows++;this.webContents=Object.assign(new EventEmitter(),{setWindowOpenHandler(){}});}
+    removeMenu(){} isDestroyed(){return false;}
+    loadURL(){return failLoad?Promise.reject(Error('must-not-expose-private-path')):Promise.resolve();}
+   }
+   const electron={app,BrowserWindow,dialog:{showErrorBox(title,message){display={title,message};}},
+    protocol:{registerSchemesAsPrivileged(){},handle(){}},ipcMain:{handle(){},on(){}},
+    session:{defaultSession:{setPermissionRequestHandler(){},setPermissionCheckHandler(){},on(){}}}};
+   vm.runInNewContext(source,{require:(id)=>id==='electron'?electron:requireMain(id),__dirname:path.join(root,'src','main'),
+    process:{resourcesPath:resources,platform:'win32'},Buffer,URL,Response,setTimeout,clearTimeout,clearInterval,setInterval:()=>({unref(){}})});
+  });
+  return {sample:()=>({windows,display}),quit};
+ }
+ async function checkedExit(app){
+  let timeout;
+  try{await Promise.race([app.quit,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('No startup error dialog')),500);})]);}
+  finally{clearTimeout(timeout);}
+  return app.sample();
+ }
+ const missing=await checkedExit(launch());
+ assert.equal(missing.windows,0);assert.equal(missing.display.title,'RefShelf');assert.match(missing.display.message,/распакуйте/iu);
+ assert.ok(!missing.display.message.includes(resources));
+ await fs.writeFile(path.join(resources,'refshelf.exe'),'disposable placeholder');
+ const failed=await checkedExit(launch(true));
+ assert.equal(failed.windows,1);assert.equal(failed.display.title,'RefShelf');assert.ok(!failed.display.message.includes('must-not-expose'));
 });

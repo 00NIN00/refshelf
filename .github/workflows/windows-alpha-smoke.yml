@@ -1,0 +1,33 @@
+name: Windows alpha packaging smoke
+on:
+  push:
+    branches: [codex/p10-windows-alpha]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-alpha-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned Rust compiler
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build, verify ZIP, and smoke-test extracted CLI
+        shell: pwsh
+        run: ./tools/package-windows-alpha.ps1 -InstallDependencies
+      # Intentionally no upload/release step. Hosted Windows is not a clean consumer VM.
