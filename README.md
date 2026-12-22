@@ -26,7 +26,3 @@ Open `http://127.0.0.1:4173/`. This browser demo does not save a desktop media l
 ## Help and license · Обратная связь и лицензия
 
 Use [GitHub Issues](https://github.com/00NIN00/refshelf/issues) for bugs and suggestions; use [private disclosure](SECURITY.md) for security issues. The code and documentation are [MIT](LICENSE). Sample media and packaged dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md) and the notices inside the relevant package.
-
-## Acknowledgements · Благодарности
-
-RefShelf создан и поддерживается [00NIN00](https://github.com/00NIN00). OpenAI Codex и ChatGPT Dot помогали с кодом, тестами и документацией. Решения по проекту и выпускам остаются за автором.
