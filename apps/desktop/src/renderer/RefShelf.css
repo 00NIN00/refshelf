@@ -112,3 +112,26 @@
  .rs-source-dialog .dialog-header{padding:14px 12px 10px}
  .rs-source-dialog .dialog-body{padding:0 12px 12px}
 }
+
+/* Smart collection rules use the shared RefShelf dialog, buttons and chips. */
+.rs-smart-dialog{width:min(580px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;scrollbar-gutter:stable}
+.rs-smart-rule{display:grid;min-width:0;gap:12px}
+.rs-smart-rule p{margin:0}
+.rs-rule-field{min-width:0}
+.rs-rule-field input,.rs-rule-field select{min-width:0}
+.rs-rule-group{margin:0;min-width:0;padding:8px 0 0;border:0;border-top:1px solid var(--divider);display:grid;gap:8px}
+.rs-rule-group legend{padding:0 7px 0 0;font-weight:600}
+.rs-rule-tag-group .rs-tag-filter{padding:0}
+.rs-rule-tag-group .rs-tag-filter-head .pop-title{font-size:14px}
+.rs-rule-tag-group .rs-tag-filter-options{max-height:min(140px,22dvh);scrollbar-gutter:stable}
+.rs-rule-chips,.rs-rule-checks,.rs-rule-chip-entry{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap}
+.rs-rule-chips .chip{max-width:100%;overflow-wrap:anywhere}
+.rs-rule-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rs-rule-checks label{width:auto;display:inline-flex;align-items:center;gap:4px;min-height:23px}
+.rs-rule-count{min-height:18px;color:var(--accent);font-variant-numeric:tabular-nums}
+.rs-smart-dialog .dialog-actions{flex-wrap:wrap}
+@media(max-width:470px){
+ .rs-rule-filters{grid-template-columns:minmax(0,1fr)}
+ .rs-smart-dialog .dialog-header{padding:14px 14px 10px}
+ .rs-smart-dialog .dialog-body{padding:0 14px 14px}
+}

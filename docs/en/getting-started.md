@@ -18,7 +18,11 @@
 
 The interface is in Russian. Choose **Создать библиотеку** (Create library) and a new empty folder separate from your originals. For an existing RefShelf folder choose **Открыть библиотеку** (Open library).
 
-Choose **＋ Импорт** (Import), select a few test files, optionally assign tags or a manual collection, then press **Добавить** (Add). Import copies originals; identical content is reported as a duplicate. Select a card, choose **Добавить тег** (Add tag) in the inspector, then find it with **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** for the full preview. Use **＋** beside **Умные коллекции** (Smart collections) to save the current query.
+Choose **＋ Импорт** (Import), select a few test files, optionally assign tags or a manual collection, then press **Добавить** (Add). Import copies originals; identical content is reported as a duplicate. Select a card, choose **Добавить тег** (Add tag) in the inspector, then find it with **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** for the full preview.
+
+### Smart collections
+
+In the published 0.1.0-alpha.1 ZIP, **＋** beside **Умные коллекции** (Smart collections) saves the current search. In a build that includes the rule editor, **＋** opens a blank rule and the bookmark beside Search starts from the effective search conditions. To change a saved rule, select **…** beside the collection in the left sidebar, then **Изменить правило** (Edit rule). Choose included and excluded tags and any other conditions. The count shows how many files match the draft. Only **Сохранить** (Save) changes the collection; **Отмена** (Cancel) keeps its previous rule. Matching files join smart collections automatically; manually add files only to manual collections. Existing rules keep their original exclusion logic.
 
 | Outside a text field | Result |
 | --- | --- |

@@ -4,6 +4,7 @@ import {FocusTarget,Gallery,Icon,IconButton,Media} from './Gallery';
 import {api,call as request,Card,CatalogNotice,connectionProblem,ConnectionProblem,describeProblem,emptyQuery,endsConnection,ExchangeFailure,formatKind,Lib,LibraryMode,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,StagedExchange,Tag} from './model';
 import {InspectorTags,tagKey} from './InspectorTags';
 import {TagFilterPopup,tagMatchShortcut} from './TagFilterPopup';
+import {SmartRuleFields} from './SmartRuleFields';
 import {ImportProgressPanel,makeImportRun,type ImportRun} from './ImportProgressPanel';
 import {ConnectedSourcesDialog} from './ConnectedSourcesDialog';
 import {InspectorNote,type NoteDrafts} from './InspectorNote';
@@ -12,10 +13,10 @@ import {tagDeletionPlan} from './tagDeletion';
 import {ThumbnailContext,ThumbnailQueue,thumbnailSize} from './thumbnails';
 import './RefShelf.css';
 
-type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'manager'|'collectionAdd'|'notifications'|'sources';deleteEntity?:boolean;tagDependencies?:Smart[];path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];exchangeNotes?:string[];collection?:Tag;group?:'tag'|'collection'|'smart'};
+type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'manager'|'collectionAdd'|'notifications'|'sources'|'smartRule';smartTarget?:Smart;deleteEntity?:boolean;tagDependencies?:Smart[];path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];exchangeNotes?:string[];collection?:Tag;group?:'tag'|'collection'|'smart'};
 type ImportReport={duplicate:Array<{id:string;index:number}>;failed:Array<{index:number;message:string;handle?:string;code?:string}>;added:number;promoted:number};
 type SuspendedImport={modal:Modal;report:ImportReport;value:string;draftTags:string[];draftCollection:string;draftNewTags:string[];newCollectionName:string;fullVideoValidation:boolean};
-type Menu={kind:'tags'|'filters'|'sort'|'view'|'item'|'entity';x:number;y:number;card?:Card;entity?:Tag;group?:'collection'|'smart'};
+type Menu={kind:'tags'|'filters'|'sort'|'view'|'item'|'entity';x:number;y:number;card?:Card;entity?:Tag;group?:'collection'|'smart';trigger?:HTMLElement};
 const unknownError=(e:unknown)=>describeProblem(connectionProblem(e));
 const stalePage=(e:unknown)=>connectionProblem(e).code==='stale_page';
 const importFailureText=(failure:ImportReport['failed'][number])=>
@@ -127,6 +128,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const [inspector,setInspector]=useState(true),[nav,setNav]=useState(false),[layout,setLayout]=useState<'tiles'|'square'|'natural'>('tiles'),[cellSize,setCellSize]=useState(174),[sort,setSort]=useState<Sort>('newest');
  const [menu,setMenu]=useState<Menu|null>(null),[modal,setModal]=useState<Modal|null>(null),[value,setValue]=useState(''),[tagSuggest,setTagSuggest]=useState(-2);
  const [fullVideoValidation,setFullVideoValidation]=useState(false);
+ const [ruleDraft,setRuleDraft]=useState<Query>(emptyQuery),ruleSaving=useRef(false);
  const [draftTags,setDraftTags]=useState<string[]>([]),[draftCollection,setDraftCollection]=useState(''),[draftSelected,setDraftSelected]=useState<string[]>([]),[pickerText,setPickerText]=useState(''),[pickerItems,setPickerItems]=useState<Card[]>([]);
  const [bulkCards,setBulkCards]=useState<Map<string,SelectionCard>>(new Map()),[activeExtra,setActiveExtra]=useState<Card|null>(null);
  const [notifications,setNotifications]=useState<CatalogNotice[]>([]);
@@ -151,6 +153,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   refRev.current=next;window.clearTimeout(reconcileTimer.current);reconcileTimer.current=undefined;
   thumbnailQueue.advance(next);setRevision(next);setRefresh(n=>n+1);
  },[thumbnailQueue]);
+ const countRule=useCallback(async(rule:Query)=>(await call<Search>('catalog.search',{query:rule,page:{limit:1,cursor:null}})).total,[call]);
  const reconcileAfterMutation=useCallback((before:number)=>{
   if(!session.live||refRev.current>before||reconcileTimer.current!==undefined)return;
   // The backend normally emits catalog.changed after responding. Only pull if the event did not arrive.
@@ -221,8 +224,9 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  useEffect(()=>{if(!notice)return;const t=window.setTimeout(()=>setNotice(''),4500);return()=>window.clearTimeout(t)},[notice]);
  useEffect(()=>{modalCurrent.current=modal},[modal]);
  useEffect(()=>{if(!modal?.kind)return;const d=dialogRef.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close()}},[modal?.kind]);
+ useEffect(()=>{if(menu?.kind==='entity'&&menu.group==='smart')menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus()},[menu]);
  useEffect(()=>{dragTicket.current=null;dragDepth.current=0;setDragOver(false)},[library,revision]);
- useEffect(()=>{if(menu){const close=(e:PointerEvent)=>{if(menu.kind==='tags'&&e.target instanceof Element&&e.target.closest('#tags-filter-button'))return;if(!menuRef.current?.contains(e.target as Node))setMenu(null)};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'){setMenu(null);if(menu.kind==='view')viewButton.current?.focus();else if(menu.kind==='tags')document.getElementById('tags-filter-button')?.focus()}};document.addEventListener('pointerdown',close);document.addEventListener('keydown',esc);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',esc)}}},[menu]);
+ useEffect(()=>{if(menu){const close=(e:PointerEvent)=>{if(menu.kind==='tags'&&e.target instanceof Element&&e.target.closest('#tags-filter-button'))return;if(!menuRef.current?.contains(e.target as Node))setMenu(null)};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'){setMenu(null);if(menu.kind==='view')viewButton.current?.focus();else if(menu.kind==='tags')document.getElementById('tags-filter-button')?.focus();else if(menu.kind==='entity'&&menu.group==='smart')menu.trigger?.focus()}};document.addEventListener('pointerdown',close);document.addEventListener('keydown',esc);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',esc)}}},[menu]);
  useEffect(()=>{if(modal?.kind!=='collectionAdd')return;let gone=false;const h=window.setTimeout(()=>{void call<Search>('catalog.search',{query:{...emptyQuery,text:pickerText},page:rpcPage,sort:'name'}).then(r=>{if(!gone){setPickerItems(r.items);setPickerNext(r.next_page)}}).catch(e=>{if(!gone)setError(unknownError(e))})},170);return()=>{gone=true;window.clearTimeout(h)}},[modal,pickerText,pickerRefresh,call]);
 
  const morePicker=async()=>{if(!pickerNext||pickerBusy)return;setPickerBusy(true);try{const r=await call<Search>('catalog.search',{query:{...emptyQuery,text:pickerText},page:pickerNext,sort:'name'});setPickerItems(list=>[...list,...r.items]);setPickerNext(r.next_page)}catch(e){if(stalePage(e)){setPickerNext(null);setPickerItems([]);setPickerRefresh(v=>v+1)}else setError(unknownError(e))}finally{setPickerBusy(false)}};
@@ -393,11 +397,12 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  };
  const filterReset=()=>{setQuery(smartCollection?.query??emptyQuery);setTagSuggest(-2)};
  const changeScope=(id:string,seed?:Query)=>{setScope(id);setQuery(seed??emptyQuery);setActive(null);setSelection(new Set());setNav(false);setBulkCards(new Map());setActiveExtra(null)};
- const launch=(m:Modal)=>{beforeModal.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setMenu(null);setValue(m.initial??'');setInlineTag('');setDraftTags([]);setFullVideoValidation(false);setDraftCollection(collection?.id??'');setDraftSelected([]);setPickerText('');setPickerItems([]);setPickerNext(null);setDraftNewTags([]);setNewCollectionName('');setImportReport(null);setImportTagFocus(-1);clearError();modalCurrent.current=m;setModal(m)};
+ const launch=(m:Modal,trigger?:HTMLElement)=>{beforeModal.current=trigger??(document.activeElement instanceof HTMLElement?document.activeElement:null);setMenu(null);setValue(m.initial??'');setInlineTag('');setDraftTags([]);setFullVideoValidation(false);setDraftCollection(collection?.id??'');setDraftSelected([]);setPickerText('');setPickerItems([]);setPickerNext(null);setDraftNewTags([]);setNewCollectionName('');setImportReport(null);setImportTagFocus(-1);clearError();modalCurrent.current=m;setModal(m)};
  const close=()=>{
   if(modal?.kind==='import'){if(modal.files)void api?.releaseImportFiles(modal.files.map(f=>f.handle)).catch(()=>{});setImportReport(null)}
   modalCurrent.current=null;setModal(null);
-  queueMicrotask(()=>{(beforeModal.current?.isConnected?beforeModal.current:searchRef.current)?.focus()});
+  const restore=()=>{(beforeModal.current?.isConnected?beforeModal.current:searchRef.current)?.focus()};
+  if(modal?.kind==='smartRule')requestAnimationFrame(restore);else queueMicrotask(restore);
  };
  const resumeImport=()=>{
   if(!suspendedImport||modalCurrent.current||!session.live||busy||connecting)return;
@@ -411,10 +416,15 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const nameDialog=(title:string,initial:string,action:(value:string)=>Promise<void>)=>launch({kind:'name',title,initial,nameAction:action});
  const addTag=()=>nameDialog('Создать тег','',async name=>{await call('tag.create',{name})});
  const addCollection=()=>nameDialog('Создать коллекцию','',async name=>{const c=await call<Tag>('collection.create',{name});changeScope(c.id)});
- const saveSmart=()=>launch({kind:'name',title:'Сохранить поиск как умную коллекцию',initial:'',
-  help:legacyTagLogic?'В новой коллекции AND/OR связывает все условия, включая NOT. Старая коллекция не изменится.':undefined,
-  nameAction:async name=>{const signed:Query={...resolvedQuery,tag_logic:'signed'};const s=await call<Tag>('smart.create',{name,query:signed});changeScope(s.id,signed)}
- });
+ const openSmartRule=(seed:Query,target?:Smart,trigger?:HTMLElement)=>{
+  setRuleDraft(seed);
+  launch({kind:'smartRule',title:target?'Изменить правило умной коллекции':'Создать умную коллекцию',initial:target?.name??'',smartTarget:target},trigger);
+ };
+ const saveSmart=()=>openSmartRule(resolvedQuery);
+ const editSmartRule=(target:Tag,trigger?:HTMLElement)=>{
+  const saved=smart.find(item=>item.id===target.id);
+  if(saved)openSmartRule(saved.query,saved,trigger);
+ };
  const toggle=(id:string,multi:boolean,range:boolean)=>{setSelection(old=>{
   if(range&&anchor.current){const a=cards.findIndex(c=>c.id===anchor.current),b=cards.findIndex(c=>c.id===id);if(a>=0&&b>=0)return new Set([...cards.slice(Math.min(a,b),Math.max(a,b)+1).map(c=>c.id)])}
   if(!range)anchor.current=id;
@@ -514,7 +524,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   place();window.addEventListener('resize',place);
   return()=>window.removeEventListener('resize',place);
  },[menu?.kind,inspector]);
- const showMenu=(ev:React.MouseEvent|React.KeyboardEvent,kind:Menu['kind'],data:Partial<Menu>={})=>{ev.preventDefault();ev.stopPropagation();placeMenu(ev.currentTarget.getBoundingClientRect(),kind,data,ev.type==='contextmenu'&&'clientX'in ev?{x:ev.clientX,y:ev.clientY}:undefined)};
+ const showMenu=(ev:React.MouseEvent|React.KeyboardEvent,kind:Menu['kind'],data:Partial<Menu>={})=>{ev.preventDefault();ev.stopPropagation();placeMenu(ev.currentTarget.getBoundingClientRect(),kind,kind==='entity'&&data.group==='smart'&&ev.currentTarget instanceof HTMLElement?{...data,trigger:ev.currentTarget}:data,ev.type==='contextmenu'&&'clientX'in ev?{x:ev.clientX,y:ev.clientY}:undefined)};
  const readNotice=async(id:string)=>{
   if(readAllInFlight.current||readingNotices.current.has(id))return;
   const before=refRev.current;readingNotices.current.add(id);
@@ -723,7 +733,26 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  };
  const confirmModal=async()=>{if(!modal||busy||modal.kind==='import'&&(importJumpInFlight.current||importRunning.current))return;
   if(['preview','manager','notifications'].includes(modal.kind))return close();
-  if(modal.kind==='name'&&modal.nameAction&&value.trim()){const ok=await mutate(()=>modal.nameAction!(value.trim()),'Сохранено');if(ok)close()}
+  if(modal.kind==='smartRule'){
+   if(!value.trim()||ruleSaving.current)return;
+   const target=modal.smartTarget;
+   if(target){
+    const latest=smart.find(item=>item.id===target.id);
+    if(!latest||latest.name!==target.name||JSON.stringify(latest.query)!==JSON.stringify(target.query)){
+     setError('Сохранённое правило изменилось. Закройте окно и откройте его снова.');return;
+    }
+   }
+   ruleSaving.current=true;
+   try{
+    const ok=await mutate(async()=>{
+     const saved=await call<Smart>(target?'smart.update':'smart.create',{...(target?{id:target.id}:{}),name:value.trim(),query:ruleDraft});
+     setSmart(items=>items.some(item=>item.id===saved.id)?items.map(item=>item.id===saved.id?saved:item):[...items,saved]);
+     if(!target||scope===saved.id)changeScope(saved.id,saved.query);
+    },'Правило сохранено');
+    if(ok)close();
+   }finally{ruleSaving.current=false}
+  }
+  else if(modal.kind==='name'&&modal.nameAction&&value.trim()){const ok=await mutate(()=>modal.nameAction!(value.trim()),'Сохранено');if(ok)close()}
   else if(modal.kind==='delete'&&modal.ids?.length){const ok=await mutate(async()=>{const r=await call<{trashed:Array<{id:string}>;failed:Array<{id:string;message:string}>}>('item.trash',{ids:modal.ids});noteNotice('В корзине: '+r.trashed.length+' · Ошибки: '+r.failed.length);if(r.failed.length)setError(r.failed.map(f=>f.message).join(' · '));});if(ok){setSelection(new Set());setActive(null);close()}}
   else if(modal.kind==='collectionAdd'&&modal.collection&&draftSelected.length){const ok=await assign(draftSelected,{add_collections:[modal.collection.id]});if(ok)close()}
   else if(modal.kind==='import'&&modal.files?.length){
@@ -783,7 +812,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     <nav aria-label="Библиотека">{navigate('all','Все файлы','grid')}{navigate('favorites','Избранное','star')}{navigate('untagged','Без тегов','tag')}</nav>
     <div className="group-label">Коллекции<IconButton name="plus" label="Создать коллекцию" onClick={addCollection}/></div>
     <nav aria-label="Ручные коллекции">{collections.map(c=>navigate(c.id,c.name,'folder',c,'collection'))}</nav>
-    <div className="group-label">Умные коллекции<IconButton name="plus" label="Создать умную коллекцию" onClick={saveSmart}/></div>
+    <div className="group-label">Умные коллекции<IconButton name="plus" label="Создать умную коллекцию" onClick={()=>openSmartRule(emptyQuery)}/></div>
     <nav aria-label="Умные коллекции">{smart.map(c=>navigate(c.id,c.name,'smart',c,'smart',c.query))}</nav>
     <div className="sidebar-bottom">{api?.listSources&&<button type="button" className="nav-button" aria-disabled={connecting||busy||staging||!!modal} onClick={()=>{
      if(!session.live||connecting||busy||staging||modalCurrent.current||exchangeGate.current||exportInFlight.current||importJumpInFlight.current)return;
@@ -824,7 +853,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
      {query.types.map(t=><span key={t} className="chip">{formatKind(t)}<button type="button" aria-label="Убрать фильтр типа" onClick={()=>setQuery(q=>({...q,types:setToggle(q.types,t,false)}))}><Icon name="x" small/></button></span>)}
      {query.favorite&&<span className="chip">Избранное<button type="button" aria-label="Убрать фильтр избранного" onClick={()=>setQuery(q=>({...q,favorite:false}))}><Icon name="x" small/></button></span>}
      {query.untagged&&<span className="chip">Без тегов<button type="button" aria-label="Убрать фильтр без тегов" onClick={()=>setQuery(q=>({...q,untagged:false}))}><Icon name="x" small/></button></span>}
-     {button('Сбросить',filterReset,'btn tiny')}<span className="spacer"/>{smartCollection&&queryKey!==JSON.stringify(smartCollection.query)&&button('Обновить коллекцию',()=>void mutate(()=>call('smart.update',{id:smartCollection.id,name:smartCollection.name,query:resolvedQuery}),'Поиск сохранён'),'btn tiny')}
+     {button('Сбросить',filterReset,'btn tiny')}
     </div>}
     {connectionError}
     {!modal&&mainError}
@@ -865,26 +894,27 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    {menu.kind==='sort'&&<><div className="pop-title">Сортировка</div>{(Object.keys(sortLabels) as Sort[]).map(k=><button key={k} className={'menu-item'+(sort===k?' selected':'')} onClick={()=>{setSort(k);setMenu(null)}}>{sortLabels[k]}</button>)}</>}
    {menu.kind==='view'&&<><div className="pop-title">Вид сетки</div>{([['tiles','Плитки'],['square','Квадратная сетка'],['natural','По пропорциям']] as const).map(([mode,label])=><button type="button" key={mode} className={'menu-item'+(layout===mode?' selected':'')} aria-pressed={layout===mode} onClick={()=>setLayout(mode)}>{label}</button>)}<label className="view-size">Размер карточек<input aria-label="Размер карточек" type="range" min="130" max="300" step="10" value={cellSize} onChange={e=>setCellSize(Number(e.target.value))}/></label></>}
    {menu.kind==='item'&&menu.card&&<>{button('Предпросмотр',()=>openItem(menu.card!),'menu-item')}{originalAction(menu.card,'reveal','Показать в Проводнике')}{originalAction(menu.card,'default','Открыть в приложении по умолчанию')}{originalAction(menu.card,'custom','Открыть с помощью…')}{!bulkIds&&button('Переименовать',()=>renameItem(menu.card!),'menu-item')}{!bulkIds&&button('Заметка',()=>editNote(menu.card!),'menu-item')}{button('В системную корзину',()=>trash(selection.has(menu.card!.id)?activeIds:[menu.card!.id]),'menu-item danger')}</>}
-   {menu.kind==='entity'&&menu.entity&&menu.group&&<>{button('Переименовать',()=>renameEntity(menu.group!,menu.entity!),'menu-item')}{button('Удалить коллекцию',()=>removeEntity(menu.group!,menu.entity!),'menu-item danger')}</>}
+   {menu.kind==='entity'&&menu.entity&&menu.group&&<>{menu.group==='smart'&&button('Изменить правило',()=>editSmartRule(menu.entity!,menu.trigger),'menu-item')}{button('Переименовать',()=>renameEntity(menu.group!,menu.entity!),'menu-item')}{button('Удалить коллекцию',()=>removeEntity(menu.group!,menu.entity!),'menu-item danger')}</>}
   </div>}
   {dragOver&&!modal&&<div className="drag-overlay rs-external-drag" aria-hidden="true"><Icon name="upload"/><h2>Добавить в медиатеку</h2><p>Отпустите изображения, GIF или видео</p></div>}
   {modal?.kind==='sources'&&api&&<ConnectedSourcesDialog bridge={api} onClose={close}
    onError={problem=>{if(session.live&&endsConnection(problem.code))onLost(problem)}}
    onChanged={()=>{reconcileAfterMutation(sourceRevision.current);sourceRevision.current=refRev.current}}/>}
-  {modal&&modal.kind!=='sources'&&<dialog ref={dialogRef} className={'dialog '+(dragOver&&modal.kind==='import'?'rs-import-drag-ready ':'')+(modal.kind==='preview'?'preview-dialog':modal.kind==='import'?'import-review':modal.kind==='collectionAdd'?'collection-picker':'')} onPointerDown={e=>{backdropPressed.current=e.button===0&&pointerOnBackdrop(e)}}
+  {modal&&modal.kind!=='sources'&&<dialog ref={dialogRef} aria-labelledby={modal.kind==='smartRule'?'rs-smart-dialog-title':undefined} className={'dialog '+(dragOver&&modal.kind==='import'?'rs-import-drag-ready ':'')+(modal.kind==='preview'?'preview-dialog':modal.kind==='import'?'import-review':modal.kind==='collectionAdd'?'collection-picker':modal.kind==='smartRule'?'rs-smart-dialog':'')} onPointerDown={e=>{backdropPressed.current=e.button===0&&pointerOnBackdrop(e)}}
    onPointerCancel={()=>{backdropPressed.current=false}}
    onClick={e=>{
     const allowed=backdropPressed.current&&pointerOnBackdrop(e);
     backdropPressed.current=false;
-    if(!allowed||busy||connecting||staging||error)return;
-    const dismissible=modal.kind==='preview'||modal.kind==='manager'||
+    if(!allowed||busy||connecting||staging||error||ruleSaving.current)return;
+    const dismissible=modal.kind==='preview'||modal.kind==='manager'||modal.kind==='smartRule'||
      modal.kind==='notifications'&&!readingNotices.current.size||
      modal.kind==='collectionAdd'&&!pickerBusy&&!draftSelected.length||
      modal.kind==='name'&&!modal.deleteEntity;
     if(dismissible)close();
-   }} onCancel={e=>{e.preventDefault();if(!busy)close()}} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();void confirmModal()}if(modal.kind==='preview'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!['VIDEO','BUTTON'].includes((e.target as HTMLElement).tagName)){e.preventDefault();void goPreview(e.key==='ArrowLeft'?-1:1)}}}>
-   <div className="dialog-header"><h2>{modal.title}</h2>{!busy&&<IconButton name="x" label="Закрыть" onClick={close}/>}</div>
+   }} onCancel={e=>{e.preventDefault();if(!busy&&!ruleSaving.current)close()}} onKeyDown={e=>{if(modal.kind==='smartRule'&&e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();if(!busy&&!ruleSaving.current)close();return}if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();void confirmModal()}if(modal.kind==='preview'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!['VIDEO','BUTTON'].includes((e.target as HTMLElement).tagName)){e.preventDefault();void goPreview(e.key==='ArrowLeft'?-1:1)}}}>
+   <div className="dialog-header"><h2 id={modal.kind==='smartRule'?'rs-smart-dialog-title':undefined}>{modal.title}</h2>{!busy&&<IconButton name="x" label="Закрыть" onClick={close}/>}</div>
    <form className="dialog-body rs-form" onSubmit={e=>{e.preventDefault();void confirmModal()}}>
+    {modal.kind==='smartRule'&&<SmartRuleFields name={value} setName={setValue} rule={ruleDraft} setRule={setRuleDraft} tags={tags} collections={collections} revision={revision} count={countRule} formatCount={countLabel} disabled={busy}/>}
     {modal.kind==='preview'&&modal.card&&<><div className="large-media rs-media"><Media item={modal.card} revision={revision} controls/></div><div className="rs-card-preview-actions">{button('← Предыдущий',()=>void goPreview(-1))}{button('Следующий →',()=>void goPreview(1))}</div></>}
     {modal.kind==='name'&&modal.deleteEntity&&<><p>{modal.tagDependencies!==undefined?'Тег будет снят со всех карточек. Файлы останутся на диске.':'Запись будет удалена из медиатеки. Файлы останутся на диске.'}</p>{!!modal.tagDependencies?.length&&<div className="rs-dialog-options"><p><strong>Тег используется в умных коллекциях:</strong></p><ul>{modal.tagDependencies.map(c=><li key={c.id}>{c.name}</li>)}</ul><p>Удалить также условия с этим тегом? Состав этих коллекций изменится; если других условий не останется, коллекция может показать все файлы. Сами коллекции сохранятся.</p></div>}</>}{modal.kind==='name'&&!modal.deleteEntity&&<input autoFocus type="text" aria-label="Название" value={value} maxLength={200} required onChange={e=>setValue(e.target.value)}/>}
     {modal.help&&<p className="rs-mini">{modal.help}</p>}{modal.kind==='name'&&modal.path&&<div className="rs-path" aria-label="Путь к файлу">Путь: {modal.path}</div>}
@@ -915,7 +945,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     {mainError}
     <div className="dialog-actions">{!busy&&button(importReport||['preview','manager','notifications'].includes(modal.kind)?'Закрыть':'Отмена',close)}{modal.kind==='import'&&!importReport&&!busy&&button('Добавить ещё',()=>void chooseMoreFiles(),'btn outline')}
      {modal.kind==='notifications'&&unreadNotices.length>0&&<button type="button" className="btn primary" disabled={busy} onClick={()=>void readAllNotices()}>Прочитать все</button>}
-     {!['preview','manager','notifications'].includes(modal.kind)&&(!importReport||importReport.failed.length>0)&&<button type="submit" className={'btn '+(modal.kind==='delete'||modal.deleteEntity?'danger':'primary')} disabled={busy||staging||(modal.kind==='collectionAdd'&&!draftSelected.length)}>{busy?(modal.kind==='import'?'Импортируем '+countLabel(importReport?.failed.length??modal.files?.length??0)+'…':'Подождите…'):importReport?'Повторить неудачные':modal.kind==='import'||modal.kind==='collectionAdd'?'Добавить':modal.kind==='delete'?'В корзину':modal.tagDependencies?.length?'Удалить тег и условия':modal.deleteEntity?'Удалить':'Сохранить'}</button>}
+     {!['preview','manager','notifications'].includes(modal.kind)&&(!importReport||importReport.failed.length>0)&&<button type="submit" className={'btn '+(modal.kind==='delete'||modal.deleteEntity?'danger':'primary')} disabled={busy||staging||(modal.kind==='collectionAdd'&&!draftSelected.length)||(modal.kind==='smartRule'&&!value.trim())}>{busy?(modal.kind==='import'?'Импортируем '+countLabel(importReport?.failed.length??modal.files?.length??0)+'…':'Подождите…'):importReport?'Повторить неудачные':modal.kind==='import'||modal.kind==='collectionAdd'?'Добавить':modal.kind==='delete'?'В корзину':modal.tagDependencies?.length?'Удалить тег и условия':modal.deleteEntity?'Удалить':'Сохранить'}</button>}
     </div>
    </form>
   </dialog>}

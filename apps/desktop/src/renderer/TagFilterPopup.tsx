@@ -3,7 +3,7 @@ import {tagKey} from './InspectorTags';
 import type {Query,Tag} from './model';
 
 type Sign='include'|'exclude';
-type Props={tags:Tag[];query:Pick<Query,'include'|'exclude'|'match'>;onToggle:(id:string,sign:Sign)=>void;onMatch:(match:'AND'|'OR')=>void;onToggleMatch:()=>void;onClear:()=>void};
+type Props={tags:Tag[];autoFocus?:boolean;query:Pick<Query,'include'|'exclude'|'match'>;onToggle:(id:string,sign:Sign)=>void;onMatch:(match:'AND'|'OR')=>void;onToggleMatch:()=>void;onClear:()=>void};
 const optionId=(index:number)=>'rs-filter-tag-'+index;
 const signName={none:'нет условия',include:'включён',exclude:'исключён'} as const;
 
@@ -12,7 +12,7 @@ export function tagMatchShortcut(e:React.KeyboardEvent){
   e.ctrlKey&&e.altKey&&!e.metaKey&&!e.shiftKey&&(e.code==='KeyO'||e.key.toLowerCase()==='o');
 }
 
-export function TagFilterPopup({tags,query,onToggle,onMatch,onToggleMatch,onClear}:Props){
+export function TagFilterPopup({tags,query,onToggle,onMatch,onToggleMatch,onClear,autoFocus=true}:Props){
  const [text,setText]=useState(''),[cursor,setCursor]=useState(-1);
  const term=tagKey(text);
  const visible=useMemo(()=>tags.filter(t=>!term||tagKey(t.name).includes(term)),[tags,term]);
@@ -49,7 +49,7 @@ export function TagFilterPopup({tags,query,onToggle,onMatch,onToggleMatch,onClea
      aria-pressed={mode===query.match} title={mode==='AND'?'Верны все условия':'Верно хотя бы одно условие'} onClick={()=>onMatch(mode)}>{mode}</button>)}
    </div>
   </div>
-  <input type="search" autoFocus role="combobox" aria-label="Найти тег" aria-autocomplete="list" aria-expanded="true"
+  <input type="search" autoFocus={autoFocus} role="combobox" aria-label="Найти тег" aria-autocomplete="list" aria-expanded="true"
    aria-controls="rs-filter-tag-options" aria-activedescendant={highlight?optionId(cursor):undefined}
    placeholder="Найти тег" value={text} onChange={e=>{setText(e.target.value);setCursor(-1)}}/>
   <div className="rs-tag-filter-help" aria-hidden="true">
