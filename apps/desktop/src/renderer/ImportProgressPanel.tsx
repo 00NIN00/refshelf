@@ -1,5 +1,6 @@
 import {useSyncExternalStore} from 'react';
 import {size,type ImportProgress} from './model';
+import {formatProgressEta,makeProgressEta} from './progressEta';
 
 const phases:Record<ImportProgress['phase'],string>={
  starting:'Начинаем обработку',
@@ -11,29 +12,35 @@ const phases:Record<ImportProgress['phase'],string>={
  finished:'Файл обработан',
 };
 
-type Snapshot={progress:ImportProgress|null;lastIncomplete:number};
+type Snapshot={progress:ImportProgress|null;lastIncomplete:number;eta:string};
 
 // Progress can arrive before the first React commit. Keep a per-attempt snapshot;
 // only the progress panel subscribes, not the gallery or import preparation rows.
 export function makeImportRun(names:string[]){
  const listeners=new Set<()=>void>();
- let snapshot:Snapshot={progress:null,lastIncomplete:0},closed=false;
+ const batchEta=makeProgressEta(),stageEta=makeProgressEta();
+ let snapshot:Snapshot={progress:null,lastIncomplete:0,eta:'Оцениваем время…'},closed=false;
  return {
   names,
   getSnapshot:()=>snapshot,
   subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener)}},
   push(progress:ImportProgress){
    if(closed||progress.total_files!==names.length)return;
-   snapshot={progress,lastIncomplete:progress.completed_files<names.length?progress.completed_files:snapshot.lastIncomplete};
+   const now=performance.now(),settling=progress.completed_files>=names.length;
+   const batch=batchEta.sample('import',progress.completed_files,progress.total_files,now);
+   const stage=stageEta.sample(progress.file_index+':'+progress.phase,progress.bytes_done,progress.bytes_total,now);
+   const eta=settling?'':batch!==null?'До конца импорта: '+formatProgressEta(batch):
+    stage!==null?'До конца этапа: '+formatProgressEta(stage):'Оцениваем время…';
+   snapshot={progress,eta,lastIncomplete:settling?snapshot.lastIncomplete:progress.completed_files};
    listeners.forEach(listener=>listener());
   },
-  close(){closed=true;listeners.clear()},
+  close(){closed=true;batchEta.clear();stageEta.clear();listeners.clear()},
  };
 }
 export type ImportRun=ReturnType<typeof makeImportRun>;
 
 export function ImportProgressPanel({run}:{run:ImportRun}) {
- const {progress:p,lastIncomplete}=useSyncExternalStore(run.subscribe,run.getSnapshot);
+ const {progress:p,lastIncomplete,eta}=useSyncExternalStore(run.subscribe,run.getSnapshot);
  const total=run.names.length,completed=p?.completed_files??0,settling=completed>=total;
  const stage=!p?'Готовим импорт…':settling?'Завершаем импорт…':phases[p.phase];
  const name=p?run.names[p.file_index]:undefined;
@@ -53,5 +60,6 @@ export function ImportProgressPanel({run}:{run:ImportRun}) {
   <div className="rs-import-progress-stage" data-visible={showStage} aria-hidden={!showStage}>
    <span>Текущий этап</span><progress aria-label="Текущий этап" max={bytes?.total??1} value={bytes?.done??0}/>
   </div>
+  <span className="rs-progress-eta">{eta}</span>
  </section>;
 }

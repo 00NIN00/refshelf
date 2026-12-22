@@ -51,6 +51,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/test-renderer-notifications.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-import-review-io.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/test-renderer-import-report.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/test-renderer-inspector.cjs

@@ -162,6 +162,63 @@ fn guard_external(
     Ok(Some(file))
 }
 
+// Import is sequential. Reuse up to 2 MiB of the first, already hashed read
+// for the staged copy; a duplicate still returns before any staging writes.
+const SMALL_IMPORT_BUFFER: u64 = 2 * 1024 * 1024;
+
+enum FirstPass {
+    Buffered {
+        bytes: Vec<u8>,
+        limit: usize,
+        overflowed: bool,
+    },
+    Streaming,
+}
+
+impl FirstPass {
+    fn for_size(size: u64) -> Self {
+        if size <= SMALL_IMPORT_BUFFER {
+            let limit = size as usize;
+            Self::Buffered {
+                bytes: Vec::with_capacity(limit),
+                limit,
+                overflowed: false,
+            }
+        } else {
+            Self::Streaming
+        }
+    }
+
+    #[cfg(test)]
+    fn is_buffered(&self) -> bool {
+        matches!(self, Self::Buffered { .. })
+    }
+}
+
+impl io::Write for FirstPass {
+    fn write(&mut self, input: &[u8]) -> io::Result<usize> {
+        if let Self::Buffered {
+            bytes,
+            limit,
+            overflowed,
+        } = self
+        {
+            if input.len() > *limit - bytes.len() {
+                // In the normal path the source is pinned without write share.
+                // Keep the memory bound even if the device reports more data.
+                *overflowed = true;
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            bytes.extend_from_slice(input);
+        }
+        Ok(input.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn copy_to_stage(
     source: &mut File,
     output: &mut impl io::Write,
@@ -218,12 +275,29 @@ pub(super) fn import_one(
     let mut file = identity::open(&source)?;
     let initial = identity::stamp(&file)?;
     media::reject_obvious_quicktime(&mut file, initial.size)?;
+    let mut first_pass = FirstPass::for_size(initial.size);
     let expected = identity::stream_with_progress(
         &mut file,
-        io::sink(),
+        &mut first_pass,
         || request.check_cancel(),
         progress.bytes(ImportPhase::Hashing, initial.size),
-    )?;
+    )
+    .map_err(|error| {
+        if matches!(
+            &first_pass,
+            FirstPass::Buffered {
+                overflowed: true,
+                ..
+            }
+        ) {
+            Error::new(
+                ErrorCode::SourceChanged,
+                "Source size changed during reading",
+            )
+        } else {
+            error
+        }
+    })?;
     if expected.1 != initial.size {
         return Err(Error::new(
             ErrorCode::SourceChanged,
@@ -252,13 +326,23 @@ pub(super) fn import_one(
     let mut stage = tempfile::Builder::new()
         .prefix("p03-import-")
         .tempfile_in(operations::staged(library)?)?;
-    copy_to_stage(
-        &mut file,
-        stage.as_file_mut(),
-        request,
-        &expected,
-        progress.bytes(ImportPhase::Copying, expected.1),
-    )?;
+    let copying = progress.bytes(ImportPhase::Copying, expected.1);
+    match first_pass {
+        FirstPass::Buffered { bytes, .. } => {
+            use io::Write;
+            let mut copying = copying;
+            let mut written = 0;
+            for chunk in bytes.chunks(64 * 1024) {
+                request.check_cancel()?;
+                stage.as_file_mut().write_all(chunk)?;
+                written += chunk.len() as u64;
+                copying(written);
+            }
+        }
+        FirstPass::Streaming => {
+            copy_to_stage(&mut file, stage.as_file_mut(), request, &expected, copying)?;
+        }
+    }
     stage.as_file().sync_all()?;
     let stage = stage.into_temp_path();
     let staged_file = identity::verify_with_progress(
@@ -420,6 +504,80 @@ mod tests {
         assert_eq!(run(vec![]).added.len(), 1);
         assert_eq!(run(vec!["no-such-tag".into()]).duplicate.len(), 1);
     }
+    #[test]
+    fn usb_import_bounds_first_pass_and_preserves_owned_bytes() {
+        assert!(FirstPass::for_size(SMALL_IMPORT_BUFFER).is_buffered());
+        assert!(!FirstPass::for_size(SMALL_IMPORT_BUFFER + 1).is_buffered());
+        let mut bounded = FirstPass::for_size(1);
+        bounded.write_all(b"a").unwrap();
+        assert!(bounded.write_all(b"b").is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::init(&dir.path().join("library")).unwrap();
+        let small = dir.path().join("small.mp4");
+        let large = dir.path().join("large.mp4");
+        let header = b"\0\0\0\x14ftypisom\0\0\0\0mp42\0\0\0\x09mdat\0";
+        fs::write(&small, header).unwrap();
+        let mut f = File::create(&large).unwrap();
+        f.write_all(header).unwrap();
+        f.set_len(SMALL_IMPORT_BUFFER + 1).unwrap();
+        drop(f);
+        let run = |sources, tags| {
+            library.import_with_video_validation(
+                ImportRequest {
+                    sources,
+                    tags,
+                    ..Default::default()
+                },
+                VideoValidation::Quick,
+            )
+        };
+        let mut tested_source_lock = false;
+        let report = library.import_with_progress(
+            ImportRequest {
+                sources: vec![small.clone().into(), large.clone().into()],
+                ..Default::default()
+            },
+            VideoValidation::Quick,
+            |progress| {
+                if progress.file_index == 0
+                    && matches!(progress.phase, ImportPhase::Copying)
+                    && progress.bytes_done == Some(0)
+                {
+                    assert!(
+                        fs::OpenOptions::new()
+                            .append(true)
+                            .share_mode(1 | 2)
+                            .open(&small)
+                            .is_err()
+                    );
+                    tested_source_lock = true;
+                }
+            },
+        );
+        assert!(tested_source_lock);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.added.len(), 2);
+        for (result, path) in report.added.iter().zip([&small, &large]) {
+            assert_eq!(
+                fs::read(library.root.join(&result.own_path)).unwrap(),
+                fs::read(path).unwrap()
+            );
+        }
+        let staging = operations::staged(&library).unwrap();
+        let stage_names = || {
+            fs::read_dir(&staging)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stage_names(), ["p03.lock"]);
+        let duplicate = run(vec![small.into(), large.into()], vec!["unknown-tag".into()]);
+        assert!(duplicate.failed.is_empty());
+        assert_eq!(duplicate.duplicate.len(), 2);
+        assert_eq!(stage_names(), ["p03.lock"]);
+    }
+
     #[test]
     fn disk_full_keeps_source() {
         struct FullDisk;

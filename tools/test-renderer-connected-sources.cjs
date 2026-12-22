@@ -25,6 +25,10 @@ async function run(){
    const root='Z:/RefShelf-GUI-fixture';
    const source=(id,path,availability='unverified')=>({id,path,enabled:true,generation:1,availability});
    const fixture={ops:[],items:[source('online',root+'/Online','online'),source('offline',root+'/Offline','root_offline')],listener:null,cancelPick:false,cancelDisconnect:true};
+   fixture.emitAt=(at,data)=>{
+    Object.defineProperty(performance,'now',{configurable:true,value:()=>at});
+    try{fixture.listener?.(data)}finally{delete performance.now}
+   };
    window.sourcesFixture=fixture;
    window.refshelf={
     async pickLibrary(){return {id:'fixture',catalog_revision:1}},
@@ -81,6 +85,8 @@ async function run(){
   await add.click();
   await row('/New').getByText('Ещё не проверялась', {exact:true}).waitFor();
   await modal.getByText('Ищем файлы…',{exact:true}).waitFor();
+  const eta=modal.locator('.rs-progress-eta');
+  await eta.getByText('Оцениваем время…',{exact:true}).waitFor();
   assert.ok(await add.isDisabled());assert.ok(await all.isDisabled());assert.ok(await close.isDisabled());
   await page.keyboard.press('Escape');
   await outside();
@@ -100,15 +106,21 @@ async function run(){
   assert.deepEqual(await page.evaluate(()=>window.sourcesFixture.ops),[['picker'],['picker'],['scan','new']]);
   await all.click();
   await page.waitForFunction(()=>window.sourcesFixture.ops.at(-1)?.[1]==='all');
-  await page.evaluate(()=>window.sourcesFixture.listener({phase:'indexing',attempted:50,source_count:2,source_index:1,source_attempted:50,source_total:100}));
+  await page.evaluate(()=>{
+   const meta={phase:'indexing',source_count:2,source_index:1,source_total:100};
+   [[0,0],[500,25],[1000,50]].forEach(([at,n])=>window.sourcesFixture.emitAt(at,{...meta,attempted:n,source_attempted:n}));
+  });
+  await eta.getByText('До конца проверки папки: ≈ 5 с',{exact:true}).waitFor();
   await modal.getByText('Папка 1 из 2',{exact:true}).waitFor();
   await modal.locator('progress[value="50"][max="100"]').waitFor();
   await page.evaluate(()=>window.sourcesFixture.listener({phase:'discovering',attempted:100,source_count:2,source_index:2}));
   await modal.getByText('Папка 2 из 2',{exact:true}).waitFor();
   assert.equal(await modal.locator('progress[value]').count(),0,'changing folders becomes indeterminate');
+  await eta.getByText('Оцениваем время…',{exact:true}).waitFor();
   await page.evaluate(()=>window.sourcesFixture.listener({phase:'indexing',attempted:100,source_count:2,source_index:2,source_attempted:0,source_total:0}));
   await modal.getByText('В этой папке нет файлов для проверки.',{exact:true}).waitFor();
   assert.equal(await modal.locator('progress').count(),0,'an empty folder has no percentage');
+  assert.equal(await eta.textContent(),'','empty folder does not show stale ETA');
   await page.evaluate(()=>window.sourcesFixture.finish());
   await modal.getByText('Fixture file skipped',{exact:true}).waitFor();
   await modal.getByText('Fixture disk removed',{exact:true}).waitFor();
@@ -120,6 +132,7 @@ async function run(){
   await page.waitForFunction(()=>window.sourcesFixture.ops.at(-1)?.[1]==='offline');
   await page.evaluate(()=>window.sourcesFixture.finish());
   await modal.getByRole('alert').getByText(/Библиотека занята/).waitFor();
+  assert.equal(await eta.textContent(),'','error does not retain ETA');
   await modal.getByRole('button',{name:'Скрыть результаты',exact:true}).click();
   await row('/Online').getByRole('button',{name:'Отключить',exact:true}).click();
   await page.waitForFunction(()=>window.sourcesFixture.ops.at(-1)?.[0]==='disconnect');

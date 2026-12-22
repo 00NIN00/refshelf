@@ -206,19 +206,47 @@ pub(crate) fn validate_with_mode(
     request: &ImportRequest<'_>,
     mode: VideoValidation,
 ) -> Result<Media, Error> {
+    validate_file(path, None, request, mode)
+}
+
+// The source scanner already holds a normal file open without write or delete share.
+// Read its signature and structure through that same handle. The image/video
+// decoder still opens its own input by pathname when the selected mode needs it.
+pub(crate) fn validate_with_open_file(
+    path: &Path,
+    file: &mut File,
+    request: &ImportRequest<'_>,
+    mode: VideoValidation,
+) -> Result<Media, Error> {
+    validate_file(path, Some(file), request, mode)
+}
+
+fn validate_file(
+    path: &Path,
+    existing: Option<&mut File>,
+    request: &ImportRequest<'_>,
+    mode: VideoValidation,
+) -> Result<Media, Error> {
     request.check_cancel()?;
-    let mut file = File::open(path)?;
+    let mut opened = None;
+    let file = match existing {
+        Some(file) => {
+            file.rewind()?;
+            file
+        }
+        None => opened.insert(File::open(path)?),
+    };
     let length = file.metadata()?.len();
     let mut header = Vec::new();
-    (&mut file).take(8192).read_to_end(&mut header)?;
+    (&mut *file).take(8192).read_to_end(&mut header)?;
     let kind = if header.starts_with(&[0xff, 0xd8, 0xff]) {
-        jpeg_end(&mut file, request)?;
+        jpeg_end(file, request)?;
         "jpeg"
     } else if header.starts_with(b"\x89PNG\r\n\x1a\n") {
-        suffix(&mut file, b"\0\0\0\0IEND\xaeB\x60\x82")?;
+        suffix(file, b"\0\0\0\0IEND\xaeB\x60\x82")?;
         "png"
     } else if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
-        suffix(&mut file, &[0x3b])?;
+        suffix(file, &[0x3b])?;
         "gif"
     } else if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WEBP") {
         let declared = u32::from_le_bytes(header[4..8].try_into().unwrap());
@@ -274,7 +302,7 @@ pub(crate) fn validate_with_mode(
                     | b"msf1"
             )
         }) {
-            drop(file);
+            drop(opened);
             return heif::decode(path, request);
         }
         if brands().any(|brand| {
@@ -317,7 +345,7 @@ pub(crate) fn validate_with_mode(
             "Expected JPEG, PNG, GIF, WebP, HEIC/HEIF, MP4, or WebM content",
         ));
     };
-    drop(file);
+    drop(opened);
     wic::decode(path, kind, request)
 }
 
@@ -421,6 +449,25 @@ fn pixel_limit(width: u32, height: u32) -> Result<(), Error> {
 #[cfg(test)]
 mod signature_video_tests {
     use super::*;
+    #[test]
+    fn usb_scan_signature_uses_existing_handle_after_hashing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.mp4");
+        let bytes = b"\0\0\0\x14ftypisom\0\0\0\0mp42\0\0\0\x09mdat\0";
+        std::fs::write(&path, bytes).unwrap();
+        let mut file = crate::identity::open(&path).unwrap();
+        crate::identity::stream(&mut file, std::io::sink(), || Ok(())).unwrap();
+        let never_open = dir.path().join("absent.mp4");
+        let validated = validate_with_open_file(
+            &never_open,
+            &mut file,
+            &ImportRequest::default(),
+            VideoValidation::Quick,
+        )
+        .unwrap();
+        assert_eq!(validated.kind, "mp4");
+    }
+
     #[test]
     fn quick_accepts_video_signatures_without_decoder_and_full_requires_it() {
         let dir = tempfile::tempdir().unwrap();

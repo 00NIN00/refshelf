@@ -468,8 +468,12 @@ impl Library {
                     let parent = path.parent().ok_or_else(|| {
                         Error::new(ErrorCode::InvalidDestination, "Source file has no parent")
                     })?;
+                    // Pinning already opens and verifies each normal ancestor
+                    // without delete share. Don't reopen every component just
+                    // to check it again on entry; keep the canonical boundary
+                    // here and the full post-read path verification below.
                     let _directories = identity::directories(parent)?;
-                    let resolved_parent = sources::regular_directory_chain(parent)?;
+                    let resolved_parent = fs::canonicalize(parent)?;
                     if resolved_parent != parent || !parent.starts_with(&root) {
                         return Err(Error::new(
                             ErrorCode::InvalidDestination,
@@ -485,8 +489,9 @@ impl Library {
                             Ok(())
                         }
                     })?;
-                    let media = media::validate_with_mode(
+                    let media = media::validate_with_open_file(
                         &path,
+                        &mut file,
                         &ImportRequest {
                             ffmpeg: request.ffmpeg.clone(),
                             heif_directory: request.heif_directory.clone(),

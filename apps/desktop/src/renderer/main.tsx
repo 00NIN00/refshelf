@@ -7,6 +7,7 @@ import {TagFilterPopup,tagMatchShortcut} from './TagFilterPopup';
 import {SmartRuleFields} from './SmartRuleFields';
 import {ImportProgressPanel,makeImportRun,type ImportRun} from './ImportProgressPanel';
 import {ConnectedSourcesDialog} from './ConnectedSourcesDialog';
+import {ImportReviewFiles} from './ImportReviewFiles';
 import {InspectorNote,type NoteDrafts} from './InspectorNote';
 import {InspectorBulkNote,type BulkMetadata,type BulkEditResult} from './InspectorBulkNote';
 import {tagDeletionPlan} from './tagDeletion';
@@ -931,7 +932,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
      {importReport.failed.map((f,i)=><div key={f.index+'-'+i} className="rs-warning">{modal.files?.[f.index]?.name??'Файл'}: {importFailureText(f)}</div>)}
      {!!modal.exchangeNotes?.length&&<div className="rs-exchange-notes">{modal.exchangeNotes.map((n,i)=><p key={i}>{n}</p>)}</div>}
     </div>:<><p>{dragOver?'Отпустите файлы, чтобы добавить их к партии.':'Назначьте теги и коллекцию перед добавлением.'}</p>{staging&&<p role="status">Читаем файлы…</p>}{!!modal.exchangeNotes?.length&&<div className="rs-exchange-notes" role="status">{modal.exchangeNotes.map((n,i)=><p key={i}>{n}</p>)}</div>}<div className="import-review-layout">
-     <div className="import-files">{modal.files?.map(p=><div className="import-file" key={p.handle}><div className="thumb">{p.previewUrl?(p.media_type==='video'?<video className="rs-prep-media" src={p.previewUrl} preload="metadata" muted aria-label={p.name}/>:<img className="rs-prep-media" src={p.previewUrl} alt={p.name} draggable={false}/>):<Icon name="image"/>}</div><div className="import-file-name">{p.name}</div></div>)}</div>
+     <ImportReviewFiles files={modal.files} paused={!!importRun}/>
      <div className="import-metadata">{modal.files?.length===1?<><label className="field-label" htmlFor="import-name">Название файла</label><input id="import-name" type="text" value={value} onChange={e=>setValue(e.target.value)}/></>:<div className="import-batch-note">Пакетное добавление. Исходные названия сохранятся.</div>}
       <label className="field-label" htmlFor="import-tag-input">Теги</label>
       <div className="import-selected-tags">{draftTags.map(id=><span className="tag-pill" key={id}>{tagById(id)}<button type="button" className="icon-btn" tabIndex={-1} aria-label={'Убрать '+tagById(id)} onClick={()=>setDraftTags(old=>setToggle(old,id,false))}><Icon name="x" small/></button></span>)}{draftNewTags.map(t=><span className="tag-pill" key={t}>{t} (новый)<button type="button" className="icon-btn" tabIndex={-1} aria-label={'Убрать '+t} onClick={()=>setDraftNewTags(old=>old.filter(n=>n!==t))}><Icon name="x" small/></button></span>)}</div>

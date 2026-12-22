@@ -265,7 +265,12 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  const [retry]=await ipc('rs:imports');
  assert.equal((await ipc('rs:request','library.info',{},'7')).ok,false,'progress metadata is import-only');
  assert.equal((await ipc('rs:request','item.import',{sources:[{handle:retry.handle}],progress:true},'8')).ok,false,'renderer cannot opt into backend output directly');
+ const previewDuringImport=protocols.get('rs-media');
+ assert.equal((await previewDuringImport(new Request(retry.previewUrl,{method:'HEAD'}))).status,200,'review works before import starts');
  const importing=ipc('rs:request','item.import',{sources:[{handle:retry.handle}]},'8');
+ assert.equal((await previewDuringImport(new Request(retry.previewUrl))).status,404,'review cannot reopen original while core is copying');
+ const liveCatalog=await ipc('rs:request','item.preview',{id:'fixture'});
+ assert.equal((await previewDuringImport(new Request(liveCatalog.value.url,{method:'HEAD'}))).status,200,'other preview routes keep existing permissions');
  assert.equal(importRun.p.progress,true);
  assert.equal(importRun.p.sources[0].path,file);
  assert.equal(importRun.options.importTotal,1);
