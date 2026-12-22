@@ -10,6 +10,7 @@ const exec=promisify(execFile);
 const {allowed,record,previewMime,range}=require('./policy.cjs');
 const {ImportGrants}=require('./import-grants.cjs');
 const {Core}=require('./child.cjs');
+const {Exchange}=require('./exchange.cjs');
 protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
 const entry='refshelf://app/index.html';
 const dist=path.resolve(__dirname,'../../dist');
@@ -18,7 +19,9 @@ const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inlin
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 let win,core,selecting=false,mutating=0,dialogOpen=false,timer,polling=false;
 const files=new ImportGrants(),previews=new Map(),byItem=new Map();
+const exchange=new Exchange(exe,files,active);
 function assertFrame(ev){if(!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
+function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
 function active(){if(!core||core.closed||selecting)throw Error('Сначала откройте библиотеку.');return core;}
 async function asset(req){
  try{const u=new URL(req.url);if(req.method!=='GET'||u.host!=='app')return new Response(null,{status:404});
@@ -55,7 +58,7 @@ async function preview(req){
 }
 async function chooseLibrary(options){
  if(!record(options)||!['open','new'].includes(options.mode))throw Error('Invalid library action');
- if(selecting||mutating||dialogOpen)throw Error('Дождитесь завершения текущей операции.');
+ if(selecting||mutating||dialogOpen||exchange.dragging)throw Error('Дождитесь завершения текущей операции.');
  selecting=true;let next;
  try{
   const r=await dialog.showOpenDialog(win,{title:options.mode==='new'?'Выберите пустую папку для новой библиотеки':'Открыть библиотеку RefShelf',properties:['openDirectory',...(options.mode==='new'?['createDirectory']:[])]});
@@ -64,7 +67,7 @@ async function chooseLibrary(options){
   if(options.mode==='new')await exec(exe,['library','init',dir,'--json'],{windowsHide:true,maxBuffer:1024*1024});
   next=new Core(exe,dir,data=>{if(core===next&&win&&!win.isDestroyed())win.webContents.send('rs:changed',data)});
   const version=await next.request('protocol.info');if(version.version!==1)throw Error('Неподдерживаемая версия протокола');
-  const info=await next.request('library.info');core?.stop();core=next;files.clear();previews.clear();byItem.clear();return info;
+  const info=await next.request('library.info');await exchange.clear();core?.stop();core=next;files.clear();previews.clear();byItem.clear();return info;
  }finally{if(next&&next!==core)next.stop();selecting=false;}
 }
 async function chooseFiles(){
@@ -72,7 +75,7 @@ async function chooseFiles(){
  try{const r=await dialog.showOpenDialog(win,{title:'Импорт медиа',properties:['openFile','multiSelections'],filters:[{name:'Медиа',extensions:['jpeg','jpg','jfif','png','gif','webp','heic','heif','mp4','webm']}]});
  if(client!==core||r.canceled)return [];
  if(r.filePaths.length>512||files.size+r.filePaths.length>8192)throw Error('Слишком много файлов; откройте библиотеку заново.');
- return await files.pick(r.filePaths);
+ return await files.pick(r.filePaths,{valid:()=>client===core});
  }finally{dialogOpen=false;}
 }
 async function request(method,params){
@@ -103,14 +106,23 @@ async function request(method,params){
 function openWindow(){
  win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',webPreferences:{preload:path.resolve(__dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
  win.removeMenu();win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());win.webContents.on('will-attach-webview',e=>e.preventDefault());
- win.on('closed',()=>{core?.stop();core=null;win=null;files.clear();previews.clear();byItem.clear()});
+ win.on('closed',()=>{void exchange.clear();core?.stop();core=null;win=null;files.clear();previews.clear();byItem.clear()});
  win.loadURL(entry);return win;
 }
 app.whenReady().then(()=>{
  session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));session.defaultSession.setPermissionCheckHandler(()=>false);
  session.defaultSession.on('will-download',e=>e.preventDefault());
  protocol.handle('refshelf',asset);protocol.handle('rs-media',preview);
- for(const [ch,fn] of Object.entries({'rs:request':request,'rs:library':chooseLibrary,'rs:imports':chooseFiles,'rs:release-imports':handles=>files.release(handles)}))ipcMain.handle(ch,(ev,...args)=>{assertFrame(ev);return fn(...args)});
+ for(const [ch,fn] of Object.entries({'rs:request':request,'rs:library':chooseLibrary,'rs:imports':chooseFiles,'rs:release-imports':handles=>files.release(handles),
+  'rs:drop-paths':paths=>exchange.dropPaths(active(),paths),
+  'rs:drop-begin':(name,size)=>exchange.begin(active(),name,size),
+  'rs:drop-append':(token,position,data)=>exchange.append(active(),token,position,data),
+  'rs:drop-finish':token=>exchange.finish(active(),token),
+  'rs:drop-abort':token=>exchange.abort(token),
+  'rs:paste-media':()=>exchange.paste(clipboardClient()),
+  'rs:copy-media':params=>exchange.copy(clipboardClient(),params),
+  'rs:prepare-media-drag':params=>exchange.prepare(active(),params),
+  'rs:start-media-drag':params=>exchange.drag(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{assertFrame(ev);return fn(...args)});
  openWindow();
  timer=setInterval(async()=>{if(polling||!core||core.closed||selecting||core.pending.size)return;polling=true;try{await core.request('library.info')}catch{}finally{polling=false;}},1500);timer.unref();
 });

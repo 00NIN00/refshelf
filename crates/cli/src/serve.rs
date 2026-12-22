@@ -282,7 +282,37 @@ fn preview(root: &Path, library: &Library, id: &str) -> Result<Value, Failure> {
     Ok(json!({"path":resolved,"media_type":kind}))
 }
 
-fn dispatch(root: &Path, method: &str, params: Value) -> Result<Value, Failure> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipboardCopy {
+    ids: Vec<String>,
+    mode: crate::exchange::CopyMode,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    lease: String,
+}
+
+struct HeldExchange {
+    key: String,
+    // These are Windows file/ancestor handles with write/delete denied for
+    // the whole OS drag. They never cross out of this process.
+    _files: Vec<refshelf_core::ExportFile>,
+}
+
+#[derive(Default)]
+struct ExchangeState {
+    serial: u64,
+    held: Option<HeldExchange>,
+}
+fn dispatch(
+    root: &Path,
+    exchange: &mut ExchangeState,
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
     let read = || Library::open_read_only(root).map_err(Failure::from);
     let write = || Library::open(root).map_err(Failure::from);
     match method {
@@ -319,6 +349,48 @@ fn dispatch(root: &Path, method: &str, params: Value) -> Result<Value, Failure> 
         "item.preview" => {
             let Id { id } = parse(params)?;
             preview(root, &read()?, &id)
+        }
+        "clipboard.copy" => {
+            let ClipboardCopy { ids, mode } = parse(params)?;
+            if ids.len() > 8192 || !mode.valid_count(&ids) {
+                return Err(Failure::new(
+                    "invalid_params",
+                    "Invalid clipboard selection",
+                ));
+            }
+            Ok(json!(crate::exchange::copy(root, &ids, mode)?))
+        }
+        "exchange.resolve" => {
+            let Ids { ids } = parse(params)?;
+            if ids.len() > 8192 {
+                return Err(Failure::new("invalid_params", "Too many selected files"));
+            }
+            if exchange.held.is_some() {
+                return Err(Failure::new("busy", "Another drag is still active"));
+            }
+            let report = read()?.resolve_export(&ids, None)?;
+            if !report.failed.is_empty() || report.files.is_empty() {
+                return Ok(json!({"files":[],"failed":report.failed,"lease":null}));
+            }
+            exchange.serial = exchange
+                .serial
+                .checked_add(1)
+                .ok_or_else(|| Failure::new("storage_error", "No more export leases"))?;
+            let key = format!("exchange-{}", exchange.serial);
+            let result = json!({"files":report.files,"failed":[],"lease":key});
+            exchange.held = Some(HeldExchange {
+                key,
+                _files: report.files,
+            });
+            Ok(result)
+        }
+        "exchange.release" => {
+            let Release { lease } = parse(params)?;
+            let matches = exchange.held.as_ref().is_some_and(|held| held.key == lease);
+            if matches {
+                exchange.held = None;
+            }
+            Ok(json!({"released":matches}))
         }
         "item.assign" => {
             let ItemAssign { ids, patch } = parse(params)?;
@@ -445,6 +517,7 @@ fn run(
     mut revision: i64,
 ) -> io::Result<()> {
     let mut line = Vec::new();
+    let mut exchange = ExchangeState::default();
     loop {
         line.clear();
         // Take limits allocation even if a writer never sends a newline.
@@ -471,7 +544,7 @@ fn run(
                 continue;
             }
         };
-        let response = match dispatch(root, &request.method, request.params) {
+        let response = match dispatch(root, &mut exchange, &request.method, request.params) {
             Ok(result) => json!({"id":request.id,"result":result}),
             Err(error) => json!({"id":request.id,"error":error}),
         };

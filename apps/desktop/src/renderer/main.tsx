@@ -1,11 +1,11 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Gallery,Icon,IconButton,Media} from './Gallery';
-import {api,call,Card,CatalogNotice,emptyQuery,formatKind,Lib,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,Tag} from './model';
+import {ExportGrip,Gallery,Icon,IconButton,Media} from './Gallery';
+import {api,call,Card,CatalogNotice,emptyQuery,ExchangeFailure,formatKind,Lib,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,StagedExchange,Tag} from './model';
 import {InspectorTags,tagKey} from './InspectorTags';
 import './RefShelf.css';
 
-type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'note'|'manager'|'collectionAdd'|'notifications';deleteEntity?:boolean;path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];collection?:Tag;group?:'tag'|'collection'|'smart'};
+type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'note'|'manager'|'collectionAdd'|'notifications';deleteEntity?:boolean;path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];exchangeNotes?:string[];collection?:Tag;group?:'tag'|'collection'|'smart'};
 type Menu={kind:'tags'|'filters'|'sort'|'view'|'item'|'entity';x:number;y:number;card?:Card;entity?:Tag;group?:'collection'|'smart'};
 const unknownError=(e:unknown)=>e instanceof Error?e.message:String(e);
 const button=(caption:string,action:React.MouseEventHandler<HTMLButtonElement>,className='btn')=><button type="button" className={className} onClick={action}>{caption}</button>;
@@ -13,7 +13,10 @@ const countLabel=(n:number)=>n+' '+(n%10===1&&n%100!==11?'файл':[2,3,4].incl
 const rpcPage={limit:72,cursor:null};
 const setToggle=(items:string[],id:string,on:boolean)=>on?Array.from(new Set([...items,id])):items.filter(i=>i!==id);
 const stem=(name:string)=>name.lastIndexOf('.')>0?name.slice(0,name.lastIndexOf('.')):name;
-const sortLabels:Record<Sort,string>={newest:'Сначала новые',oldest:'Сначала старые',name:'По имени А–Я','name-desc':'По имени Я–А',size:'Сначала крупные',type:'По типу файла'};
+const editableTarget=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
+ const externalFileDrag=(data:DataTransfer)=>Array.from(data.types).includes('Files')&&!Array.from(data.types).includes('application/x-refshelf-card');
+ const failureLines=(failures:ExchangeFailure[])=>failures.map(f=>(f.name?f.name+': ':'')+f.message);
+ const sortLabels:Record<Sort,string>={newest:'Сначала новые',oldest:'Сначала старые',name:'По имени А–Я','name-desc':'По имени Я–А',size:'Сначала крупные',type:'По типу файла'};
 
 function App(){
  const [library,setLibrary]=useState<Lib|null>(null),[tags,setTags]=useState<Tag[]>([]),[collections,setCollections]=useState<Tag[]>([]),[smart,setSmart]=useState<Smart[]>([]);
@@ -21,6 +24,7 @@ function App(){
  const [revision,setRevision]=useState(0),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(false),[more,setMore]=useState(false),[busy,setBusy]=useState(false);
  const [active,setActive]=useState<string|null>(null),[selection,setSelection]=useState<Set<string>>(new Set());
  const [inspectorTagsOpen,setInspectorTagsOpen]=useState(false);
+ const [dragOver,setDragOver]=useState(false),[staging,setStaging]=useState(false);
  const [inspector,setInspector]=useState(true),[nav,setNav]=useState(false),[layout,setLayout]=useState<'tiles'|'square'|'natural'>('tiles'),[cellSize,setCellSize]=useState(174),[sort,setSort]=useState<Sort>('newest');
  const [menu,setMenu]=useState<Menu|null>(null),[modal,setModal]=useState<Modal|null>(null),[value,setValue]=useState(''),[tagQuery,setTagQuery]=useState(''),[tagSuggest,setTagSuggest]=useState(-2);
  const [fullVideoValidation,setFullVideoValidation]=useState(false);
@@ -31,6 +35,7 @@ function App(){
  const [importTagFocus,setImportTagFocus]=useState(-1),[importReport,setImportReport]=useState<null|{duplicate:Array<{id:string;index:number}>;failed:Array<{index:number;message:string;handle?:string}>;added:number;promoted:number}>(null);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');const [inlineTag,setInlineTag]=useState('');
  const searchRef=useRef<HTMLInputElement>(null),dialogRef=useRef<HTMLDialogElement>(null),rootRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
+ const modalCurrent=useRef<Modal|null>(null),dragDepth=useRef(0),exchangeGate=useRef(false),dragTicket=useRef<{key:string;token:string|null;expires:number;pending:boolean;failed:ExchangeFailure[]}|null>(null);
  const anchor=useRef<string|null>(null),queryEpoch=useRef(0),bulkEpoch=useRef(0),previewPage=useRef(false),pendingFocus=useRef<string|null>(null),beforeModal=useRef<HTMLElement|null>(null),pageBusy=useRef(false),refRev=useRef(0);
  const resolvedQuery={...query,collection:collections.some(c=>c.id===scope)?scope:query.collection,favorite:scope==='favorites'||query.favorite,untagged:scope==='untagged'||query.untagged};
  const queryKey=JSON.stringify(resolvedQuery);
@@ -57,7 +62,9 @@ function App(){
   finally{pageBusy.current=false;setMore(false)}
  },[result,loading,queryKey,sort]);
  useEffect(()=>{if(!notice)return;const t=window.setTimeout(()=>setNotice(''),4500);return()=>window.clearTimeout(t)},[notice]);
- useEffect(()=>{if(!modal)return;const d=dialogRef.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close()}},[modal]);
+ useEffect(()=>{modalCurrent.current=modal},[modal]);
+ useEffect(()=>{if(!modal?.kind)return;const d=dialogRef.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close()}},[modal?.kind]);
+ useEffect(()=>{dragTicket.current=null;dragDepth.current=0;setDragOver(false)},[library,revision]);
  useEffect(()=>{if(menu){const close=(e:PointerEvent)=>{if(!menuRef.current?.contains(e.target as Node))setMenu(null)};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')setMenu(null)};document.addEventListener('pointerdown',close);document.addEventListener('keydown',esc);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',esc)}}},[menu]);
  useEffect(()=>{if(modal?.kind!=='collectionAdd')return;let gone=false;const h=window.setTimeout(()=>{void call<Search>('catalog.search',{query:{...emptyQuery,text:pickerText},page:rpcPage,sort:'name'}).then(r=>{if(!gone){setPickerItems(r.items);setPickerNext(r.next_page)}}).catch(e=>{if(!gone)setError(unknownError(e))})},170);return()=>{gone=true;window.clearTimeout(h)}},[modal,pickerText]);
 
@@ -120,8 +127,48 @@ function App(){
   if(ok){if(create)setTags(prev=>prev.some(t=>t.id===real.id)?prev:[...prev,real]);setBulkCards(old=>{const next=new Map(old);for(const id of ids){const card=next.get(id);if(card)next.set(id,{...card,tags:setToggle(card.tags,real.id,!remove)})}return next})}
   return ok;
  };
- const chooseFiles=async()=>{if(!library||!api||busy)return;try{const picks=await api.pickImportFiles();if(picks.length){launch({kind:'import',title:'Импорт медиа',files:picks});if(picks.length===1)setValue(stem(picks[0].name))}}catch(e){setError(unknownError(e))}};
- const chooseMoreFiles=async()=>{if(!api||busy)return;try{const picks=await api.pickImportFiles();if(picks.length)setModal(current=>current?.kind==='import'?{...current,files:[...(current.files??[]),...picks]}:current)}catch(e){setError(unknownError(e))}};
+ const canStage=()=>!!library&&!!api&&!busy&&!exchangeGate.current&&(!modal||modal.kind==='import'&&!importReport);
+ const acceptMedia=async(getPicks:()=>Promise<StagedExchange>,emptyMessage?:string)=>{
+  if(!canStage())return;exchangeGate.current=true;setStaging(true);const fromModal=modal?.kind==='import';
+  try{
+   const incoming=await getPicks();
+   if(fromModal&&modalCurrent.current?.kind!=='import'||!fromModal&&modalCurrent.current){
+    await api?.releaseImportFiles(incoming.picks.map(p=>p.handle));return;
+   }
+   const notes=[...(incoming.warning?[incoming.warning]:[]),...failureLines(incoming.failed)];
+   if(!incoming.picks.length){if(notes.length||emptyMessage)setError(notes.join(' · ')||emptyMessage||'');return}
+   if(fromModal)setModal(current=>current?.kind==='import'?{...current,files:[...(current.files??[]),...incoming.picks],exchangeNotes:[...(current.exchangeNotes??[]),...notes]}:current);
+   else{launch({kind:'import',title:'Импорт медиа',files:incoming.picks,exchangeNotes:notes});if(incoming.picks.length===1)setValue(stem(incoming.picks[0].name))}
+  }catch(e){setError(unknownError(e))}finally{exchangeGate.current=false;setStaging(false)}
+ };
+ const chooseFiles=()=>{const bridge=api;return bridge?acceptMedia(async()=>({picks:await bridge.pickImportFiles(),failed:[]})):Promise.resolve()};
+ const chooseMoreFiles=chooseFiles;
+ const pasteIntoPrep=()=>{const bridge=api;return bridge?acceptMedia(()=>bridge.pasteMedia(),'В буфере обмена нет поддерживаемых медиафайлов.'):Promise.resolve()};
+ const onPaste=(e:React.ClipboardEvent)=>{
+  if(editableTarget(e.target)||e.defaultPrevented||!canStage())return;
+  e.preventDefault();void pasteIntoPrep();
+ };
+ const onExternalEnter=(e:React.DragEvent)=>{
+  if(!externalFileDrag(e.dataTransfer))return;
+  e.preventDefault();if(!canStage())return;
+  dragDepth.current+=1;setDragOver(true);
+ };
+ const onExternalOver=(e:React.DragEvent)=>{
+  if(!externalFileDrag(e.dataTransfer))return;
+  e.preventDefault();e.dataTransfer.dropEffect=canStage()?'copy':'none';
+ };
+ const onExternalLeave=(e:React.DragEvent)=>{
+  if(!externalFileDrag(e.dataTransfer)&&!dragDepth.current)return;
+  dragDepth.current=Math.max(0,dragDepth.current-1);if(!dragDepth.current)setDragOver(false);
+ };
+ const onExternalDrop=(e:React.DragEvent)=>{
+  if(!externalFileDrag(e.dataTransfer))return;
+  e.preventDefault();dragDepth.current=0;setDragOver(false);
+  const bridge=api;if(!canStage()||!bridge)return;
+  const files=Array.from(e.dataTransfer.files);
+  if(!files.length){setError('Приложение не передало файлы. Сохраните оригинал и добавьте его через «Импорт».');return}
+  void acceptMedia(()=>bridge.stageDroppedFiles(files),'Не удалось получить файлы. Сохраните оригинал и добавьте его через «Импорт».');
+ };
  const importText=inlineTag.trim();
  const importTagChoices=tags.filter(t=>t.name.toLocaleLowerCase().includes(importText.toLocaleLowerCase())).map(t=>({name:t.name,id:t.id,create:false}));
  if(importText&&!tags.some(t=>t.name.toLocaleLowerCase()===importText.toLocaleLowerCase())&&!draftNewTags.some(t=>t.toLocaleLowerCase()===importText.toLocaleLowerCase()))importTagChoices.push({name:importText,id:'',create:true});
@@ -153,7 +200,52 @@ function App(){
    <button className={'nav-button'+(scope===id?' current':'')} aria-current={scope===id?'page':undefined} onClick={()=>changeScope(id,seed)}><Icon name={icon}/><span className="nav-label">{caption}</span></button>
    {entity&&<IconButton name="more" label={'Меню коллекции '+caption} extra="nav-more" onClick={e=>showMenu(e,'entity',{entity,group})}/>}
   </div>;
- const onKeyboard=(e:React.KeyboardEvent)=>{const target=e.target as HTMLElement;const editing=/input|textarea|select/i.test(target.tagName)||target.isContentEditable;if(modal||e.isDefaultPrevented())return;
+ const copySelected=async(mode:'files'|'active-pixels')=>{
+  if(!api)return;
+  const ids=mode==='active-pixels'?(active?[active]:[]):Array.from(selection);
+  if(!ids.length)return;
+  try {
+   const r=await api.copyMedia({ids,mode});
+   if(r.copied.length)noteNotice(r.failed.length?'В буфере: '+r.copied.length+' · Не удалось: '+r.failed.length:mode==='files'?'Файлов в буфере: '+r.copied.length:'Скопировано в буфер обмена');
+   if(r.failed.length)setError(failureLines(r.failed).join(' · '));
+   else if(!r.copied.length)setError('Ничего не скопировано в буфер обмена.');
+  }catch(e){setError(unknownError(e))}
+ };
+ const exportIds=(id:string)=>selection.has(id)?Array.from(selection):[id];
+ const ticketKey=(id:string)=>JSON.stringify([library?.id,revision,exportIds(id)]);
+ const prepareExport=(id:string)=>{
+  if(!api||!library||busy)return;
+  const key=ticketKey(id),now=Date.now(),current=dragTicket.current;
+  if(current?.key===key&&(current.pending||current.expires>now))return;
+  const ticket={key,token:null as string|null,expires:0,pending:true,failed:[] as ExchangeFailure[]};
+  dragTicket.current=ticket;
+  void api.prepareMediaDrag({ids:exportIds(id)}).then(r=>{
+   if(dragTicket.current===ticket){ticket.token=r.token;ticket.failed=r.failed;ticket.expires=Date.now()+4500;ticket.pending=false}
+  }).catch(e=>{if(dragTicket.current===ticket){ticket.failed=[{code:'drag_prepare',message:unknownError(e)}];ticket.expires=Date.now()+4500;ticket.pending=false}});
+ };
+ const startExport=(id:string)=>{
+  if(!api||!library)return;
+  const ticket=dragTicket.current,now=Date.now();
+  if(!ticket||ticket.key!==ticketKey(id)||ticket.pending||ticket.expires<=now){
+   prepareExport(id);noteNotice('Готовим оригиналы. Попробуйте перетащить ещё раз.');return;
+  }
+  dragTicket.current=null;
+  if(ticket.failed.length){setError(failureLines(ticket.failed).join(' · '));return}
+  if(!ticket.token){setError('Нет доступных оригиналов для перетаскивания.');return}
+  // Invoke immediately on the real dragstart, with no asynchronous renderer preflight.
+  void api.startMediaDrag({token:ticket.token}).then(r=>{
+   if(r.failed.length)setError(failureLines(r.failed).join(' · '));
+   else if(!r.started)setError('Не удалось начать перетаскивание.');
+  }).catch(e=>setError(unknownError(e)));
+ };
+ const onKeyboard=(e:React.KeyboardEvent)=>{const target=e.target as HTMLElement;const editing=editableTarget(target);if(e.isDefaultPrevented())return;
+  const key=e.key.toLowerCase();
+  if(!editing&&e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&key==='v'&&canStage()){e.preventDefault();void pasteIntoPrep();return;}
+  if(!editing&&(!modal||modal.kind==='preview')&&e.ctrlKey&&!e.altKey&&!e.metaKey&&key==='c'&&library&&!(window.getSelection()?.toString())){
+   const mode=e.shiftKey?'active-pixels':'files';
+   if(mode==='active-pixels'?active!==null:selection.size>0){e.preventDefault();void copySelected(mode);return;}
+  }
+  if(modal)return;
   if(e.ctrlKey&&['k','f'].includes(e.key.toLowerCase())){e.preventDefault();searchRef.current?.focus();return}
   if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();void chooseFiles();return}
   if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='s'&&library){e.preventDefault();saveSmart();return}
@@ -211,7 +303,7 @@ function App(){
  const filterActive=!!(query.types.length||query.favorite||query.untagged);
  const openMoreCollection=()=>{if(collection)launch({kind:'collectionAdd',title:'Добавить в «'+collection.name+'»',collection})};
  const mainError=error?<div className="rs-error" role="alert">{error} <button type="button" onClick={clearError} aria-label="Закрыть сообщение">×</button></div>:null;
- return <div ref={rootRef} onKeyDown={onKeyboard}>
+ return <div ref={rootRef} onKeyDown={onKeyboard} onPaste={onPaste} onDragEnter={onExternalEnter} onDragOver={onExternalOver} onDragLeave={onExternalLeave} onDrop={onExternalDrop}>
   {!library?<main className="empty-state" aria-label="Начало работы"><Icon name="folder"/><h2>Личная медиатека</h2><p>Откройте папку библиотеки RefShelf или создайте новую.</p><div className="rs-library-actions"><button type="button" className="btn primary" disabled={busy||!api} onClick={()=>void verifyLibrary('open')}>Открыть библиотеку</button><button type="button" className="btn outline" disabled={busy||!api} onClick={()=>void verifyLibrary('new')}>Создать библиотеку</button></div>{busy&&<p role="status">Подключение…</p>}{!api&&<p className="rs-warning">Запустите настольное приложение RefShelf.</p>}{mainError}</main>:
   <div className={'shell'+(!inspector?' no-inspector':' inspector-open')}>
    <aside className={'sidebar'+(nav?' open':'')} aria-label="Навигация медиатеки">
@@ -256,10 +348,10 @@ function App(){
      {button('Сбросить',filterReset,'btn tiny')}<span className="spacer"/>{smartCollection&&queryKey!==JSON.stringify(smartCollection.query)&&button('Обновить коллекцию',()=>void mutate(()=>call('smart.update',{id:smartCollection.id,name:smartCollection.name,query:resolvedQuery}),'Поиск сохранён'),'btn tiny')}
     </div>}
     {!modal&&mainError}
-    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)}/>}
+    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)} onPrepareExport={prepareExport} onStartExport={startExport}/>}
    </main>
    {inspector&&<aside className="inspector" aria-label="Свойства выбранного файла">
-    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
+    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><ExportGrip id={activeCard.id} onPrepare={prepareExport} onStart={startExport}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
     {!activeCard?<div className="inspector-empty"><Icon name="image"/><p>Выберите файл в сетке,<br/>чтобы посмотреть его свойства</p></div>:<>
      <button type="button" className="inspector-preview rs-preview-button" aria-label="Открыть предпросмотр" onClick={()=>openItem(activeCard)}><Media item={activeCard} revision={revision}/></button>
      <div className="inspector-body"><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>
@@ -284,7 +376,8 @@ function App(){
    {menu.kind==='item'&&menu.card&&<>{button('Предпросмотр',()=>openItem(menu.card!),'menu-item')}{button('Переименовать',()=>renameItem(menu.card!),'menu-item')}{button('Заметка',()=>editNote(menu.card!),'menu-item')}{button('В системную корзину',()=>trash(selection.has(menu.card!.id)?activeIds:[menu.card!.id]),'menu-item danger')}</>}
    {menu.kind==='entity'&&menu.entity&&menu.group&&<>{button('Переименовать',()=>renameEntity(menu.group!,menu.entity!),'menu-item')}{button('Удалить коллекцию',()=>removeEntity(menu.group!,menu.entity!),'menu-item danger')}</>}
   </div>}
-  {modal&&<dialog ref={dialogRef} className={'dialog '+(modal.kind==='preview'?'preview-dialog':modal.kind==='import'?'import-review':modal.kind==='collectionAdd'?'collection-picker':'')} onCancel={e=>{e.preventDefault();if(!busy)close()}} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();void confirmModal()}if(modal.kind==='preview'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!['VIDEO','BUTTON'].includes((e.target as HTMLElement).tagName)){e.preventDefault();void goPreview(e.key==='ArrowLeft'?-1:1)}}}>
+  {dragOver&&!modal&&<div className="drag-overlay rs-external-drag" aria-hidden="true"><Icon name="upload"/><h2>Добавить в медиатеку</h2><p>Отпустите изображения, GIF или видео</p></div>}
+  {modal&&<dialog ref={dialogRef} className={'dialog '+(dragOver&&modal.kind==='import'?'rs-import-drag-ready ':'')+(modal.kind==='preview'?'preview-dialog':modal.kind==='import'?'import-review':modal.kind==='collectionAdd'?'collection-picker':'')} onCancel={e=>{e.preventDefault();if(!busy)close()}} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();void confirmModal()}if(modal.kind==='preview'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!['VIDEO','BUTTON'].includes((e.target as HTMLElement).tagName)){e.preventDefault();void goPreview(e.key==='ArrowLeft'?-1:1)}}}>
    <div className="dialog-header"><h2>{modal.title}</h2>{!busy&&<IconButton name="x" label="Закрыть" onClick={close}/>}</div>
    <form className="dialog-body rs-form" onSubmit={e=>{e.preventDefault();void confirmModal()}}>
     {modal.kind==='preview'&&modal.card&&<><div className="large-media rs-media"><Media item={modal.card} revision={revision} controls/></div><div className="rs-card-preview-actions">{button('← Предыдущий',()=>void goPreview(-1))}{button('Следующий →',()=>void goPreview(1))}</div></>}
@@ -297,7 +390,7 @@ function App(){
      <p className="rs-import-summary">Добавлено: {importReport.added} · Перенесено из внешних: {importReport.promoted} · Дубли: {importReport.duplicate.length} · Ошибки: {importReport.failed.length}</p>
      {importReport.duplicate.map(d=><div key={d.id+'-'+d.index} className="check-row"><span>{modal.files?.[d.index]?.name}: файл уже есть</span>{button('К карточке',()=>void jumpFromReport(d.id),'btn tiny')}</div>)}
      {importReport.failed.map((f,i)=><div key={f.index+'-'+i} className="rs-warning">{modal.files?.[f.index]?.name??'Файл'}: {f.message}</div>)}
-    </div>:<><p>Назначьте теги и коллекцию перед добавлением.</p><div className="import-review-layout">
+    </div>:<><p>{dragOver?'Отпустите файлы, чтобы добавить их к партии.':'Назначьте теги и коллекцию перед добавлением.'}</p>{staging&&<p role="status">Читаем файлы…</p>}{!!modal.exchangeNotes?.length&&<div className="rs-exchange-notes" role="status">{modal.exchangeNotes.map((n,i)=><p key={i}>{n}</p>)}</div>}<div className="import-review-layout">
      <div className="import-files">{modal.files?.map(p=><div className="import-file" key={p.handle}><div className="thumb">{p.previewUrl?(p.media_type==='video'?<video className="rs-prep-media" src={p.previewUrl} preload="metadata" muted aria-label={p.name}/>:<img className="rs-prep-media" src={p.previewUrl} alt={p.name} draggable={false}/>):<Icon name="image"/>}</div><div className="import-file-name">{p.name}</div></div>)}</div>
      <div className="import-metadata">{modal.files?.length===1?<><label className="field-label" htmlFor="import-name">Название файла</label><input id="import-name" type="text" value={value} onChange={e=>setValue(e.target.value)}/></>:<div className="import-batch-note">Пакетное добавление. Исходные названия сохранятся.</div>}
       <label className="field-label" htmlFor="import-tag-input">Теги</label>
@@ -311,7 +404,7 @@ function App(){
     </div></>)}
     {mainError}
     <div className="dialog-actions">{!busy&&button(importReport||['preview','manager','notifications'].includes(modal.kind)?'Закрыть':'Отмена',close)}{modal.kind==='import'&&!importReport&&!busy&&button('Добавить ещё',()=>void chooseMoreFiles(),'btn outline')}
-     {!['preview','manager','notifications'].includes(modal.kind)&&(!importReport||importReport.failed.length>0)&&<button type="submit" className={'btn '+(modal.kind==='delete'||modal.deleteEntity?'danger':'primary')} disabled={busy||(modal.kind==='collectionAdd'&&!draftSelected.length)}>{busy?'Подождите…':importReport?'Повторить неудачные':modal.kind==='import'||modal.kind==='collectionAdd'?'Добавить':modal.kind==='delete'?'В корзину':modal.deleteEntity?'Удалить':'Сохранить'}</button>}
+     {!['preview','manager','notifications'].includes(modal.kind)&&(!importReport||importReport.failed.length>0)&&<button type="submit" className={'btn '+(modal.kind==='delete'||modal.deleteEntity?'danger':'primary')} disabled={busy||staging||(modal.kind==='collectionAdd'&&!draftSelected.length)}>{busy?'Подождите…':importReport?'Повторить неудачные':modal.kind==='import'||modal.kind==='collectionAdd'?'Добавить':modal.kind==='delete'?'В корзину':modal.deleteEntity?'Удалить':'Сохранить'}</button>}
     </div>
    </form>
   </dialog>}

@@ -4,6 +4,9 @@ mod collections;
 mod db;
 mod error;
 #[cfg(windows)]
+pub mod exchange_native;
+mod export;
+#[cfg(windows)]
 mod identity;
 mod import;
 mod item;
@@ -23,6 +26,7 @@ pub use availability::CleanupResult;
 pub use catalog::{AssignmentPatch, NamedEntity};
 pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
+pub use export::{ExportFailure, ExportFile, ExportReport};
 pub use import::{
     ImportFailure, ImportInput, ImportReport, ImportRequest, Imported, VideoValidation,
 };

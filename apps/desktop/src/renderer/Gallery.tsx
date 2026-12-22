@@ -4,13 +4,20 @@ export function Icon({name,small=false}:{name:string;small?:boolean}){return <sv
 export function IconButton({name,label,onClick,pressed,extra=''}:{name:string;label:string;onClick:React.MouseEventHandler<HTMLButtonElement>;pressed?:boolean;extra?:string}){
  return <button type="button" className={'icon-btn '+extra} title={label} aria-label={label} aria-pressed={pressed} onClick={onClick}><Icon name={name}/></button>
 }
+export function ExportGrip({id,onPrepare,onStart,extra=''}:{id:string;onPrepare:(id:string)=>void;onStart:(id:string)=>void;extra?:string}){
+ const title='Перетащить в другую программу';
+ return <button type="button" className={'icon-btn rs-export-grip '+extra} title={title} aria-label={title} draggable
+  onFocus={()=>onPrepare(id)} onPointerEnter={()=>onPrepare(id)} onPointerDown={e=>{e.stopPropagation();if(e.button===0)onPrepare(id)}}
+  onClick={e=>{e.stopPropagation();onPrepare(id)}} onDoubleClick={e=>e.stopPropagation()}
+  onDragStart={e=>{e.preventDefault();e.stopPropagation();onStart(id)}}><Icon name="upload" small/></button>
+}
 export function Media({item,revision,controls=false,onRatio}:{item:Card;revision:number;controls?:boolean;onRatio?:(ratio:number)=>void}) {
  const data=usePreview(item,revision);const [failed,setFailed]=useState(false);
  useEffect(()=>setFailed(false),[data?.url]);
  if(!data||failed)return <span className="rs-preview-fallback"><Icon name={domainKind(item.media_type)==='video'?'play':'image'}/><span className="rs-mini">{item.state==='available'?'Нет предпросмотра':'Файл недоступен'}</span></span>;
  return data.media_type==='video'?<video src={data.url} aria-label={item.name} controls={controls} preload="metadata" playsInline muted={!controls} onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)onRatio?.(v.videoWidth/v.videoHeight)}} onError={()=>setFailed(true)}/>:<img src={data.url} alt={item.name} draggable={false} loading={controls?'eager':'lazy'} onLoad={e=>{const i=e.currentTarget;if(i.naturalHeight)onRatio?.(i.naturalWidth/i.naturalHeight)}} onError={()=>setFailed(true)}/>;
 }
-export function Gallery({items,selection,active,revision,cellSize,layout,onSelect,onOpen,onMenu,onMore,hasMore,loadingMore,unreadIds,onEnd}:{items:Card[];selection:Set<string>;active:string|null;revision:number;cellSize:number;layout:'tiles'|'square'|'natural';onSelect:(id:string,toggle:boolean,range:boolean)=>void;onOpen:(item:Card)=>void;onMenu:(ev:React.MouseEvent|React.KeyboardEvent,item:Card)=>void;onMore:()=>void;hasMore:boolean;loadingMore:boolean;unreadIds:Set<string>;onEnd:(extend:boolean)=>void}){
+export function Gallery({items,selection,active,revision,cellSize,layout,onSelect,onOpen,onMenu,onMore,hasMore,loadingMore,unreadIds,onEnd,onPrepareExport,onStartExport}:{items:Card[];selection:Set<string>;active:string|null;revision:number;cellSize:number;layout:'tiles'|'square'|'natural';onSelect:(id:string,toggle:boolean,range:boolean)=>void;onOpen:(item:Card)=>void;onMenu:(ev:React.MouseEvent|React.KeyboardEvent,item:Card)=>void;onMore:()=>void;hasMore:boolean;loadingMore:boolean;unreadIds:Set<string>;onEnd:(extend:boolean)=>void;onPrepareExport:(id:string)=>void;onStartExport:(id:string)=>void}){
  const ref=useRef<HTMLDivElement>(null);
  const [view,setView]=useState({width:800,height:550,top:0}),[ratios,setRatios]=useState<Map<string,number>>(new Map());
  useEffect(()=>{const n=ref.current;if(!n)return;const measure=()=>setView({...{width:n.clientWidth,height:n.clientHeight},top:n.scrollTop});const ro=new ResizeObserver(measure);ro.observe(n);measure();return()=>ro.disconnect()},[]);
@@ -42,6 +49,7 @@ export function Gallery({items,selection,active,revision,cellSize,layout,onSelec
      className={'media-card rs-positioned'+(selection.has(item.id)?' selected':'')} style={{top,left,width:colWidth,height}} onClick={e=>onSelect(item.id,e.ctrlKey||e.metaKey,e.shiftKey)} onDoubleClick={()=>onOpen(item)} onKeyDown={e=>{if(e.target===e.currentTarget)move(e,index)}} onContextMenu={e=>onMenu(e,item)}
      draggable onDragStart={e=>{e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('application/x-refshelf-card',item.id)}}>
      <div className="thumb"><Media item={item} revision={revision} onRatio={ratio=>learn(item.id,ratio)}/>{(domainKind(item.media_type)==='gif'||domainKind(item.media_type)==='video')&&<span className="format-badge">{formatKind(item.media_type)}</span>}{item.favorite&&<span className="star-mark"><Icon name="star"/></span>}</div>
+     {(selection.has(item.id)||active===item.id)&&<ExportGrip id={item.id} extra="rs-card-export-grip" onPrepare={onPrepareExport} onStart={onStartExport}/>}
      <IconButton name="more" label={'Меню файла '+item.name} extra="card-more" onClick={e=>{e.stopPropagation();onMenu(e,item)}}/>
      <div className="media-caption"><span className="media-name">{item.name}</span>{unreadIds.has(item.id)&&<span className="rs-rediscovered" title="Повторно найден">●</span>}{item.state!=='available'&&<span className="rs-mini">Недоступен</span>}{item.tags.length>0&&<span className="tag-dot" title="Есть теги"/>}</div>
     </div>)}

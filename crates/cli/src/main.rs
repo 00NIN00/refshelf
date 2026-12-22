@@ -8,6 +8,7 @@ use std::{
 
 use refshelf_core::{Error, Library};
 mod catalog;
+mod exchange;
 mod items;
 mod serve;
 use serde_json::json;
@@ -21,7 +22,7 @@ fn main() -> ExitCode {
         args.pop();
     }
     if args.len() == 1 && args[0] == "--help" && !json {
-        println!("{USAGE}\n{}", catalog::USAGE);
+        println!("{USAGE}\n{}\n{}", catalog::USAGE, exchange::CLIPBOARD_USAGE);
         return ExitCode::SUCCESS;
     }
     if let Some(group) = args.first().and_then(|arg| arg.to_str())
@@ -36,6 +37,8 @@ fn main() -> ExitCode {
         return catalog::command(group, &args[1..], json);
     }
     match args.as_slice() {
+        [group, tail @ ..] if group == "clipboard" => return exchange::standalone(tail, json),
+        [group, tail @ ..] if group == "exchange-native" => return exchange::native(tail),
         [group, path] if group == "serve" => return serve::command(Path::new(path)),
         [group, tail @ ..] if group == "update" => return items::update(tail, json),
         [group, tail @ ..] if group == "import" => return items::import(tail, json),

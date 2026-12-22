@@ -6,7 +6,12 @@ export type Card = {id:string;name:string;note:string;favorite:boolean;media_typ
 export type Page = {limit:number;cursor:unknown};
 export type Search = {items:Card[];total:number;next_page:Page|null;catalog_revision:number};
 export type Lib = {id:string;catalog_revision:number;root?:string};
-export type Pick = {handle:string;name:string;previewUrl:string|null;media_type:string|null};
+export type Pick = {handle:string;name:string;previewUrl:string|null;media_type:string|null;origin?:'file'|'virtual'|'pixels'};
+export type ExchangeFailure={id?:string;name?:string;code:string;message:string};
+export type StagedExchange={picks:Pick[];failed:ExchangeFailure[];warning?:string};
+export type CopyExchange={copied:unknown[];failed:ExchangeFailure[]};
+export type PreparedDrag={token:string|null;failed:ExchangeFailure[]};
+export type StartedDrag={started:boolean;failed:ExchangeFailure[]};
 export type Sort = 'newest'|'oldest'|'name'|'name-desc'|'size'|'type';
 export type SelectionCard=PickFields;
 type PickFields={id:string;tags:string[];collections:string[]};
@@ -18,6 +23,11 @@ type RefShelf = {
   pickLibrary(input:{mode:'open'|'new'}):Promise<Lib|null>;
   pickImportFiles():Promise<Pick[]>;
   releaseImportFiles(handles:string[]):Promise<void>;
+  stageDroppedFiles(files:File[]):Promise<StagedExchange>;
+  pasteMedia():Promise<StagedExchange>;
+  copyMedia(input:{ids:string[];mode:'files'|'active-pixels'}):Promise<CopyExchange>;
+  prepareMediaDrag(input:{ids:string[]}):Promise<PreparedDrag>;
+  startMediaDrag(input:{token:string}):Promise<StartedDrag>;
   onCatalogChanged(cb:(event:{catalog_revision:number})=>void):()=>void;
 };
 declare global { interface Window { refshelf?:RefShelf } }

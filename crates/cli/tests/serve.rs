@@ -491,3 +491,65 @@ fn import_rpc_accepts_quick_or_full_video_validation_only() {
         "invalid_params"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn exchange_leases_verified_originals_and_reports_incomplete_selection() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    let asset = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif");
+    let report = session.request(
+        "import-export",
+        "item.import",
+        json!({"sources":[{"path":asset}]}),
+    );
+    let id = report["result"]["added"][0]["id"].as_str().unwrap();
+    let missing = "unknown";
+    let mixed = session.request("mixed", "exchange.resolve", json!({"ids":[id, missing]}));
+    assert_eq!(mixed["result"]["files"], json!([]));
+    assert!(mixed["result"]["lease"].is_null());
+    assert_eq!(mixed["result"]["failed"][0]["id"], missing);
+
+    // All-invalid or incomplete selection never reaches the native clipboard.
+    let rejected = session.request(
+        "refused",
+        "clipboard.copy",
+        json!({"ids":[id,missing],"mode":"files"}),
+    );
+    assert_eq!(rejected["result"]["copied"], json!([]));
+    assert_eq!(rejected["result"]["failed"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        session.request(
+            "active-multiple",
+            "clipboard.copy",
+            json!({"ids":[id,missing],"mode":"active-pixels"}),
+        )["error"]["code"],
+        "invalid_params"
+    );
+    let drag = session.request("drag", "exchange.resolve", json!({"ids":[id]}));
+    let item = &drag["result"]["files"][0];
+    assert_eq!(item["id"], id);
+    assert_eq!(item["name"], "orbit.gif");
+    assert_eq!(item["media_type"], "gif");
+    let path = Path::new(item["path"].as_str().unwrap());
+    assert_eq!(std::fs::read(path).unwrap(), std::fs::read(asset).unwrap());
+    let writable = || std::fs::OpenOptions::new().write(true).open(path);
+    let lease = drag["result"]["lease"].as_str().unwrap();
+    assert!(writable().is_err());
+    assert_eq!(
+        session.request("another", "exchange.resolve", json!({"ids":[id]}))["error"]["code"],
+        "busy"
+    );
+    assert_eq!(
+        session.request("wrong", "exchange.release", json!({"lease":"wrong"}))["result"]["released"],
+        false
+    );
+    assert!(writable().is_err());
+    assert_eq!(
+        session.request("release", "exchange.release", json!({"lease":lease}))["result"]["released"],
+        true
+    );
+    assert!(writable().is_ok());
+}
