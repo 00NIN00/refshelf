@@ -445,7 +445,21 @@ fn concurrent_assignment_commands_keep_each_others_links() {
         threads.push(thread::spawn(move || {
             let lib = Library::open(&root).unwrap();
             barrier.wait();
-            lib.update_assignments(&["c0".into()], &patch).unwrap();
+            let mut retries = 2;
+            loop {
+                // Busy is a safe, retryable refusal under contention, not
+                // a successful update. All requested links must still land.
+                match lib.update_assignments(&["c0".into()], &patch) {
+                    Err(error) if error.code() == ErrorCode::Busy && retries > 0 => {
+                        retries -= 1;
+                        thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    result => {
+                        result.unwrap();
+                        break;
+                    }
+                }
+            }
         }));
     }
     for thread in threads {
@@ -464,7 +478,7 @@ fn concurrent_assignment_commands_keep_each_others_links() {
 
 #[test]
 fn v1_v2_migrations_keep_data_and_pre_migration_snapshot() {
-    for version in [1, 2] {
+    for version in [1, 2, 3, 4, 5] {
         let area = tempfile::tempdir().unwrap();
         let lib =
             Library::init_with_migrations(area.path(), &db::MIGRATIONS[..version - 1]).unwrap();
@@ -475,7 +489,7 @@ fn v1_v2_migrations_keep_data_and_pre_migration_snapshot() {
         }
         drop(tx);
         let opened = Library::open(area.path()).unwrap();
-        assert_eq!(opened.info().unwrap().schema_version, 3);
+        assert_eq!(opened.info().unwrap().schema_version, 6);
         assert_eq!(opened.info().unwrap().library_id, lib.id);
         assert_eq!(opened.item_info("old").unwrap().note, "keep");
         let snapshot = fs::read_dir(area.path().join("backups"))
@@ -642,6 +656,55 @@ fn changed_cursor_revision_precedes_deleted_tag_and_collection_references() {
         malformed.cursor.as_mut().unwrap().after.clear();
         assert_eq!(
             lib.search(&query, &malformed).unwrap_err().code(),
+            ErrorCode::InvalidQuery
+        );
+    }
+}
+
+#[test]
+fn unfiltered_catalog_keeps_order_and_cursor_scope() {
+    let (_area, library, _tags, _) = fixture();
+    let default = QuerySpec::default();
+    let equivalent_signed = QuerySpec {
+        text: " \u{3000} ".into(),
+        tag_logic: crate::TagLogic::Signed,
+        match_mode: MatchMode::Or,
+        ..Default::default()
+    };
+    let page = Page {
+        limit: 2,
+        ..Default::default()
+    };
+    for sort in [
+        crate::CatalogSort::Id,
+        crate::CatalogSort::Newest,
+        crate::CatalogSort::Oldest,
+        crate::CatalogSort::Name,
+        crate::CatalogSort::NameDesc,
+        crate::CatalogSort::Size,
+        crate::CatalogSort::Type,
+    ] {
+        let first = library.search_ordered(&default, &page, sort).unwrap();
+        let same = library
+            .search_ordered(&equivalent_signed, &page, sort)
+            .unwrap();
+        assert_eq!(first.total, same.total);
+        let ids = |items: &[crate::ItemInfo]| {
+            items.iter().map(|item| item.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&first.items), ids(&same.items));
+        let next = first.next_page.unwrap();
+        let next_signed = same.next_page.unwrap();
+        let more = library.search_ordered(&default, &next, sort).unwrap();
+        let signed_more = library
+            .search_ordered(&equivalent_signed, &next_signed, sort)
+            .unwrap();
+        assert_eq!(ids(&more.items), ids(&signed_more.items));
+        assert_eq!(
+            library
+                .search_ordered(&equivalent_signed, &next, sort)
+                .unwrap_err()
+                .code(),
             ErrorCode::InvalidQuery
         );
     }

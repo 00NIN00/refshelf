@@ -6,7 +6,9 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{ImportInput, ImportRequest, ImportedItem, Outcome};
+use super::{
+    ImportInput, ImportPhase, ImportRequest, ImportedItem, Outcome, Reporter, VideoValidation,
+};
 use crate::{
     Error, ErrorCode, Library, db, identity,
     library::recovery::valid_destination_name,
@@ -20,6 +22,7 @@ fn owned_duplicate(
     fingerprint: &str,
     size: u64,
     request: &ImportRequest<'_>,
+    progress: &mut Reporter<'_>,
 ) -> Result<Option<ImportedItem>, Error> {
     let candidate: Option<(String, String, String)> = connection
         .query_row(
@@ -44,8 +47,12 @@ fn owned_duplicate(
     let mut existing = identity::open(&path).map_err(|error| stale(error.to_string()))?;
     let initial = identity::stamp(&existing)?;
     if initial.size != size
-        || identity::stream(&mut existing, io::sink(), || request.check_cancel())?
-            != (fingerprint.to_owned(), size)
+        || identity::stream_with_progress(
+            &mut existing,
+            io::sink(),
+            || request.check_cancel(),
+            progress.bytes(ImportPhase::Verifying, size),
+        )? != (fingerprint.to_owned(), size)
     {
         return Err(stale("its file bytes differ".to_owned()));
     }
@@ -105,6 +112,7 @@ fn guard_external(
     candidate: &Candidate,
     expected: &(String, u64),
     request: &ImportRequest<'_>,
+    progress: &mut Reporter<'_>,
 ) -> Result<Option<File>, Error> {
     let Some(path) = candidate
         .external_path
@@ -134,7 +142,12 @@ fn guard_external(
     };
     let initial = identity::stamp(&file)?;
     if initial.size != expected.1
-        || identity::stream(&mut file, io::sink(), || request.check_cancel())? != *expected
+        || identity::stream_with_progress(
+            &mut file,
+            io::sink(),
+            || request.check_cancel(),
+            progress.bytes(ImportPhase::Verifying, expected.1),
+        )? != *expected
     {
         return Err(Error::new(
             ErrorCode::Conflict,
@@ -154,8 +167,11 @@ fn copy_to_stage(
     output: &mut impl io::Write,
     request: &ImportRequest<'_>,
     expected: &(String, u64),
+    progress: impl FnMut(u64),
 ) -> Result<(), Error> {
-    if identity::stream(source, output, || request.check_cancel())? == *expected {
+    if identity::stream_with_progress(source, output, || request.check_cancel(), progress)?
+        == *expected
+    {
         Ok(())
     } else {
         Err(Error::new(
@@ -169,6 +185,8 @@ pub(super) fn import_one(
     library: &Library,
     request: &ImportRequest<'_>,
     input: &ImportInput,
+    mode: VideoValidation,
+    progress: &mut Reporter<'_>,
 ) -> Result<ImportedItem, Error> {
     if !library.writable {
         return Err(Error::new(
@@ -199,7 +217,13 @@ pub(super) fn import_one(
         })?;
     let mut file = identity::open(&source)?;
     let initial = identity::stamp(&file)?;
-    let expected = identity::stream(&mut file, io::sink(), || request.check_cancel())?;
+    media::reject_obvious_quicktime(&mut file, initial.size)?;
+    let expected = identity::stream_with_progress(
+        &mut file,
+        io::sink(),
+        || request.check_cancel(),
+        progress.bytes(ImportPhase::Hashing, initial.size),
+    )?;
     if expected.1 != initial.size {
         return Err(Error::new(
             ErrorCode::SourceChanged,
@@ -211,9 +235,14 @@ pub(super) fn import_one(
         let _guard = operations::lock(library)?;
         operations::reconcile(library)?;
         let connection = db::read(&library.root)?;
-        if let Some(result) =
-            owned_duplicate(library, &connection, &expected.0, expected.1, request)?
-        {
+        if let Some(result) = owned_duplicate(
+            library,
+            &connection,
+            &expected.0,
+            expected.1,
+            request,
+            progress,
+        )? {
             identity::unchanged(&input.path, &file, &initial)?;
             return Ok(result);
         }
@@ -223,26 +252,46 @@ pub(super) fn import_one(
     let mut stage = tempfile::Builder::new()
         .prefix("p03-import-")
         .tempfile_in(operations::staged(library)?)?;
-    copy_to_stage(&mut file, stage.as_file_mut(), request, &expected)?;
+    copy_to_stage(
+        &mut file,
+        stage.as_file_mut(),
+        request,
+        &expected,
+        progress.bytes(ImportPhase::Copying, expected.1),
+    )?;
     stage.as_file().sync_all()?;
     let stage = stage.into_temp_path();
-    let staged_file = identity::verify(&stage, &expected.0, expected.1)?;
+    let staged_file = identity::verify_with_progress(
+        &stage,
+        &expected.0,
+        expected.1,
+        progress.bytes(ImportPhase::Verifying, expected.1),
+    )?;
     let staged_stamp = identity::stamp(&staged_file)?;
-    let validated = media::validate(&stage, request)?;
+    progress.phase(ImportPhase::Validating);
+    let validated = media::validate_with_mode(&stage, request, mode)?;
 
     let _guard = operations::lock(library)?;
     operations::reconcile(library)?;
     let connection = db::read(&library.root)?;
-    if let Some(result) = owned_duplicate(library, &connection, &expected.0, expected.1, request)? {
+    if let Some(result) = owned_duplicate(
+        library,
+        &connection,
+        &expected.0,
+        expected.1,
+        request,
+        progress,
+    )? {
         identity::unchanged(&input.path, &file, &initial)?;
         return Ok(result);
     }
     operations::require_assignments(&connection, &request.tags, &request.collections)?;
     let selected = select_card(&connection, &source, &expected.0)?;
     let _external_guard = match &selected {
-        Some(candidate) => guard_external(candidate, &expected, request)?,
+        Some(candidate) => guard_external(candidate, &expected, request, progress)?,
         None => None,
     };
+    progress.phase(ImportPhase::Saving);
     let directory: String =
         connection.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
     let existing = selected.is_some();
@@ -321,13 +370,56 @@ mod tests {
         assert_eq!(result.failed[0].code, "access_denied");
         drop(writer);
         let mut file = identity::open(&path).unwrap();
-        let error = copy_to_stage(&mut file, &mut io::sink(), &ImportRequest::default(), &base)
-            .unwrap_err();
+        let error = copy_to_stage(
+            &mut file,
+            &mut io::sink(),
+            &ImportRequest::default(),
+            &base,
+            |_| {},
+        )
+        .unwrap_err();
         assert_eq!(error.code(), ErrorCode::SourceChanged);
         assert_eq!(lib.info().unwrap().catalog_revision, 0);
         assert_eq!(fs::read_dir(lib.root.join("media")).unwrap().count(), 0);
     }
 
+    #[test]
+    fn qt_only_is_rejected_before_catalog_work_and_mixed_brand_still_deduplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::init(&dir.path().join("library")).unwrap();
+        let src = dir.path().join("synthetic.mp4");
+        let mut f = File::create(&src).unwrap();
+        f.write_all(b"\0\0\0\x14ftypqt  \0\0\0\0qt  ").unwrap();
+        f.set_len(if std::env::var_os("REFSHELF_TEST_LARGE_QT").is_some() {
+            128 * 1024 * 1024
+        } else {
+            4096
+        })
+        .unwrap();
+        drop(f);
+        let run = |tags: Vec<String>| {
+            lib.import_with_video_validation(
+                ImportRequest {
+                    sources: vec![src.clone().into()],
+                    tags,
+                    ..Default::default()
+                },
+                VideoValidation::Quick,
+            )
+        };
+        let start = std::time::Instant::now();
+        assert_eq!(run(vec![]).failed[0].code, "unsupported_media");
+        eprintln!("synthetic QT-only rejection: {:?}", start.elapsed());
+        // A definitely unsupported source must not enter the catalog/staging path.
+        assert_eq!(
+            run(vec!["no-such-tag".into()]).failed[0].code,
+            "unsupported_media"
+        );
+        assert_eq!(lib.info().unwrap().catalog_revision, 0);
+        fs::write(&src, b"\0\0\0\x14ftypqt  \0\0\0\0mp42\0\0\0\x08free").unwrap();
+        assert_eq!(run(vec![]).added.len(), 1);
+        assert_eq!(run(vec!["no-such-tag".into()]).duplicate.len(), 1);
+    }
     #[test]
     fn disk_full_keeps_source() {
         struct FullDisk;
@@ -350,6 +442,7 @@ mod tests {
             &mut FullDisk,
             &ImportRequest::default(),
             &expected,
+            |_| {},
         )
         .unwrap_err();
         assert_eq!(error.code(), ErrorCode::NoSpace);

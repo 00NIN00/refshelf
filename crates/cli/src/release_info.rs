@@ -1,0 +1,85 @@
+use refshelf_core::{API_VERSION, CATALOG_SCHEMA_VERSION, FORMAT_VERSION};
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::ExitCode};
+
+pub(super) const USAGE: &str =
+    "       refshelf --version [--json]\n       refshelf capabilities [--json]";
+
+fn version_info() -> Value {
+    json!({
+        "name":"refshelf",
+        "version":env!("CARGO_PKG_VERSION"),
+        "api_version":API_VERSION,
+        "format_version":FORMAT_VERSION,
+        "catalog_schema_version":CATALOG_SCHEMA_VERSION,
+    })
+}
+
+pub(super) fn version(machine: bool) -> ExitCode {
+    let banner = format!("refshelf {}\n", env!("CARGO_PKG_VERSION"));
+    super::items::emit(machine, version_info(), &banner, ExitCode::SUCCESS)
+}
+
+fn sibling(executable: &Path, name: &str) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    fs::symlink_metadata(executable.with_file_name(name)).is_ok_and(|metadata| {
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            metadata.file_attributes() & 0x400 == 0 // FILE_ATTRIBUTE_REPARSE_POINT
+        }
+        #[cfg(not(windows))]
+        false
+    })
+}
+
+pub(super) fn capabilities(machine: bool) -> ExitCode {
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => return super::core_failure(machine, error.into()),
+    };
+    let ffmpeg = sibling(&program, "ffmpeg.exe");
+    let heif = sibling(&program, "heif.dll");
+    let de265 = sibling(&program, "libde265.dll");
+    // All format arrays describe implemented paths, not successful decoding.
+    // The presence probe never executes a sibling binary or loads a DLL.
+    let result = json!({
+        "product":version_info(),
+        "os":std::env::consts::OS,
+        "arch":std::env::consts::ARCH,
+        "windows_media_io":cfg!(windows),
+        "codecs":{
+            "probe":"file_presence_only",
+            "windows_wic_validation_formats":["jpeg","png","webp","gif"],
+            "desktop_preview_routes":["jpeg","png","webp","gif","mp4","webm"],
+            "quick_video_header_formats":["mp4","webm"],
+            "ffmpeg":{
+                "exe_present":ffmpeg,
+                "required_for":["full_video_validation","standalone_cli_video_import","source_video_scan"],
+            },
+            "heif_import":{
+                "heif_dll_present":heif,
+                "libde265_dll_present":de265,
+                "decoder_files_present":heif && de265,
+                "desktop_preview_supported":false,
+            },
+        },
+    });
+    let text = format!(
+        "RefShelf {} on {}/{}\n\
+         Decoder probe: sibling file presence only; no decoding or playback tested.\n\
+         FFmpeg executable present for full video validation: {ffmpeg}\n\
+         HEIC/HEIF import decoder files both present: {}\n\
+         HEIC/HEIF desktop previews: not supported\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        heif && de265
+    );
+    super::items::emit(machine, result, &text, ExitCode::SUCCESS)
+}

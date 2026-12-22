@@ -1,7 +1,12 @@
+mod availability;
+mod backup;
 mod catalog;
 mod collections;
 mod db;
 mod error;
+#[cfg(windows)]
+pub mod exchange_native;
+mod export;
 #[cfg(windows)]
 mod identity;
 mod import;
@@ -9,18 +14,41 @@ mod item;
 mod library;
 #[cfg(windows)]
 mod media;
+mod notifications;
 #[cfg(windows)]
 mod operations;
 mod query;
+mod snapshot_restore;
+mod sources;
+mod sync;
 mod tags;
+mod trash;
 
-pub use catalog::{AssignmentPatch, NamedEntity};
+pub const CATALOG_SCHEMA_VERSION: i64 = db::SCHEMA_VERSION;
+
+pub use availability::CleanupResult;
+pub use backup::{BackupInfo, BackupKind};
+pub use catalog::{
+    AssignmentPatch, ItemMetadataEdit, ItemMetadataSummary, ItemNoteSummary, NamedEntity,
+};
 pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
-pub use import::{ImportFailure, ImportInput, ImportReport, ImportRequest, Imported};
+pub use export::{ExportFailure, ExportFile, ExportReport};
+pub use import::{
+    ImportFailure, ImportInput, ImportPhase, ImportProgress, ImportReport, ImportRequest, Imported,
+    VideoValidation,
+};
 pub use item::ItemInfo;
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
-pub use query::{MatchMode, Page, PageCursor, QuerySpec, SearchResult};
+pub use notifications::Notification;
+pub use query::{
+    CatalogSelection, CatalogSort, MatchMode, Page, PageCursor, PageDirection, QuerySpec,
+    SearchResult, SelectionItem, TagLogic,
+};
+pub use snapshot_restore::{RestoreIssue, RestoreReport};
+pub use sources::Source;
+pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
+pub use trash::{TrashFailure, TrashReport, TrashedItem};
 
 #[cfg(test)]
 mod tests;
@@ -28,3 +56,11 @@ mod tests;
 #[cfg(test)]
 #[path = "catalog-tests.rs"]
 mod catalog_tests;
+
+#[cfg(all(test, windows))]
+#[path = "source-regression-tests.rs"]
+mod source_regression_tests;
+
+#[cfg(test)]
+#[path = "performance-tests.rs"]
+mod performance_tests;

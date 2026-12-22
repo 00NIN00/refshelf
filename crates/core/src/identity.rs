@@ -16,8 +16,9 @@ use windows_sys::Win32::{
         BCryptFinishHash, BCryptHashData,
     },
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_READ, GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetFileInformationByHandle,
     },
 };
 
@@ -54,6 +55,21 @@ pub(crate) fn open(path: &Path) -> Result<File, Error> {
     Ok(file)
 }
 
+pub(crate) fn open_for_recycle(path: &Path) -> Result<File, Error> {
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Error::new(
+            ErrorCode::SourceUnavailable,
+            "A regular file is required",
+        ));
+    }
+    Ok(file)
+}
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Stamp {
     pub id: [u32; 3],
@@ -119,8 +135,17 @@ fn status(result: i32) -> Result<(), Error> {
 
 pub(crate) fn stream(
     file: &mut File,
+    output: impl Write,
+    check_cancel: impl Fn() -> Result<(), Error>,
+) -> Result<(String, u64), Error> {
+    stream_with_progress(file, output, check_cancel, |_| {})
+}
+
+pub(crate) fn stream_with_progress(
+    file: &mut File,
     mut output: impl Write,
     check_cancel: impl Fn() -> Result<(), Error>,
+    mut progress: impl FnMut(u64),
 ) -> Result<(String, u64), Error> {
     file.rewind()?;
     let mut handle = ptr::null_mut();
@@ -150,6 +175,7 @@ pub(crate) fn stream(
         // The entire buffer fits into CNG's length parameter.
         status(unsafe { BCryptHashData(hash.0, bytes.as_ptr(), read as u32, 0) })?;
         size += read as u64;
+        progress(size);
     }
     let mut digest = [0; 32];
     // SHA-256 writes exactly 32 bytes into the result.
@@ -162,9 +188,19 @@ pub(crate) fn stream(
 }
 
 pub(crate) fn verify(path: &Path, fingerprint: &str, size: u64) -> Result<File, Error> {
+    verify_with_progress(path, fingerprint, size, |_| {})
+}
+
+pub(crate) fn verify_with_progress(
+    path: &Path,
+    fingerprint: &str,
+    size: u64,
+    progress: impl FnMut(u64),
+) -> Result<File, Error> {
     let mut file = open(path)?;
     if file.metadata()?.len() == size
-        && stream(&mut file, io::sink(), || Ok(()))? == (fingerprint.to_owned(), size)
+        && stream_with_progress(&mut file, io::sink(), || Ok(()), progress)?
+            == (fingerprint.to_owned(), size)
     {
         Ok(file)
     } else {
@@ -184,5 +220,55 @@ pub(crate) fn folder(path: &Path) -> Result<(), Error> {
             ErrorCode::Storage,
             format!("Expected a regular directory: {}", path.display()),
         ))
+    }
+}
+
+/// Pin every directory component without sharing delete, so it cannot be
+/// replaced with a junction while a caller checks or opens a descendant.
+pub(crate) fn directories(path: &Path) -> Result<Vec<File>, Error> {
+    use std::path::{Component, PathBuf};
+    let mut current = PathBuf::new();
+    let mut guards = Vec::new();
+    for component in path.components() {
+        current.push(component.as_os_str());
+        match component {
+            Component::Prefix(_) | Component::RootDir => continue,
+            Component::Normal(_) => {}
+            _ => {
+                return Err(Error::new(
+                    ErrorCode::InvalidDestination,
+                    "Invalid directory component",
+                ));
+            }
+        }
+        let handle = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&current)?;
+        let metadata = handle.metadata()?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Error::new(
+                ErrorCode::InvalidDestination,
+                format!("Not a regular directory: {}", current.display()),
+            ));
+        }
+        guards.push(handle);
+    }
+    Ok(guards)
+}
+
+#[cfg(test)]
+mod directory_guard_tests {
+    use super::*;
+    #[test]
+    fn guarded_directory_cannot_be_renamed_during_use() {
+        let area = tempfile::tempdir().unwrap();
+        let source = area.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let guard = directories(&source).unwrap();
+        assert!(fs::rename(&source, area.path().join("replacement")).is_err());
+        drop(guard);
+        fs::rename(&source, area.path().join("replacement")).unwrap();
     }
 }

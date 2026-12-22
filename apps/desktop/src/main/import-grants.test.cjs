@@ -1,0 +1,21 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {ImportGrants}=require('./import-grants.cjs');
+test('native picks grant preview/retry only in this library session',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'refshelf-grants-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const a=path.join(dir,'a.gif'),b=path.join(dir,'b.webm'),other=path.join(dir,'other.html');
+ await fs.writeFile(a,'GIF89a');await fs.writeFile(b,Buffer.from('1a45dfa3','hex'));await fs.writeFile(other,'<html>');
+ const g=new ImportGrants();const [pa,pb,pc]=await g.pick([a,b,other]);
+ assert.match(pa.previewUrl,/^rs-media:\/\/local\//);assert.equal(pa.media_type,'gif');assert.equal(pc.previewUrl,null);
+ const req=g.begin({sources:[{handle:pa.handle},{handle:pb.handle}]});
+ assert.throws(()=>g.begin({sources:[{handle:pa.handle}]}));
+ const report=g.finish(req,{added:[{index:0,source:a,id:'a'}],promoted:[],duplicate:[],failed:[{index:1,source:b,code:'bad',message:'bad '+b}]});
+ assert.equal(report.failed[0].handle,pb.handle);assert.equal(report.failed[0].source,'b.webm');assert.ok(!report.failed[0].message.includes(dir));
+ assert.equal(g.has(pa.handle),false);assert.equal(g.has(pb.handle),true);
+ assert.throws(()=>g.begin({sources:[{handle:pa.handle}]}));
+ const retry=g.begin({sources:[{handle:pb.handle}]});assert.equal(retry.params.sources[0].path,b);g.unlock(retry);
+ const fh=await g.openPreview(pb.handle);await fh.close();
+ await fs.rename(b,b+'.old');await fs.writeFile(b,'GIF89a');await assert.rejects(()=>g.openPreview(pb.handle));
+ g.clear();assert.throws(()=>g.begin({sources:[{handle:pb.handle}]}));await assert.rejects(()=>g.openPreview(pb.handle));
+});

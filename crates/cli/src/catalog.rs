@@ -1,13 +1,18 @@
-use refshelf_core::{AssignmentPatch, Error, Library, Page, QuerySpec};
+use refshelf_core::{AssignmentPatch, Error, ItemMetadataEdit, Library, Page, QuerySpec};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::Path, process::ExitCode};
 
 pub(super) const USAGE: &str = "Catalog commands (append --json for machine output):
+  refshelf notification <list|read> <library> [id]
+  refshelf source <list|add|remove> <library> [path|id]
+  refshelf source cleanup <library> <item-ids...>
   refshelf tag <list|create|rename|delete> <library> [id] [name]
   refshelf collection <list|create|rename|delete> <library> [id] [name]
   refshelf item assign <library> <patch.json> <item-ids...>
   refshelf item edit <library> <item-id> <note|favorite> <text|true|false>
+  refshelf item metadata <library> <item-ids...>
+  refshelf item edit-many <library> <note|favorite> <text|true|false> [--expected-revision <revision>] <item-ids...>
   refshelf search <library> <query.json> [page.json]
   refshelf smart list <library>
   refshelf smart create <library> <name> <query.json>
@@ -55,7 +60,7 @@ fn run(group: &str, args: &[&str]) -> Result<Value, Failure> {
     let [action, root, rest @ ..] = args else {
         return Err(usage());
     };
-    let read = *action == "list" || *action == "search";
+    let read = matches!(*action, "list" | "search" | "metadata");
     let library = if read {
         Library::open_read_only(Path::new(root))
     } else {
@@ -63,6 +68,22 @@ fn run(group: &str, args: &[&str]) -> Result<Value, Failure> {
     }
     .map_err(core)?;
     let result = match (group, *action, rest) {
+        ("notification", "list", []) => json!(library.notifications().map_err(core)?),
+        ("notification", "read", [id]) => {
+            library.mark_notification_read(id).map_err(core)?;
+            json!({"read":id})
+        }
+        ("source", "cleanup", ids) if !ids.is_empty() => json!(
+            library
+                .cleanup_missing(&ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>())
+                .map_err(core)?
+        ),
+        ("source", "list", []) => json!(library.sources().map_err(core)?),
+        ("source", "add", [path]) => json!(library.add_source(Path::new(path)).map_err(core)?),
+        ("source", "remove", [id]) => {
+            library.remove_source(id).map_err(core)?;
+            json!({"removed":id})
+        }
         ("tag", "list", []) => json!(library.tags().map_err(core)?),
         ("tag", "create", [name]) => json!(library.create_tag(name).map_err(core)?),
         ("tag", "rename", [id, name]) => json!(library.rename_tag(id, name).map_err(core)?),
@@ -107,6 +128,36 @@ fn run(group: &str, args: &[&str]) -> Result<Value, Failure> {
                 .edit_item(id, None, Some(*value == "true"))
                 .map_err(core)?
         ),
+        ("item", "metadata", ids) if !ids.is_empty() => {
+            let ids = ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+            json!(library.summarize_item_metadata(&ids).map_err(core)?)
+        }
+        ("item", "edit-many", [field, value, rest @ ..]) => {
+            let edit = match (*field, *value) {
+                ("note", text) => ItemMetadataEdit::Note(text),
+                ("favorite", "true") => ItemMetadataEdit::Favorite(true),
+                ("favorite", "false") => ItemMetadataEdit::Favorite(false),
+                _ => return Err(usage()),
+            };
+            let (expected_revision, ids) = match rest {
+                ["--expected-revision", value, ids @ ..] => (
+                    Some(
+                        value
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|value| *value >= 0)
+                            .ok_or_else(usage)?,
+                    ),
+                    ids,
+                ),
+                _ => (None, rest),
+            };
+            if ids.is_empty() {
+                return Err(usage());
+            }
+            let ids = ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+            json!({"affected":library.edit_item_metadata(&ids,edit,expected_revision).map_err(core)?})
+        }
         ("item", "assign", [path, ids @ ..]) if !ids.is_empty() => {
             let patch: AssignmentPatch = load(path)?;
             json!({"changed_links":library.update_assignments(&ids.iter().map(|id|(*id).to_owned()).collect::<Vec<_>>(),&patch).map_err(core)?})
@@ -144,7 +195,10 @@ pub(super) fn command(group: &str, args: &[OsString], machine: bool) -> ExitCode
                         format!(
                             "{}  {}\n",
                             entity["id"].as_str().unwrap_or(""),
-                            entity["name"].as_str().unwrap_or("")
+                            entity["name"]
+                                .as_str()
+                                .or_else(|| entity["path"].as_str())
+                                .unwrap_or("")
                         )
                     })
                     .collect()

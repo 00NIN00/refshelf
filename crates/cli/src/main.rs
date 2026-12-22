@@ -7,11 +7,15 @@ use std::{
 };
 
 use refshelf_core::{Error, Library};
+mod backup;
 mod catalog;
+mod exchange;
 mod items;
+mod release_info;
+mod serve;
 use serde_json::json;
 
-const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]";
+const USAGE: &str = "Usage: refshelf serve <absolute-approved-library-path>\n       refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]\n       refshelf item trash <library> <item-ids...> [--json]";
 
 fn main() -> ExitCode {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -19,20 +23,42 @@ fn main() -> ExitCode {
     if json {
         args.pop();
     }
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
+        return release_info::version(json);
+    }
+    if args.len() == 1 && args[0] == "capabilities" {
+        return release_info::capabilities(json);
+    }
     if args.len() == 1 && args[0] == "--help" && !json {
-        println!("{USAGE}\n{}", catalog::USAGE);
+        println!(
+            "{USAGE}\n{}\n{}\n{}\n{}",
+            catalog::USAGE,
+            exchange::CLIPBOARD_USAGE,
+            backup::USAGE,
+            release_info::USAGE
+        );
         return ExitCode::SUCCESS;
     }
     if let Some(group) = args.first().and_then(|arg| arg.to_str())
-        && (matches!(group, "tag" | "collection" | "smart" | "search")
-            || (group == "item"
-                && args
-                    .get(1)
-                    .is_some_and(|action| action == "edit" || action == "assign")))
+        && (matches!(
+            group,
+            "tag" | "collection" | "smart" | "search" | "source" | "notification"
+        ) || (group == "item"
+            && args
+                .get(1)
+                .and_then(|action| action.to_str())
+                .is_some_and(|action| {
+                    matches!(action, "edit" | "assign" | "metadata" | "edit-many")
+                })))
     {
         return catalog::command(group, &args[1..], json);
     }
     match args.as_slice() {
+        [group, tail @ ..] if group == "backup" => return backup::command(tail, json),
+        [group, tail @ ..] if group == "clipboard" => return exchange::standalone(tail, json),
+        [group, tail @ ..] if group == "exchange-native" => return exchange::native(tail),
+        [group, path] if group == "serve" => return serve::command(Path::new(path)),
+        [group, tail @ ..] if group == "update" => return items::update(tail, json),
         [group, tail @ ..] if group == "import" => return items::import(tail, json),
         [group, tail @ ..] if group == "item" => return items::item(tail, json),
         _ => {}
