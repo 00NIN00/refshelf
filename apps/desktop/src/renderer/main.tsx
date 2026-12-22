@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Gallery,Icon,IconButton,Media} from './Gallery';
 import {api,call,Card,CatalogNotice,emptyQuery,formatKind,Lib,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,Tag} from './model';
+import {InspectorTags,tagKey} from './InspectorTags';
 import './RefShelf.css';
 
 type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'note'|'manager'|'collectionAdd'|'notifications';deleteEntity?:boolean;path?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];collection?:Tag;group?:'tag'|'collection'|'smart'};
@@ -19,6 +20,7 @@ function App(){
  const [query,setQuery]=useState<Query>(emptyQuery),[scope,setScope]=useState('all'),[result,setResult]=useState<Search|null>(null);
  const [revision,setRevision]=useState(0),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(false),[more,setMore]=useState(false),[busy,setBusy]=useState(false);
  const [active,setActive]=useState<string|null>(null),[selection,setSelection]=useState<Set<string>>(new Set());
+ const [inspectorTagsOpen,setInspectorTagsOpen]=useState(false);
  const [inspector,setInspector]=useState(true),[nav,setNav]=useState(false),[layout,setLayout]=useState<'tiles'|'square'|'natural'>('tiles'),[cellSize,setCellSize]=useState(174),[sort,setSort]=useState<Sort>('newest');
  const [menu,setMenu]=useState<Menu|null>(null),[modal,setModal]=useState<Modal|null>(null),[value,setValue]=useState(''),[tagQuery,setTagQuery]=useState(''),[tagSuggest,setTagSuggest]=useState(-2);
  const [draftTags,setDraftTags]=useState<string[]>([]),[draftCollection,setDraftCollection]=useState(''),[draftSelected,setDraftSelected]=useState<string[]>([]),[pickerText,setPickerText]=useState(''),[pickerItems,setPickerItems]=useState<Card[]>([]);
@@ -75,7 +77,14 @@ function App(){
  }catch(e){if(epoch===bulkEpoch.current)setError(unknownError(e))}finally{setBusy(false)}};
 
  const collection=collections.find(c=>c.id===scope),smartCollection=smart.find(c=>c.id===scope);
- const suggestions=useMemo(()=>query.text.trim()?tags.filter(t=>t.name.toLowerCase().includes(query.text.trim().toLowerCase())).slice(0,8):[],[query.text,tags]);
+ const suggestions=useMemo(()=>{
+  const term=tagKey(query.text);const all=tags.filter(t=>!term||tagKey(t.name).includes(term)).sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  const exact=all.find(t=>tagKey(t.name)===term);
+  const items:Array<Tag&{create?:boolean}>=exact?[exact,...all.filter(t=>t.id!==exact.id).slice(0,7)]:all.slice(0,8);
+  if(term&&!exact)items.push({id:'',name:query.text.trim(),create:true});
+  return items;
+ },[query.text,tags]);
+ useEffect(()=>setInspectorTagsOpen(false),[active]);
  const clearError=()=>setError('');
  const mutate=async(action:()=>Promise<unknown>,done?:string)=>{setBusy(true);clearError();try{await action();if(done)noteNotice(done);setRefresh(r=>r+1);return true}catch(e){setError(unknownError(e));return false}finally{setBusy(false)}};
  const tagById=(id:string)=>tags.find(t=>t.id===id)?.name??id;
@@ -95,6 +104,16 @@ function App(){
   if(!multi)return new Set([id]);const n=new Set(old);if(n.has(id))n.delete(id);else n.add(id);return n;
  });setActive(id);setInspector(true)};
  const assign=(ids:string[],patch:Patch)=>mutate(()=>call('item.assign',{ids,patch}));
+ const assignTag=async(ids:string[],tag:Tag,create:boolean,remove:boolean)=>{
+  if(!ids.length)return false;
+  let real=tag;
+  const ok=await mutate(async()=>{
+   if(create)real=await call<Tag>('tag.create',{name:tag.name});
+   await call('item.assign',{ids,patch:{[remove?'remove_tags':'add_tags']:[real.id]}});
+  });
+  if(ok){if(create)setTags(prev=>prev.some(t=>t.id===real.id)?prev:[...prev,real]);setBulkCards(old=>{const next=new Map(old);for(const id of ids){const card=next.get(id);if(card)next.set(id,{...card,tags:setToggle(card.tags,real.id,!remove)})}return next})}
+  return ok;
+ };
  const chooseFiles=async()=>{if(!library||!api||busy)return;try{const picks=await api.pickImportFiles();if(picks.length){launch({kind:'import',title:'Импорт медиа',files:picks});if(picks.length===1)setValue(stem(picks[0].name))}}catch(e){setError(unknownError(e))}};
  const chooseMoreFiles=async()=>{if(!api||busy)return;try{const picks=await api.pickImportFiles();if(picks.length)setModal(current=>current?.kind==='import'?{...current,files:[...(current.files??[]),...picks]}:current)}catch(e){setError(unknownError(e))}};
  const importText=inlineTag.trim();
@@ -134,22 +153,25 @@ function App(){
   if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='s'&&library){e.preventDefault();saveSmart();return}
   if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='n'&&library){e.preventDefault();addCollection();return}
   if(!editing&&e.ctrlKey&&e.key.toLowerCase()==='a'&&library){e.preventDefault();void selectAll();return}
-  if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='t'&&library){e.preventDefault();if(e.shiftKey){const t=document.getElementById('tags-filter-button');if(t)placeMenu(t.getBoundingClientRect(),'tags')}else{setInspector(true);requestAnimationFrame(()=>document.getElementById('rs-assignment-tags')?.querySelector<HTMLElement>('button')?.focus())}return}
+  if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='t'&&library){e.preventDefault();if(e.shiftKey){const t=document.getElementById('tags-filter-button');if(t)placeMenu(t.getBoundingClientRect(),'tags')}else if(activeCard){setInspector(true);setInspectorTagsOpen(true)}return}
   if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='c'&&activeCard){e.preventDefault();setInspector(true);requestAnimationFrame(()=>document.getElementById('rs-assignment-collections')?.querySelector<HTMLElement>('button')?.focus());return}
   if(!editing&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.key.toLowerCase()==='f'&&activeCard){e.preventDefault();void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}));return}
   if(!editing&&e.key==='F2'&&activeCard){e.preventDefault();renameItem(activeCard)}
   if(!editing&&e.key==='Delete'&&selected.length){e.preventDefault();trash(selected.map(c=>c.id))}
  };
+ const chooseSearchTag=async(t:Tag&{create?:boolean},state:'include'|'exclude')=>{
+  if(t.create){if(busy)return;await mutate(async()=>{const created=await call<Tag>('tag.create',{name:t.name});setTags(old=>old.some(item=>item.id===created.id)?old:[...old,created]);searchRef.current?.focus();setQuery(q=>({...q,...tagOp(q,created.id,state),text:''}));setTagSuggest(-2)});return}
+  searchRef.current?.focus();setQuery(q=>({...q,...tagOp(q,t.id,state),text:''}));setTagSuggest(-2);
+ };
  const handleSearchKeys=(e:React.KeyboardEvent<HTMLInputElement>)=>{
   if(e.nativeEvent.isComposing)return;
-  if(e.key==='ArrowDown'&&suggestions.length){e.preventDefault();setTagSuggest(i=>Math.max(0,Math.min(i+1,suggestions.length-1)))}
-  if(e.key==='ArrowUp'&&suggestions.length){e.preventDefault();setTagSuggest(i=>Math.max(0,i-1))}
-  if(e.key==='Escape')setTagSuggest(-2);
-  if(e.key==='Enter'&&query.text.trim()&&!e.ctrlKey){
-   e.preventDefault();const text=query.text.trim();const found=suggestions[tagSuggest]??tags.find(t=>t.name.toLocaleLowerCase()===text.toLocaleLowerCase());const state=e.shiftKey?'exclude':'include';
-   if(found){setTag(found.id,state);setQuery(q=>({...q,text:''}));return}
-   // A selected prefix suggestion can only be chosen after explicit arrows/click.
-   void mutate(async()=>{const t=await call<Tag>('tag.create',{name:text});setTag(t.id,state);setQuery(q=>({...q,text:''}))});
+  if(!e.shiftKey&&e.key==='ArrowDown'&&suggestions.length){e.preventDefault();setTagSuggest(i=>Math.max(0,Math.min(i+1,suggestions.length-1)));return}
+  if(!e.shiftKey&&e.key==='ArrowUp'&&suggestions.length){e.preventDefault();setTagSuggest(i=>i<0?suggestions.length-1:Math.max(0,i-1));return}
+  if(e.key==='Escape'&&tagSuggest>=-1){e.preventDefault();setTagSuggest(-2);return}
+  if(e.key==='Enter'&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+   const term=tagKey(query.text);const found=suggestions[tagSuggest]??(term?tags.find(t=>tagKey(t.name)===term):undefined);
+   if(found){e.preventDefault();void chooseSearchTag(found,e.shiftKey?'exclude':'include')}
+   else setTagSuggest(-2);
   }
  };
  const confirmModal=async()=>{if(!modal||busy)return;
@@ -199,8 +221,14 @@ function App(){
    <main className="workspace">
     <div className="page-heading"><IconButton name="menu" label="Открыть коллекции" extra="mobile-nav" onClick={()=>setNav(true)}/><h1>{title}</h1><span className="total" aria-live="polite">{countLabel(result?.total??0)}</span><span className="spacer"/>{collection&&button('Добавить файлы',openMoreCollection,'btn outline')}{button('＋ Импорт',()=>void chooseFiles(),'btn primary')}</div>
     <div className="toolbar">
-     <div className="search"><Icon name="search" small/><input ref={searchRef} aria-label="Поиск по имени, заметке и тегам" placeholder="Поиск файлов и тегов" value={query.text} onChange={e=>{setQuery(q=>({...q,text:e.target.value}));setTagSuggest(-1)}} onKeyDown={handleSearchKeys}/><span className="kbd">Ctrl K</span>{query.text&&<IconButton name="x" label="Очистить поиск" onClick={()=>{setTagSuggest(-1);setQuery(q=>({...q,text:''}))}}/>}
-      {tagSuggest>=-1&&suggestions.length>0&&<div className="tag-suggestions" role="listbox" aria-label="Подсказки тегов">{suggestions.map((t,i)=><button type="button" key={t.id} role="option" aria-selected={i===tagSuggest} className="tag-suggestion" onClick={e=>{setTag(t.id,e.shiftKey?'exclude':'include');setQuery(q=>({...q,text:''}))}}><Icon name="tag" small/>{t.name}</button>)}<div className="suggestion-help">Enter добавить · Shift+Enter исключить</div></div>}
+     <div className="search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setTagSuggest(-2)}}><Icon name="search" small/>
+      <input ref={searchRef} role="combobox" aria-label="Поиск по имени, заметке и тегам" aria-autocomplete="list" aria-expanded={tagSuggest>=-1&&suggestions.length>0} aria-controls={tagSuggest>=-1&&suggestions.length?'rs-search-tag-options':undefined} aria-activedescendant={suggestions[tagSuggest]?'rs-search-tag-option-'+tagSuggest:undefined} placeholder="Поиск файлов и тегов" value={query.text} onFocus={()=>setTagSuggest(-1)} onClick={()=>{if(tagSuggest===-2)setTagSuggest(-1)}} onChange={e=>{setQuery(q=>({...q,text:e.target.value}));setTagSuggest(-1)}} onKeyDown={handleSearchKeys}/>
+      {query.text&&<IconButton name="x" label="Очистить поиск" onClick={()=>{setQuery(q=>({...q,text:''}));searchRef.current?.focus();setTagSuggest(-1)}}/>}
+      <div className="rs-search-combine" role="group" aria-label="Логика тегов поиска">{(['AND','OR'] as const).map(mode=><button type="button" key={mode} aria-pressed={query.match===mode} title={mode==='AND'?'Все включённые теги':'Хотя бы один включённый тег'} onClick={()=>{setQuery(q=>({...q,match:mode}));setTagSuggest(-2)}}>{mode}</button>)}</div>
+      {tagSuggest>=-1&&suggestions.length>0&&<div className="tag-suggestions"><div id="rs-search-tag-options" role="listbox" aria-label="Подсказки тегов">{suggestions.map((t,i)=><div className="rs-search-suggestion-row" role="presentation" key={t.id||'new'}>
+       <button type="button" id={'rs-search-tag-option-'+i} role="option" aria-selected={i===tagSuggest} aria-label={t.create?'Создать тег '+t.name:'Включить тег '+t.name} className={'tag-suggestion'+(t.create?' suggestion-create':'')} onClick={e=>void chooseSearchTag(t,e.shiftKey?'exclude':'include')}><Icon name="plus" small/><span className="suggestion-name">{t.create?'Создать «'+t.name+'»':t.name}</span>{query.include.includes(t.id)&&<Icon name="check" small/>}</button>
+
+      </div>)}</div><div className="suggestion-help">Enter включает · Shift+Enter или Shift+щелчок исключает</div></div>}
      </div>
      <button id="tags-filter-button" className={'btn'+(query.include.length+query.exclude.length?' active':'')} onClick={e=>showMenu(e,'tags')} aria-expanded={menu?.kind==='tags'}><Icon name="tag" small/>Теги{query.include.length+query.exclude.length>0?' '+(query.include.length+query.exclude.length):''}</button>
      <button className={'btn'+(filterActive?' active':'')} onClick={e=>showMenu(e,'filters')} aria-expanded={menu?.kind==='filters'}><Icon name="filter" small/>Фильтры</button>
@@ -211,8 +239,8 @@ function App(){
     </div>
     {(query.text||query.include.length||query.exclude.length||filterActive||smartCollection)&&<div className="filter-chips">
      {query.text&&<span className="chip">{query.text}<button type="button" aria-label="Убрать текст поиска" onClick={()=>setQuery(q=>({...q,text:''}))}><Icon name="x" small/></button></span>}
-     {query.include.map((id,i)=><React.Fragment key={id}>{i>0&&<span className="filter-join">{query.match}</span>}<span className="chip">{tagById(id)}<button type="button" aria-label={'Убрать '+tagById(id)} onClick={()=>setTag(id,'none')}><Icon name="x" small/></button></span></React.Fragment>)}
-     {query.exclude.map(id=><span className="chip exclude" key={id}>NOT {tagById(id)}<button type="button" aria-label={'Убрать исключение '+tagById(id)} onClick={()=>setTag(id,'none')}><Icon name="x" small/></button></span>)}
+     {query.include.map((id,i)=><React.Fragment key={id}>{i>0&&<span className="filter-join">{query.match}</span>}<span className="chip"><button type="button" className="rs-tag-chip-mode rs-tag-chip-label" title="Shift+щелчок исключает тег" onClick={e=>setTag(id,e.shiftKey?'exclude':'include')}>{tagById(id)}</button><button type="button" aria-label={'Убрать '+tagById(id)} onClick={()=>setTag(id,'none')}><Icon name="x" small/></button></span></React.Fragment>)}
+     {query.exclude.map(id=><span className="chip exclude" key={id}><button type="button" className="rs-tag-chip-mode rs-tag-chip-label" title="Щелчок включает тег" onClick={e=>setTag(id,e.shiftKey?'exclude':'include')}>NOT {tagById(id)}</button><button type="button" aria-label={'Убрать исключение '+tagById(id)} onClick={()=>setTag(id,'none')}><Icon name="x" small/></button></span>)}
      {query.types.map(t=><span key={t} className="chip">{formatKind(t)}<button type="button" aria-label="Убрать фильтр типа" onClick={()=>setQuery(q=>({...q,types:setToggle(q.types,t,false)}))}><Icon name="x" small/></button></span>)}
      {query.favorite&&<span className="chip">Избранное<button type="button" aria-label="Убрать фильтр избранного" onClick={()=>setQuery(q=>({...q,favorite:false}))}><Icon name="x" small/></button></span>}
      {query.untagged&&<span className="chip">Без тегов<button type="button" aria-label="Убрать фильтр без тегов" onClick={()=>setQuery(q=>({...q,untagged:false}))}><Icon name="x" small/></button></span>}
@@ -228,10 +256,12 @@ function App(){
      <div className="inspector-body"><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>
       <div className="file-extension">{formatKind(activeCard.media_type)} {size(activeCard.byte_size)} {activeCard.state!=='available'?' · Файл недоступен':''}</div>
       {selected.length>1&&<p className="rs-selection" role="status">Выбрано: {selected.length}</p>}
-      {(['tags','collections'] as const).map(field=>{const list=field==='tags'?tags:collections;const target=selected.length?selected:[activeCard];return <section className="inspector-section" id={'rs-assignment-'+field} key={field}>
-       <h3 className="section-title">{field==='tags'?'Теги':'Коллекции'}<span className="spacer"/><IconButton name="plus" label={field==='tags'?'Создать тег':'Создать коллекцию'} onClick={field==='tags'?addTag:addCollection}/></h3>
-       <div className="tag-wrap">{list.length?list.map(t=>{const count=target.filter(i=>i[field].includes(t.id)).length;const all=count===target.length;return <button key={t.id} type="button" className={'tag-pill'+(all?' active':'')} role="checkbox" aria-checked={count>0&&!all?'mixed':all} onClick={()=>void assign(activeIds,{[all?'remove_'+field:'add_'+field]:[t.id]})}>{count>0&&!all?'± ':all?'✓ ':''}{t.name}</button>}):<span className="rs-mini">Пока нет</span>}</div>
-      </section>})}
+      <InspectorTags tags={tags} targets={selected.length?selected:[activeCard]} open={inspectorTagsOpen} onOpen={setInspectorTagsOpen}
+       onAdd={async t=>assignTag(activeIds,t,t.create===true,false)} onRemove={async t=>assignTag(activeIds,t,false,true)}/>
+      <section className="inspector-section" id="rs-assignment-collections">
+       <h3 className="section-title">Коллекции<span className="spacer"/><IconButton name="plus" label="Создать коллекцию" onClick={addCollection}/></h3>
+       <div className="tag-wrap">{collections.length?collections.map(t=>{const target=selected.length?selected:[activeCard];const count=target.filter(i=>i.collections.includes(t.id)).length;const all=count===target.length;return <button key={t.id} type="button" className={'tag-pill'+(all?' active':'')} role="checkbox" aria-checked={count>0&&!all?'mixed':all} onClick={()=>void assign(activeIds,{[all?'remove_collections':'add_collections']:[t.id]})}>{count>0&&!all?'± ':all?'✓ ':''}{t.name}</button>}):<span className="rs-mini">Пока нет</span>}</div>
+      </section>
       <section className="inspector-section"><h3 className="section-title">Заметка<span className="spacer"/><IconButton name="edit" label="Редактировать заметку" onClick={()=>editNote(activeCard)}/></h3><div className="rs-note">{activeCard.note||'Нет заметки'}</div></section>
      </div>
     </>}
