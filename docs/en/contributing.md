@@ -34,3 +34,7 @@ The explicit Electron install downloads the pinned runtime. The development app 
 Use synthetic media or [licensed samples](licenses.md). Do not commit personal media or databases, caches, binaries, or large generated fixtures. For a new third-party sample, record its author, source, and license in [the asset credits](../../work/credits.json) and [the notices](../../THIRD_PARTY_NOTICES.md).
 
 The project uses the [MIT license](../../LICENSE), with separate terms for third-party materials. There is no separate contributor license agreement. For repository-specific engineering constraints, see the [checkout rules](../../AGENTS.md).
+
+## Documentation changes
+
+When changing a user-facing guide, update both its English and Russian pages in the same pull request. Keep their structure, commands, technical facts and internal links equivalent; use the language switch at the top. Do not mix languages inside headings. Keep original license texts, historical records and the executable skill as single canonical sources.
