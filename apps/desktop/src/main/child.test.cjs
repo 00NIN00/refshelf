@@ -114,9 +114,13 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
   __dirname,Buffer,URL,Response,process,setTimeout,clearTimeout,clearInterval,setInterval:()=>({unref(){}})});
  await new Promise(resolve=>setImmediate(resolve));
  const ipc=(channel,...args)=>handlers.get(channel)({sender:win.webContents,senderFrame:win.webContents.mainFrame,reply:(...data)=>replies.push(data)},...args);
+ const fresh=await ipc('rs:restore-library');
+ assert.equal(fresh.ok,true);assert.equal(fresh.value,null);assert.equal(chooser.length,0);
  const open=await ipc('rs:library',{mode:'open'});
  assert.equal(open.ok,true);assert.equal(open.value.id,'library-one');assert.equal(connections.length,1);
  const [pick]=await ipc('rs:imports');
+ assert.equal((await ipc('rs:leave-library')).error.code,'busy','staged import must not be discarded');
+ assert.equal(connections[0].closed,false);assert.equal(chooser.length,2);
  const prev=await ipc('rs:request','item.preview',{id:'fixture'});
  assert.equal(prev.ok,true);
  const oldDrag=await ipc('rs:prepare-media-drag',{ids:['fixture']});assert.ok(oldDrag.token);
@@ -198,4 +202,87 @@ test('portable main rejects incomplete resources and never shows raw startup err
  await fs.writeFile(path.join(resources,'refshelf.exe'),'disposable placeholder');
  const failed=await checkedExit(launch(true));
  assert.equal(failed.windows,1);assert.equal(failed.display.title,'RefShelf');assert.ok(!failed.display.message.includes('must-not-expose'));
+});
+
+test('last-library profile restores once, checks identity, and returns to a safe chooser',async t=>{
+ const s=await session(t),profile=path.join(s.dir,'profile'),first=path.join(s.dir,'First library'),second=path.join(s.dir,'Second library');
+ await fs.mkdir(first);await fs.mkdir(second);
+ const identities=new Map([[first,'library-one'],[second,'library-two']]);
+ const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
+ const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
+ const source=await fs.readFile(mainPath,'utf8'),child=requireMain('./child.cjs');
+ const initializations=[];
+ async function launch(picks=[]){
+  const handlers=new Map(),connections=[],choices=[];
+  let win;
+  const app=Object.assign(new EventEmitter(),{isPackaged:false,setAppUserModelId(){},commandLine:{hasSwitch:()=>true},getPath:key=>{assert.equal(key,'userData');return profile;},
+   whenReady:()=>Promise.resolve(),quit(){}});
+  class BrowserWindow extends EventEmitter{
+   constructor(){super();win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
+    mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},send(){},
+   });}
+   removeMenu(){} isDestroyed(){return this.gone;} loadURL(){}
+  }
+  class FixtureCore{
+   constructor(_exe,folder){this.folder=folder;this.closed=false;this.pending=new Map();connections.push(this);}
+   async request(method){
+    if(this.closed)throw new child.CoreError('core_disconnected','synthetic close');
+    if(method==='protocol.info')return {version:1};
+    const library_id=identities.get(this.folder);
+    if(!library_id)throw new child.CoreError('library_not_found','private folder path '+this.folder);
+    if(method==='library.info')return {library_id,catalog_revision:1};
+    return {path:path.join(this.folder,'sample.png'),media_type:'image'};
+   }
+   stop(){this.closed=true;}
+  }
+  const electron={app,BrowserWindow,dialog:{showOpenDialog:async(_w,opt)=>{
+   choices.push(opt.properties);assert.ok(picks.length,'unexpected picker');
+   const chosen=picks.shift();return chosen?{canceled:false,filePaths:[chosen]}:{canceled:true,filePaths:[]};
+  }},protocol:{registerSchemesAsPrivileged(){},handle(){}},ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn),on(){}},
+   session:{defaultSession:{setPermissionRequestHandler(){},setPermissionCheckHandler(){},on(){}}}};
+  const nativeExec={execFile:(_exe,args,_opts,cb)=>{
+   initializations.push(args);assert.equal(args[0],'library');assert.equal(args[1],'init');
+   identities.set(args[2],'library-created');cb(null,'{}','');
+  }};
+  vm.runInNewContext(source,{require:(id)=>id==='electron'?electron:id==='node:child_process'?nativeExec:id==='./child.cjs'?{...child,Core:FixtureCore}:requireMain(id),
+   __dirname,Buffer,URL,Response,process,setTimeout,clearTimeout,clearInterval,setInterval:()=>({unref(){}})});
+  await new Promise(resolve=>setImmediate(resolve));
+  return {connections,choices,close(){win.gone=true;win.emit('closed');},ipc:(channel,...args)=>handlers.get(channel)({sender:win.webContents,senderFrame:win.webContents.mainFrame},...args)};
+ }
+ const firstApp=await launch([first]);
+ assert.equal((await firstApp.ipc('rs:restore-library',{path:second})).ok,false);
+ assert.equal((await firstApp.ipc('rs:restore-library')).value,null);
+ assert.equal(firstApp.choices.length,0);
+ assert.equal((await firstApp.ipc('rs:library',{mode:'open'})).value.id,'library-one');
+ firstApp.close();
+
+ const restarted=await launch([null,second]);
+ assert.equal((await restarted.ipc('rs:restore-library')).value.id,'library-one');
+ assert.equal(restarted.choices.length,0);
+ const before=restarted.connections[0];
+ assert.equal((await restarted.ipc('rs:leave-library')).value.canReturn,true);
+ assert.equal(before.closed,true);assert.equal(restarted.choices.length,0);
+ assert.equal((await restarted.ipc('rs:restore-library')).value,null,'automatic restore cannot rerun after explicit leave');
+ assert.equal((await restarted.ipc('rs:library',{mode:'open'})).value,null);
+ assert.equal((await restarted.ipc('rs:library',{mode:'reopen'})).value.id,'library-one');
+ assert.equal(restarted.choices.length,1);
+ assert.equal((await restarted.ipc('rs:leave-library')).ok,true);
+ assert.equal((await restarted.ipc('rs:library',{mode:'new'})).value.id,'library-created');
+ assert.deepEqual(initializations.map(a=>[...a]),[['library','init',second,'--json']]);
+ restarted.close();
+
+ identities.delete(second);
+ const missing=await launch();
+ assert.equal((await missing.ipc('rs:restore-library')).value,null);
+ assert.equal(missing.connections[0].closed,true);assert.equal(missing.choices.length,0);
+ missing.close();
+
+ identities.set(second,'replacement');
+ const replaced=await launch([second]);
+ assert.equal((await replaced.ipc('rs:restore-library')).value,null);
+ assert.equal(replaced.connections[0].closed,true);assert.equal(replaced.choices.length,0);
+ assert.equal((await replaced.ipc('rs:library',{mode:'open'})).value.id,'replacement','explicit picker may approve new library identity');
+ assert.equal(replaced.choices.length,1);
+ assert.equal(initializations.length,1,'restore never auto-creates or writes to library');
+ replaced.close();
 });

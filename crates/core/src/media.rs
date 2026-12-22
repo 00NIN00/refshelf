@@ -163,6 +163,40 @@ fn is_webm(header: &[u8]) -> Option<(bool, usize)> {
     webm.map(|recognized| (recognized, 4 + width + size))
 }
 
+const QUICKTIME_UNSUPPORTED: &str = "QuickTime (MOV) is not supported. Export the video as MP4; changing the file extension is not enough.";
+
+// Reject only an unambiguous qt-only ftyp. Mixed, incomplete, oversized, or
+// unfamiliar signatures take the original staged-validation path. The source
+// handle is pinned by import_one; its subsequent fingerprint pass rewinds it.
+pub(crate) fn reject_obvious_quicktime(file: &mut File, length: u64) -> Result<(), Error> {
+    if length < 16 {
+        return Ok(());
+    }
+    let mut prefix = [0; 16];
+    file.read_exact(&mut prefix)?;
+    if &prefix[4..12] != b"ftypqt  " {
+        return Ok(());
+    }
+    let size = u32::from_be_bytes(prefix[..4].try_into().unwrap()) as usize;
+    if !(16..=8192).contains(&size) || !size.is_multiple_of(4) || size as u64 > length {
+        return Ok(());
+    }
+    let mut compatible = vec![0; size - 16];
+    file.read_exact(&mut compatible)?;
+    if compatible
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|brand| brand == b"qt  ")
+    {
+        return Err(Error::new(
+            ErrorCode::UnsupportedMedia,
+            QUICKTIME_UNSUPPORTED,
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media, Error> {
     validate_with_mode(path, request, VideoValidation::Full)
 }
@@ -266,6 +300,12 @@ pub(crate) fn validate_with_mode(
                 return Err(invalid("MP4 has no complete following box header"));
             }
             return video(path, "mp4", request, mode);
+        }
+        if brands().any(|brand| brand == b"qt  ") {
+            return Err(Error::new(
+                ErrorCode::UnsupportedMedia,
+                QUICKTIME_UNSUPPORTED,
+            ));
         }
         return Err(Error::new(
             ErrorCode::UnsupportedMedia,
@@ -408,6 +448,68 @@ mod signature_video_tests {
             );
             assert!(
                 matches!(validate(&path,&request), Err(e) if e.code() == ErrorCode::DecoderUnavailable)
+            );
+        }
+    }
+
+    #[test]
+    fn distinguishes_quicktime_only_from_compatible_mp4_and_image_brands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("named.mp4");
+        let request = ImportRequest {
+            ffmpeg: Some(dir.path().join("missing.exe")),
+            heif_directory: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        std::fs::write(
+            &path,
+            b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  \x00\x00\x00\x09mdat\x00",
+        )
+        .unwrap();
+        for mode in [VideoValidation::Quick, VideoValidation::Full] {
+            let error = validate_with_mode(&path, &request, mode).err().unwrap();
+            assert_eq!(error.code(), ErrorCode::UnsupportedMedia);
+            assert_eq!(error.to_string(), QUICKTIME_UNSUPPORTED);
+        }
+
+        // Compatibility with a supported MP4 brand is enough, even when
+        // the major brand names a different profile.
+        for bytes in [
+            &b"\x00\x00\x00\x14ftypzzzz\x00\x00\x00\x00mp42\x00\x00\x00\x09mdat\x00"[..],
+            &b"\x00\x00\x00\x18ftypqt  \x00\x00\x00\x00qt  mp42\x00\x00\x00\x09mdat\x00"[..],
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                validate_with_mode(&path, &request, VideoValidation::Quick)
+                    .map(|media| media.kind)
+                    .unwrap(),
+                "mp4"
+            );
+            assert!(
+                matches!(validate(&path, &request), Err(e) if e.code() == ErrorCode::DecoderUnavailable)
+            );
+        }
+
+        // An MP4-compatible code cannot override a still-image brand, and
+        // brand-like bytes in the minor-version slot aren't a brand.
+        for (bytes, code) in [
+            (
+                &b"\x00\x00\x00\x14ftypavif\x00\x00\x00\x00mp42\x00\x00\x00\x09mdat\x00"[..],
+                ErrorCode::UnsupportedMedia,
+            ),
+            (
+                &b"\x00\x00\x00\x14ftypheic\x00\x00\x00\x00mp42\x00\x00\x00\x09mdat\x00"[..],
+                ErrorCode::DecoderUnavailable,
+            ),
+            (
+                &b"\x00\x00\x00\x14ftypzzzzmp42xxxx\x00\x00\x00\x09mdat\x00"[..],
+                ErrorCode::UnsupportedMedia,
+            ),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(
+                matches!(validate_with_mode(&path, &request, VideoValidation::Quick), Err(e) if e.code() == code),
+                "{bytes:?}"
             );
         }
     }

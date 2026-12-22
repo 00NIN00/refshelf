@@ -5,6 +5,7 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {record}=require('./policy.cjs');
+const {safeOriginalPath}=require('./open-original.cjs');
 const MAX_FILE=512*1024*1024, MAX_STAGE=1024*1024*1024, MAX_CHUNK=1024*1024;
 const supported=/\.(?:jpe?g|jfif|png|gif|webp|hei[cf]|mp4|webm)$/iu;
 function safeName(name) {
@@ -41,7 +42,7 @@ async function cleanDir(dir){
  await fs.rmdir(dir).catch(()=>{});
 }
 class Exchange {
- constructor(exe,files,active,invoke=native,makeIcon=()=>null){this.exe=exe;this.files=files;this.active=active;this.invoke=invoke;this.makeIcon=makeIcon;this.operations=new Set();this.blobs=new Map();this.bytes=0;this.prepared=null;this.dragging=false;this.sequence=0;}
+ constructor(exe,files,active,invoke=native,makeIcon=()=>null){this.exe=exe;this.files=files;this.active=active;this.invoke=invoke;this.makeIcon=makeIcon;this.operations=new Set();this.blobs=new Map();this.bytes=0;this.prepared=null;this.dragging=false;this.sequence=0;this.preparations=new Set();this.openingOriginal=false;}
  async runNative(mode,params) {
   const operation=new AbortController();this.operations.add(operation);
   try{return await this.invoke(this.exe,mode,params,operation.signal);}
@@ -140,8 +141,40 @@ class Exchange {
   await Promise.all([...this.blobs.keys()].map(token=>this.abort(token)));
   await this.release(p);
  }
+
+ async withOriginal(client,id,actionFn){
+  if(typeof id!=='string'||!id||id.length>128||id.includes('\0')||typeof actionFn!=='function')throw Error('Invalid selection');
+  if(this.dragging||this.openingOriginal)throw Error('Original operation busy');
+  if(!client||client!==this.active())throw Error('Library changed');
+  const generation=++this.sequence,previous=this.prepared;
+  this.prepared=null;this.openingOriginal=true;
+  const assertCurrent=()=>{
+   if(generation!==this.sequence||client!==this.active())throw Error('Library changed');
+  };
+  let held;
+  try{
+   await this.release(previous);
+   // The core can hold only one lease. Let any canceled preparation finish releasing it.
+   await Promise.allSettled([...this.preparations]);
+   assertCurrent();
+   const result=await client.request('exchange.resolve',{ids:[id]});
+   if(typeof result?.lease==='string'&&result.lease)held={client,lease:result.lease};
+   assertCurrent();
+   const row=Array.isArray(result?.files)&&result.files.length===1?result.files[0]:null;
+   const original=row?.id===id?safeOriginalPath(row.path):null;
+   if(!held||!original||!Array.isArray(result.failed)||result.failed.length)throw Error('Original file is unavailable');
+   return await actionFn(original,assertCurrent);
+  }finally{
+   try{await this.release(held);}finally{this.openingOriginal=false;}
+  }
+ }
  async prepare(client,input){
-  if(this.dragging)return {token:null,failed:[],busy:true};
+  if(this.dragging||this.openingOriginal)return {token:null,failed:[],busy:true};
+  const pending=this.prepareDrag(client,input);
+  this.preparations.add(pending);
+  try{return await pending;}finally{this.preparations.delete(pending);}
+ }
+ async prepareDrag(client,input){
   const ids=idsOf(input),generation=++this.sequence,previous=this.prepared;this.prepared=null;
   await this.release(previous);
   const result=await client.request('exchange.resolve',{ids});

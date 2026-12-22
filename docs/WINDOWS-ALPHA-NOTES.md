@@ -45,7 +45,7 @@ The ZIP was extracted into a path containing Unicode and spaces. On the Windows 
 
 The original archive above was not accepted and must not be published.
 
-## Replacement candidate — awaiting G6
+## Second private candidate — superseded after manual review
 
 | Artifact / evidence | Verified value |
 | --- | --- |
@@ -58,7 +58,7 @@ The original archive above was not accepted and must not be published.
 | Window icon SHA-256 | `D2226A695D4CDE7510AA355D035AE235FCED0F8096721835F0A0FDF2E3C83DC0` |
 | Windows executable identity | ProductName, FileDescription, InternalName = RefShelf; OriginalFilename = RefShelf.exe; ProductVersion = 0.1.0-alpha.1; unsigned |
 
-The exact extracted package passed CLI checks and three real Windows desktop regression flows in a disposable profile/library. Favorite on/off preserved the selected card, scroll offset and decoded grid/inspector images; Cancel left tag and saved collections unchanged, explicit dependency confirmation removed only the tag and matching predicates in one revision, all 110 source files and 110 owned copies retained their hashes; jumping from a report with one duplicate and one failure to a card and back preserved the report and retry action. The extracted PE identity and icon were verified; actual Task Manager/taskbar appearance, clean retail Windows and download-time SmartScreen remain unverified. The new archive was privately provided to the owner for manual acceptance. No G6 approval or public release/tag yet.
+The exact extracted package passed CLI checks and three real Windows desktop regression flows in a disposable profile/library. Favorite on/off preserved the selected card, scroll offset and decoded grid/inspector images; Cancel left tag and saved collections unchanged, explicit dependency confirmation removed only the tag and matching predicates in one revision, all 110 source files and 110 owned copies retained their hashes; jumping from a report with one duplicate and one failure to a card and back preserved the report and retry action. The extracted PE identity and icon were verified; actual Task Manager/taskbar appearance, clean retail Windows and download-time SmartScreen remain unverified. The archive was privately provided to the owner; additional feedback (D-25–D-29) supersedes it. Do not publish this archive. No G6 approval or public release/tag yet.
 
 
 [Build and publication gates](RELEASES.md) · [Safe usage and recovery](QUICKSTART.md) · [Security reports](../SECURITY.md).

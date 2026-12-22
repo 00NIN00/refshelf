@@ -200,6 +200,7 @@ pub(super) fn import_one(
         })?;
     let mut file = identity::open(&source)?;
     let initial = identity::stamp(&file)?;
+    media::reject_obvious_quicktime(&mut file, initial.size)?;
     let expected = identity::stream(&mut file, io::sink(), || request.check_cancel())?;
     if expected.1 != initial.size {
         return Err(Error::new(
@@ -329,6 +330,43 @@ mod tests {
         assert_eq!(fs::read_dir(lib.root.join("media")).unwrap().count(), 0);
     }
 
+    #[test]
+    fn qt_only_is_rejected_before_catalog_work_and_mixed_brand_still_deduplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::init(&dir.path().join("library")).unwrap();
+        let src = dir.path().join("synthetic.mp4");
+        let mut f = File::create(&src).unwrap();
+        f.write_all(b"\0\0\0\x14ftypqt  \0\0\0\0qt  ").unwrap();
+        f.set_len(if std::env::var_os("REFSHELF_TEST_LARGE_QT").is_some() {
+            128 * 1024 * 1024
+        } else {
+            4096
+        })
+        .unwrap();
+        drop(f);
+        let run = |tags: Vec<String>| {
+            lib.import_with_video_validation(
+                ImportRequest {
+                    sources: vec![src.clone().into()],
+                    tags,
+                    ..Default::default()
+                },
+                VideoValidation::Quick,
+            )
+        };
+        let start = std::time::Instant::now();
+        assert_eq!(run(vec![]).failed[0].code, "unsupported_media");
+        eprintln!("synthetic QT-only rejection: {:?}", start.elapsed());
+        // A definitely unsupported source must not enter the catalog/staging path.
+        assert_eq!(
+            run(vec!["no-such-tag".into()]).failed[0].code,
+            "unsupported_media"
+        );
+        assert_eq!(lib.info().unwrap().catalog_revision, 0);
+        fs::write(&src, b"\0\0\0\x14ftypqt  \0\0\0\0mp42\0\0\0\x08free").unwrap();
+        assert_eq!(run(vec![]).added.len(), 1);
+        assert_eq!(run(vec!["no-such-tag".into()]).duplicate.len(), 1);
+    }
     #[test]
     fn disk_full_keeps_source() {
         struct FullDisk;

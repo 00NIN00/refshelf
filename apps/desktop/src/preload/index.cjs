@@ -1,16 +1,17 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
-let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken,ctrlHeld=false;
+let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken,originalPermit,ctrlHeld=false;
 const dragResults=new Map(),connectionListeners=new Set();
-let connectionEpoch=0,connectionLoss=null;
+let connectionEpoch=0,connectionLoss=null,closedGeneration=0;
 function resetConnectionState(problem){
  connectionEpoch++;
- pendingDrop=undefined;pasteUntil=0;copyUntil=0;dragPermit=undefined;preparedToken=undefined;ctrlHeld=false;
+ pendingDrop=undefined;pasteUntil=0;copyUntil=0;dragPermit=undefined;preparedToken=undefined;originalPermit=undefined;ctrlHeld=false;
  for(const pending of dragResults.values())pending({started:false,failed:[problem]});
  dragResults.clear();
 }
 ipcRenderer.on('rs:connection-lost',(_event,data)=>{
  const {code,message,generation}=data;
+ if(generation<=closedGeneration)return;
  const problem={code,message};
  connectionLoss={problem,generation};resetConnectionState(problem);
  for(const listener of connectionListeners)listener(problem);
@@ -22,14 +23,35 @@ async function outcome(channel,...args){
  if(result?.ok===false)throw bridgeError(result.error);
  throw Error('core_protocol: Invalid response from the RefShelf desktop bridge.');
 }
-async function pickLibrary(options){
- const info=await outcome('rs:library',options);if(!info)return null;
+async function openLibrary(channel,...args){
+ const info=await outcome(channel,...args);if(!info)return null;
  // A child can stop between a successful handshake and delivery of its reply.
  if(connectionLoss&&connectionLoss.generation>=info.connection_generation)throw bridgeError(connectionLoss.problem);
+ if(info.connection_generation<=closedGeneration)throw Error('core_disconnected: Библиотека уже закрыта.');
  connectionLoss=null;resetConnectionState({code:'library_changed',message:'Библиотека изменена.'});
  return info;
 }
+async function leaveLibrary(){
+ const result=await outcome('rs:leave-library');
+ closedGeneration=Math.max(closedGeneration,result.connection_generation);
+ if(connectionLoss?.generation<=closedGeneration)connectionLoss=null;
+ resetConnectionState({code:'library_changed',message:'Библиотека закрыта.'});
+ return {canReturn:result.canReturn};
+}
 const clock=()=>performance.now();
+const originalActions=new Set(['reveal','default','custom']);
+window.addEventListener('click',ev=>{
+ if(!ev.isTrusted)return;
+ originalPermit=undefined;
+ const button=ev.composedPath?.().find(node=>node?.getAttribute?.('data-rs-open-original'));
+ const action=button?.getAttribute('data-rs-open-original'),id=button?.getAttribute('data-rs-open-id');
+ if(originalActions.has(action)&&typeof id==='string'&&id&&id.length<=128)originalPermit={action,id,until:clock()+1000};
+},true);
+async function openOriginal(params){
+ const permit=originalPermit;originalPermit=undefined;
+ if(!permit||clock()>permit.until||!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>k!=='id'&&k!=='action')||permit.id!==params.id||permit.action!==params.action)throw Error('Open original requires a matching menu gesture');
+ return outcome('rs:open-original',{id:permit.id,action:permit.action});
+}
 window.addEventListener('drop',ev=>{
  if(ev.isTrusted)pendingDrop={files:Array.from(ev.dataTransfer?.files??[]),until:clock()+1000};
 },true);
@@ -92,7 +114,10 @@ async function stageDroppedFiles(){
 }
 contextBridge.exposeInMainWorld('refshelf',Object.freeze({
  request:(method,params={})=>outcome('rs:request',method,params),
- pickLibrary,
+ pickLibrary:(options)=>openLibrary('rs:library',options),
+ restoreLastLibrary:()=>openLibrary('rs:restore-library'),
+ leaveLibrary,
+ openOriginal,
  pickImportFiles:()=>ipcRenderer.invoke('rs:imports'),
  releaseImportFiles:(handles)=>ipcRenderer.invoke('rs:release-imports',handles),
  stageDroppedFiles,

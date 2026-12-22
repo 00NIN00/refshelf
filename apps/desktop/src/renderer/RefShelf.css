@@ -26,3 +26,14 @@
 .rs-form .rs-video-validation{margin-top:14px;cursor:pointer}.rs-form .rs-video-validation input{display:inline-block;width:auto;margin-right:4px;vertical-align:middle}.rs-video-validation .rs-mini{display:block;margin-left:20px;margin-top:3px}
 .media-card[data-rs-export-card]{cursor:grab}.media-card[data-rs-export-card]:active{cursor:grabbing}.rs-external-drag{pointer-events:none}.rs-import-drag-ready{outline:2px solid var(--accent);outline-offset:-2px}.rs-exchange-notes{color:var(--muted);max-height:90px;overflow:auto;margin:8px 0;font-size:12px}.rs-exchange-notes p{margin:3px 0!important}
 .rs-favorite-button[aria-pressed="true"]{color:#f0db9a}.rs-favorite-button[aria-pressed="true"] .icon{fill:currentColor}
+
+/* Keep the preview inside the inspector's padding at every panel/scrollbar width. */
+.inspector .rs-preview-button{display:grid;place-items:center;grid-template: minmax(0,1fr) / minmax(0,1fr);width:calc(100% - 36px);max-width:calc(100% - 36px);padding:0;min-width:0}
+.inspector .rs-preview-button img,.inspector .rs-preview-button video{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;object-position:center}
+.inspector{overflow-x:hidden}.inspector-body,.inspector-section{min-width:0}.inspector .rs-assigned-tag>span{min-width:0;overflow-wrap:anywhere}
+.rs-inline-note textarea{display:block;width:100%;max-width:100%;min-height:64px;resize:vertical;color:var(--text);background:var(--panel,#232323);border:1px solid var(--line);padding:7px 9px}
+.rs-inline-note .row{flex-wrap:wrap;gap:6px}.rs-inline-note .btn{font-size:12px}
+.rs-view-menu{width:min(230px,calc(100vw - 16px));min-width:0}
+.rs-view-trigger[aria-expanded=true]{background:var(--hover);color:var(--text)}
+.rs-view-menu .view-size{display:grid;gap:7px;margin-top:8px;padding:10px;border-top:1px solid #444;color:var(--muted);font-size:12px}
+.rs-view-menu .view-size input{width:100%;margin:0;accent-color:var(--accent)}

@@ -43,7 +43,10 @@ export type Patch = {add_tags?:string[];remove_tags?:string[];add_collections?:s
 type RefShelf = {
   request<T=unknown>(method:string,params?:Record<string,unknown>):Promise<T>;
   pickLibrary(input:{mode:LibraryMode}):Promise<Lib|null>;
+  restoreLastLibrary():Promise<Lib|null>;
+  leaveLibrary():Promise<{canReturn:boolean}>;
   onConnectionLost(cb:(problem:ConnectionProblem)=>void):()=>void;
+  openOriginal(input:{id:string;action:'reveal'|'default'|'custom'}):Promise<{cancelled:boolean}>;
   pickImportFiles():Promise<Pick[]>;
   releaseImportFiles(handles:string[]):Promise<void>;
   stageDroppedFiles(files:File[]):Promise<StagedExchange>;

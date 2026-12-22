@@ -183,3 +183,80 @@ test('native drag validates one-use selection, ignores reentry and releases afte
  assert.equal(failed.failed[0].code,'drag_failed');
  assert.deepEqual(calls.at(-1),['exchange.release',{lease:'keep'}]);
 });
+
+test('verified originals are single-id leases and reject concurrent opens, active drag and malformed reports',async()=>{
+ const full=require('node:path').resolve('fixture.gif');
+ const {promise,resolve}=Promise.withResolvers();
+ const {promise:dispatched,resolve:dispatch}=Promise.withResolvers();
+ const calls=[];
+ let valid=true,seq=0;
+ const client={async request(method,params){
+  calls.push([method,params]);
+  if(method==='exchange.resolve')return {lease:'l'+(++seq),failed:[],files:[{id:valid?'card':'wrong',path:full}]};
+  return {};
+ }};
+ const exchange=new Exchange('mock',new ImportGrants(),()=>client,undefined,()=>null);
+ const prepared=await exchange.prepare(client,{ids:['card']});
+ assert.ok(prepared.token);
+ await assert.rejects(exchange.withOriginal({},'card',()=>assert.fail()),/Library changed/);
+ assert.equal(exchange.prepared?.token,prepared.token); // Stale callers cannot revoke another session's preparation.
+ const opening=exchange.withOriginal(client,'card',async(path,assertCurrent)=>{
+  assertCurrent();assert.equal(path,full);dispatch();await promise;return 'trusted-result';
+ });
+ await dispatched;
+ assert.deepEqual(calls,[
+  ['exchange.resolve',{ids:['card']}],['exchange.release',{lease:'l1'}],['exchange.resolve',{ids:['card']}],
+ ]);
+ await assert.rejects(exchange.withOriginal(client,'card',()=>assert.fail()),/busy/i);
+ assert.equal((await exchange.prepare(client,{ids:['card']})).busy,true);
+ assert.equal((await exchange.drag(client,prepared,()=>assert.fail())).started,false);
+ resolve();assert.equal(await opening,'trusted-result');
+ assert.deepEqual(calls.at(-1),['exchange.release',{lease:'l2'}]);
+ valid=false;
+ await assert.rejects(exchange.withOriginal(client,'card',()=>assert.fail()),/unavailable/i);
+ assert.deepEqual(calls.at(-1),['exchange.release',{lease:'l3'}]);
+ exchange.dragging=true;
+ await assert.rejects(exchange.withOriginal(client,'card',()=>assert.fail()),/busy/i);
+ exchange.dragging=false;
+ await assert.rejects(exchange.withOriginal(client,{id:'card',path:full},()=>assert.fail()),/Invalid/);
+ assert.equal(calls.length,6);
+});
+
+test('clear and library changes invalidate pending originals before external dispatch',async()=>{
+ const path=require('node:path').resolve('fixture.gif'),calls=[];
+ const {promise,resolve}=Promise.withResolvers();
+ const {promise:started,resolve:start}=Promise.withResolvers();
+ const client={async request(method,params){calls.push([method,params]);if(method==='exchange.resolve'){start();return promise;}return {};}};
+ let current=client;
+ const exchange=new Exchange('mock',new ImportGrants(),()=>current);
+ const opening=exchange.withOriginal(client,'id',()=>assert.fail('stale library reached external app'));
+ await started;
+ await exchange.clear();
+ current={};
+ resolve({lease:'stale',failed:[],files:[{id:'id',path}]});
+ await assert.rejects(opening,/Library changed/);
+ assert.deepEqual(calls,[['exchange.resolve',{ids:['id']}],['exchange.release',{lease:'stale'}]]);
+});
+
+test('external open cancels an in-flight non-active drag preparation before acquiring its own lease',async()=>{
+ const path=require('node:path').resolve('fixture.gif'),calls=[];
+ const {promise,resolve}=Promise.withResolvers();
+ const {promise:started,resolve:start}=Promise.withResolvers();
+ let count=0;
+ const client={async request(method,params){
+  calls.push([method,params]);
+  if(method==='exchange.resolve'){
+   if(++count===1){start();return promise;}
+   assert.deepEqual(calls.at(-2),['exchange.release',{lease:'prepare'}]);
+   return {lease:'open',failed:[],files:[{id:'id',path}]};
+  }
+  return {};
+ }};
+ const exchange=new Exchange('mock',new ImportGrants(),()=>client);
+ const drag=exchange.prepare(client,{ids:['id']});await started;
+ const open=exchange.withOriginal(client,'id',()=>{throw Error('shell failed');});
+ resolve({lease:'prepare',failed:[],files:[{id:'id',path}]});
+ assert.equal((await drag).token,null);
+ await assert.rejects(open,/shell failed/);
+ assert.deepEqual(calls.at(-1),['exchange.release',{lease:'open'}]);
+});
