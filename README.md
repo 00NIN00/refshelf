@@ -16,7 +16,7 @@ Actual Russian-language alpha interface. [See tag filtering in action](docs/medi
 
 ## From folder to reference board
 
-1. Create a library and import a few files. Import copies the originals; adding a connected source indexes files where they already live.
+1. Create a library and import a few files. Import copies the originals. Connected folders index files in place; in this alpha they are managed through the [CLI](docs/API.md#p05--подключённые-папки-cli), not the desktop UI.
 2. Select cards to add tags or notes. Make a manual collection for a project, or save a combination of filters as a smart collection.
 3. Press **Space** for the original preview. Copy or drag references into another application; supported transfer formats depend on the receiving app.
 

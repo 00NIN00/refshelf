@@ -8,6 +8,6 @@
 | File | [RefShelf-0.1.0-alpha.1-windows-x64.zip](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.1/RefShelf-0.1.0-alpha.1-windows-x64.zip) |
 | Verified download SHA-256 | `819a9197fefa1268fbe1db67fb1a7f0e3c3a53858560df1490cbb4c452759fa5` |
 
-This is an unsigned portable build, not a stable release. See [format and environment limitations](WINDOWS-ALPHA-NOTES.md). Current work is repository presentation and maintenance. A new release, Linux/P11 and future UI proposals require separate scope.
+This is an unsigned portable build, not a stable release. See [format and environment limitations](WINDOWS-ALPHA-NOTES.md). Current work is repository presentation and maintenance. Connected source folders are managed through the CLI; [GUI source management](https://github.com/00NIN00/refshelf/issues/34) is a future task. A new release, Linux/P11 and future UI proposals require separate scope.
 
 [Quick start](QUICKSTART.md) · [Release policy](RELEASES.md) · [Decision log](DECISIONS.md) · [Complete pre-publication status history](STATUS-HISTORY.md)
