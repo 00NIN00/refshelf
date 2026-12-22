@@ -9,7 +9,7 @@ const {promisify}=require('node:util');
 const exec=promisify(execFile);
 const {allowed,record,previewMime,range}=require('./policy.cjs');
 const {ImportGrants}=require('./import-grants.cjs');
-const {Core}=require('./child.cjs');
+const {Core,CoreError,publicIssue,safeStartupError,safeCatalogError}=require('./child.cjs');
 const {Exchange}=require('./exchange.cjs');
 protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
 const entry='refshelf://app/index.html';
@@ -17,8 +17,9 @@ const dist=path.resolve(__dirname,'../../dist');
 const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
 const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data:; media-src rs-media:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'";
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
-let win,core,selecting=false,mutating=0,dialogOpen=false,timer,polling=false;
-const files=new ImportGrants(),previews=new Map(),byItem=new Map();
+const HANDSHAKE_TIMEOUT=12000, HEALTH_TIMEOUT=12000;
+let win,core,approvedLibrary,connectionProblem,connectionGeneration=0,selecting=false,mutating=0,dialogOpen=false,timer,polling=false;
+const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set();
 let fallbackDragIcon;
 function dragFileIcon(){
  if(fallbackDragIcon)return fallbackDragIcon;
@@ -49,7 +50,30 @@ async function dragIcon(file){
 const exchange=new Exchange(exe,files,active,undefined,dragIcon);
 function assertFrame(ev){if(!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
 function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
-function active(){if(!core||core.closed||selecting)throw Error('Сначала откройте библиотеку.');return core;}
+function active(){
+ if(selecting)throw new CoreError('busy','Дождитесь открытия библиотеки.');
+ if(!core||core.closed)throw connectionProblem??new CoreError('library_not_open','Сначала откройте библиотеку.');
+ return core;
+}
+async function clearSession(){
+ files.clear();previews.clear();byItem.clear();
+ for(const stream of streams)stream.destroy();
+ streams.clear();
+ await exchange.clear();
+}
+function disconnected(client,reason){
+ if(core!==client)return; // An old process cannot invalidate a new generation.
+ core=null;connectionProblem=reason;
+ void clearSession().catch(()=>{});
+ if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('rs:connection-lost',{...publicIssue(reason),generation:connectionGeneration});
+}
+function libraryChanged(){
+ return new CoreError('library_changed','По прежнему пути находится другая библиотека. Выберите её папку вручную.');
+}
+async function outcome(action){
+ try{return {ok:true,value:await action()};}
+ catch(error){return {ok:false,error:publicIssue(error)};}
+}
 async function asset(req){
  try{const u=new URL(req.url);if(req.method!=='GET'||u.host!=='app')return new Response(null,{status:404});
  const rel=decodeURIComponent(u.pathname).slice(1);
@@ -63,7 +87,7 @@ async function preview(req){
  let file;
  try{
   const u=new URL(req.url),token=u.pathname.slice(1),id=previews.get(token),client=core;
-  if(u.host!=='local'||!['GET','HEAD'].includes(req.method)||!client)return new Response(null,{status:404});
+  if(u.host!=='local'||!['GET','HEAD'].includes(req.method)||!client||client.closed)return new Response(null,{status:404});
   const picked=files.get(token);
   if(!id&&!picked)return new Response(null,{status:404});
   const filePath=picked||(await client.request('item.preview',{id})).path;
@@ -80,21 +104,55 @@ async function preview(req){
   if(slice)headers['Content-Range']='bytes '+start+'-'+end+'/'+stat.size;
   if(req.method==='HEAD')return new Response(null,{status:slice?206:200,headers});
   const stream=file.createReadStream({start,end,autoClose:true});file=null;
+  streams.add(stream);stream.once('close',()=>streams.delete(stream));
   return new Response(Readable.toWeb(stream),{status:slice?206:200,headers});
  }catch{return new Response(null,{status:404});}finally{if(file)await file.close().catch(()=>{});}
 }
 async function chooseLibrary(options){
- if(!record(options)||!['open','new'].includes(options.mode))throw Error('Invalid library action');
- if(selecting||mutating||dialogOpen||exchange.dragging)throw Error('Дождитесь завершения текущей операции.');
+ if(!record(options)||Object.keys(options).length!==1||!['open','new','reopen'].includes(options.mode))
+  throw new CoreError('invalid_library_action','Недопустимое действие с библиотекой.');
+ if(selecting||mutating||dialogOpen||exchange.dragging)
+  throw new CoreError('busy','Дождитесь завершения текущей операции.');
+ const reopening=options.mode==='reopen';
+ if(reopening&&(!approvedLibrary||core))
+  throw new CoreError('library_reopen_unavailable','Нет отключённой библиотеки для повторного открытия.');
+ const owner=win,prior=reopening?approvedLibrary:null;
  selecting=true;let next;
  try{
-  const r=await dialog.showOpenDialog(win,{title:options.mode==='new'?'Выберите пустую папку для новой библиотеки':'Открыть библиотеку RefShelf',properties:['openDirectory',...(options.mode==='new'?['createDirectory']:[])]});
-  if(r.canceled||r.filePaths.length!==1)return null;
-  const dir=r.filePaths[0];
-  if(options.mode==='new')await exec(exe,['library','init',dir,'--json'],{windowsHide:true,maxBuffer:1024*1024});
-  next=new Core(exe,dir,data=>{if(core===next&&win&&!win.isDestroyed())win.webContents.send('rs:changed',data)});
-  const version=await next.request('protocol.info');if(version.version!==1)throw Error('Неподдерживаемая версия протокола');
-  const info=await next.request('library.info');await exchange.clear();core?.stop();core=next;files.clear();previews.clear();byItem.clear();return info;
+  let dir=prior?.directory;
+  if(!dir){
+   const r=await dialog.showOpenDialog(owner,{title:options.mode==='new'?'Выберите пустую папку для новой библиотеки':'Откройте библиотеку RefShelf',properties:['openDirectory',...(options.mode==='new'?['createDirectory']:[])]});
+   if(r.canceled||r.filePaths.length!==1)return null;
+   dir=r.filePaths[0];
+   if(options.mode==='new'){
+    try{await exec(exe,['library','init',dir,'--json'],{windowsHide:true,maxBuffer:1024*1024});}
+    catch(error){throw safeStartupError(Buffer.from(typeof error?.stderr==='string'?error.stderr.slice(0,16385):''));}
+   }
+  }
+  next=new Core(exe,dir,data=>{
+   if(core===next&&win===owner&&!owner.isDestroyed()&&!owner.webContents.isDestroyed())owner.webContents.send('rs:changed',data);
+  },reason=>disconnected(next,reason));
+    const timeout={timeoutMs:HANDSHAKE_TIMEOUT};
+  const handshake=async method=>{
+   try{return await next.request(method,{},timeout);}
+   catch(error){
+    if(['core_protocol','core_timeout','core_disconnected'].includes(error?.code))throw error;
+    throw safeCatalogError(error?.code)??new CoreError('core_protocol','Не удалось открыть библиотеку.');
+   }
+  };
+  const version=await handshake('protocol.info');
+  if(version?.version!==1)throw new CoreError('core_protocol','Несовместимая версия протокола библиотеки.');
+  const info=await handshake('library.info');
+  if(typeof info?.library_id!=='string'||!info.library_id||!Number.isSafeInteger(info.catalog_revision)||info.catalog_revision<0)
+   throw new CoreError('core_protocol','Библиотека вернула неполные данные.');
+  if(prior&&prior.id!==info.library_id)throw libraryChanged();
+  if(win!==owner||owner.isDestroyed()||next.closed)throw next.reason??new CoreError('core_disconnected','Библиотека не открылась.');
+  await clearSession();
+  if(win!==owner||owner.isDestroyed()||next.closed)throw next.reason??new CoreError('core_disconnected','Библиотека не открылась.');
+  const previous=core;
+  core=next;next.ready=true;connectionProblem=null;approvedLibrary={directory:dir,id:info.library_id};connectionGeneration++;
+  previous?.stop();
+  return {...info,id:info.library_id,connection_generation:connectionGeneration};
  }finally{if(next&&next!==core)next.stop();selecting=false;}
 }
 async function chooseFiles(){
@@ -126,14 +184,22 @@ async function request(method,params){
    if(response!==1)throw Error('Операция отменена');}finally{dialogOpen=false;}
    params={ids};
   }
+  if(client!==core)throw connectionProblem??libraryChanged();
   const result=await client.request(method,params);
+  if(client!==core)throw connectionProblem??libraryChanged();
+  if(method==='library.info'&&result?.library_id!==approvedLibrary?.id){
+   const reason=libraryChanged();client.fail(reason);throw reason;
+  }
   return importing?files.finish(importing,result):result;
  }finally{if(importing)files.unlock(importing);if(write)mutating--;}
 }
 function openWindow(){
  win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',webPreferences:{preload:path.resolve(__dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
  win.removeMenu();win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());win.webContents.on('will-attach-webview',e=>e.preventDefault());
- win.on('closed',()=>{void exchange.clear();core?.stop();core=null;win=null;files.clear();previews.clear();byItem.clear()});
+ win.on('closed',()=>{
+  const previous=core;core=null;approvedLibrary=null;connectionProblem=null;win=null;
+  previous?.stop();void clearSession().catch(()=>{});
+ });
  win.loadURL(entry);return win;
 }
 app.whenReady().then(()=>{
@@ -148,7 +214,10 @@ app.whenReady().then(()=>{
   'rs:drop-abort':token=>exchange.abort(token),
   'rs:paste-media':()=>exchange.paste(clipboardClient()),
   'rs:copy-media':params=>exchange.copy(clipboardClient(),params),
-  'rs:prepare-media-drag':params=>exchange.prepare(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{assertFrame(ev);return fn(...args)});
+  'rs:prepare-media-drag':params=>exchange.prepare(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{
+   assertFrame(ev);
+   return ch==='rs:request'||ch==='rs:library'?outcome(()=>fn(...args)):fn(...args);
+ });
  ipcMain.on('rs:start-media-drag',async(ev,token)=>{
   if(typeof token!=='string'||!/^[\da-f-]{36}$/iu.test(token))return;
   let result;
@@ -163,6 +232,17 @@ app.whenReady().then(()=>{
   if(!ev.sender.isDestroyed()&&ev.senderFrame===ev.sender.mainFrame)ev.reply('rs:drag-result',token,result);
  });
  openWindow();
- timer=setInterval(async()=>{if(polling||!core||core.closed||selecting||core.pending.size)return;polling=true;try{await core.request('library.info')}catch{}finally{polling=false;}},1500);timer.unref();
+ // Bound only an idle health probe, not long queued reads/imports.
+ const unusable=new Set(['library_not_found','incompatible_format','newer_schema','unsupported_schema','invalid_catalog','integrity_failed','recovery_required']);
+ timer=setInterval(async()=>{
+  const client=core;
+  if(polling||!client||client.closed||selecting||client.pending.size)return;
+  polling=true;
+  try{
+   const info=await client.request('library.info',{}, {timeoutMs:HEALTH_TIMEOUT});
+   if(core===client&&info?.library_id!==approvedLibrary?.id)client.fail(libraryChanged());
+  }catch(error){if(core===client&&unusable.has(error?.code))client.fail(safeCatalogError(error.code));}
+  finally{polling=false;}
+ },1500);timer.unref();
 });
 app.on('window-all-closed',()=>app.quit());app.on('will-quit',()=>{clearInterval(timer);core?.stop()});

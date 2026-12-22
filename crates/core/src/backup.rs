@@ -214,10 +214,7 @@ impl Library {
                             | ErrorCode::UnsupportedSchema
                             | ErrorCode::NotFound
                             | ErrorCode::SourceUnavailable
-                    ) =>
-                {
-                    ()
-                }
+                    ) => {}
                 Err(error) => return Err(error),
             }
         }

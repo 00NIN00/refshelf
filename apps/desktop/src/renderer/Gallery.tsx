@@ -11,12 +11,12 @@ export function Media({item,revision,controls=false,onRatio}:{item:Card;revision
  return data.media_type==='video'?<video src={data.url} aria-label={item.name} controls={controls} preload="metadata" playsInline muted={!controls} onLoadedMetadata={e=>{const v=e.currentTarget;if(v.videoHeight)onRatio?.(v.videoWidth/v.videoHeight)}} onError={()=>setFailed(true)}/>:<img src={data.url} alt={item.name} draggable={false} loading={controls?'eager':'lazy'} onLoad={e=>{const i=e.currentTarget;if(i.naturalHeight)onRatio?.(i.naturalWidth/i.naturalHeight)}} onError={()=>setFailed(true)}/>;
 }
 export function Gallery({items,selection,active,revision,cellSize,layout,onSelect,onOpen,onMenu,onMore,hasMore,loadingMore,unreadIds,onEnd,onPrepareExport,onStartExport}:{items:Card[];selection:Set<string>;active:string|null;revision:number;cellSize:number;layout:'tiles'|'square'|'natural';onSelect:(id:string,toggle:boolean,range:boolean)=>void;onOpen:(item:Card)=>void;onMenu:(ev:React.MouseEvent|React.KeyboardEvent,item:Card)=>void;onMore:()=>void;hasMore:boolean;loadingMore:boolean;unreadIds:Set<string>;onEnd:(extend:boolean)=>void;onPrepareExport:(id:string)=>void;onStartExport:(id:string)=>void}){
- const ref=useRef<HTMLDivElement>(null),cardDrag=useRef(false),shiftHeld=useRef(false),hoverPrepare=useRef<number|undefined>(undefined);
+ const ref=useRef<HTMLDivElement>(null),cardDrag=useRef(false),controlHeld=useRef(false),hoverPrepare=useRef<number|undefined>(undefined);
  const stopHover=()=>{if(hoverPrepare.current!==undefined){clearTimeout(hoverPrepare.current);hoverPrepare.current=undefined}};
  useEffect(()=>()=>{if(hoverPrepare.current!==undefined)clearTimeout(hoverPrepare.current)},[]);
  useEffect(()=>{
-  const remember=(e:KeyboardEvent)=>{if(e.isTrusted)shiftHeld.current=e.shiftKey};
-  const clear=()=>{shiftHeld.current=false};
+  const remember=(e:KeyboardEvent)=>{if(e.isTrusted)controlHeld.current=e.ctrlKey||(e.type==='keydown'&&(e.key==='Control'||e.code==='ControlLeft'||e.code==='ControlRight'))};
+  const clear=()=>{controlHeld.current=false};
   window.addEventListener('keydown',remember,true);window.addEventListener('keyup',remember,true);window.addEventListener('blur',clear);
   return()=>{window.removeEventListener('keydown',remember,true);window.removeEventListener('keyup',remember,true);window.removeEventListener('blur',clear)};
  },[]);
@@ -44,15 +44,15 @@ export function Gallery({items,selection,active,revision,cellSize,layout,onSelec
   else if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(ev.shiftKey&&ev.key==='Enter')onSelect(items[i].id,true,false);else onOpen(items[i])}
   else if((ev.key==='F10'&&ev.shiftKey)||ev.key==='ContextMenu'){ev.preventDefault();onMenu(ev,items[i])}
  };
- return <div ref={ref} className="gallery-scroll" onPointerDownCapture={e=>{cardDrag.current=false;if(e.isTrusted)shiftHeld.current=e.shiftKey}} onScroll={ev=>{const top=ev.currentTarget.scrollTop;setView(v=>({...v,top}))}}>
+ return <div ref={ref} className="gallery-scroll" onPointerDownCapture={e=>{cardDrag.current=false;if(e.isTrusted)controlHeld.current=e.ctrlKey}} onScroll={ev=>{const top=ev.currentTarget.scrollTop;setView(v=>({...v,top}))}}>
   <div className="gallery rs-virtual" role="listbox" aria-label="Сетка медиафайлов" aria-multiselectable="true" style={{height:Math.max(0,total)}}>
-   {shown.map(({item,index,top,left,height})=><div key={item.id} data-item-id={item.id} data-rs-export-card title="Перетащите в другую программу. С Shift — в ручную коллекцию." role="option" aria-selected={selection.has(item.id)} aria-label={item.name} tabIndex={active===item.id||(!active&&index===0)?0:-1}
+   {shown.map(({item,index,top,left,height})=><div key={item.id} data-item-id={item.id} data-rs-export-card title="Перетащите в другую программу. Удерживайте Ctrl, чтобы перетащить в ручную коллекцию." role="option" aria-selected={selection.has(item.id)} aria-label={item.name} tabIndex={active===item.id||(!active&&index===0)?0:-1}
      className={'media-card rs-positioned'+(selection.has(item.id)?' selected':'')} style={{top,left,width:colWidth,height}} onClick={e=>{if(!cardDrag.current)onSelect(item.id,e.ctrlKey||e.metaKey,e.shiftKey)}} onDoubleClick={()=>onOpen(item)} onKeyDown={e=>{if(e.target===e.currentTarget)move(e,index)}} onContextMenu={e=>onMenu(e,item)}
-     draggable onPointerEnter={e=>{stopHover();if(e.isTrusted&&e.pointerType==='mouse'&&!e.shiftKey)hoverPrepare.current=window.setTimeout(()=>onPrepareExport(item.id),100)}}
-     onPointerLeave={stopHover} onPointerDown={e=>{stopHover();if(e.isTrusted&&e.pointerType==='mouse'&&e.button===0&&!e.shiftKey)onPrepareExport(item.id)}}
+     draggable onPointerEnter={e=>{stopHover();if(e.isTrusted&&e.pointerType==='mouse'&&!e.ctrlKey)hoverPrepare.current=window.setTimeout(()=>onPrepareExport(item.id),100)}}
+     onPointerLeave={stopHover} onPointerDown={e=>{stopHover();if(e.isTrusted&&e.pointerType==='mouse'&&e.button===0&&!e.ctrlKey)onPrepareExport(item.id)}}
      onDragStart={e=>{stopHover();cardDrag.current=true;e.stopPropagation();
       if(!e.isTrusted){e.preventDefault();return}
-      if(e.shiftKey||shiftHeld.current){e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('application/x-refshelf-card',item.id);return}
+      if(e.ctrlKey||controlHeld.current){e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('application/x-refshelf-card',item.id);return}
       e.preventDefault();onStartExport(item.id);
      }}>
      <div className="thumb"><Media item={item} revision={revision} onRatio={ratio=>learn(item.id,ratio)}/>{(domainKind(item.media_type)==='gif'||domainKind(item.media_type)==='video')&&<span className="format-badge">{formatKind(item.media_type)}</span>}{item.favorite&&<span className="star-mark"><Icon name="star"/></span>}</div>

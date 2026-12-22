@@ -18,7 +18,22 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-Будущие изменения ядра проверяются также тестами Rust/CLI, когда они будут созданы. Не добавлять фиктивные зелёные jobs для отсутствующего приложения.
+Для изменений Rust запускайте относящиеся к ним тесты Cargo; полный набор команд см. в `.github/workflows/rust-core.yml`.
+
+### Desktop на Windows
+
+Нужны Node.js 24.x, Rustup, MSVC Build Tools и Windows SDK. В клоне ветки с `apps/desktop` выполните из корня:
+
+```powershell
+cargo build --locked -p refshelf
+cd apps/desktop
+npm ci --ignore-scripts
+node node_modules/electron/install.js
+npm run build
+npm start
+```
+
+Команда установки Electron загружает закреплённый runtime для локального запуска. Для проверок без GUI он не нужен: после `npm ci --ignore-scripts` выполните `npm test`, `npm run typecheck` и `npm run build`. Проверки desktop CI не запускают приложение и не используют системный буфер обмена. При ручном запуске создайте отдельную пустую библиотеку, не открывайте рабочий каталог с личными медиа.
 
 ## Данные и права
 

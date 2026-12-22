@@ -6,6 +6,27 @@ export type Card = {id:string;name:string;note:string;favorite:boolean;media_typ
 export type Page = {limit:number;cursor:unknown};
 export type Search = {items:Card[];total:number;next_page:Page|null;catalog_revision:number};
 export type Lib = {id:string;catalog_revision:number;root?:string};
+export type LibraryMode = 'open'|'new'|'reopen';
+export type ConnectionProblem = {code:string;message:string};
+export function connectionProblem(value:unknown):ConnectionProblem {
+ const message=value&&typeof value==='object'&&'message' in value&&typeof value.message==='string'?value.message:String(value);
+ const match=/^([a-z][a-z0-9_]*): ([\s\S]*)$/.exec(message);
+ return match?{code:match[1],message:match[2]}:{code:'unknown',message};
+}
+const problemText:Record<string,string>={
+ recovery_required:'Предыдущее изменение прервалось. Закройте другие окна RefShelf для этой библиотеки и снова откройте её. Если сообщение повторится, восстановите библиотеку в отдельную папку командой refshelf library recover.',
+ integrity_failed:'Проверка целостности каталога не прошла. Не изменяйте исходную папку; восстановите каталог из резервной копии в отдельную папку.',
+ invalid_catalog:'Каталог не распознан или повреждён. Проверьте, что выбрана папка библиотеки RefShelf. Если папка верна, не изменяйте её и восстановите каталог в отдельную папку.',
+ library_not_found: 'Библиотека не найдена. Проверьте, что диск подключён, или выберите её папку заново.',
+ library_changed:'На прежнем месте теперь другая библиотека. Чтобы открыть её, выберите папку вручную.',
+ newer_schema:'Эта библиотека создана более новой версией RefShelf. Откройте её в новой версии приложения.',
+ busy:'Библиотека занята другой операцией. Дождитесь её завершения и повторите действие вручную.',
+ core_disconnected:'Связь с библиотекой потеряна. Откройте её заново и проверьте, какие изменения успели сохраниться.',
+ core_timeout:'Библиотека не ответила вовремя. Откройте её заново и проверьте, какие изменения успели сохраниться.',
+ core_protocol:'Ответ библиотеки не удалось прочитать. Откройте её заново; если ошибка повторится, проверьте установку приложения.',
+};
+export const describeProblem=(problem:ConnectionProblem)=>Object.hasOwn(problemText,problem.code)?problemText[problem.code]:problem.message;
+export const endsConnection=(code:string)=>['core_disconnected','core_timeout','core_protocol','recovery_required','integrity_failed','invalid_catalog','newer_schema'].includes(code);
 export type Pick = {handle:string;name:string;previewUrl:string|null;media_type:string|null;origin?:'file'|'virtual'|'pixels'};
 export type ExchangeFailure={id?:string;name?:string;code:string;message:string};
 export type StagedExchange={picks:Pick[];failed:ExchangeFailure[];warning?:string};
@@ -20,7 +41,8 @@ export type CatalogNotice={id:string;card_id:string|null;kind:string;path:string
 export type Patch = {add_tags?:string[];remove_tags?:string[];add_collections?:string[];remove_collections?:string[]};
 type RefShelf = {
   request<T=unknown>(method:string,params?:Record<string,unknown>):Promise<T>;
-  pickLibrary(input:{mode:'open'|'new'}):Promise<Lib|null>;
+  pickLibrary(input:{mode:LibraryMode}):Promise<Lib|null>;
+  onConnectionLost(cb:(problem:ConnectionProblem)=>void):()=>void;
   pickImportFiles():Promise<Pick[]>;
   releaseImportFiles(handles:string[]):Promise<void>;
   stageDroppedFiles(files:File[]):Promise<StagedExchange>;

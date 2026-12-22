@@ -445,7 +445,21 @@ fn concurrent_assignment_commands_keep_each_others_links() {
         threads.push(thread::spawn(move || {
             let lib = Library::open(&root).unwrap();
             barrier.wait();
-            lib.update_assignments(&["c0".into()], &patch).unwrap();
+            let mut retries = 2;
+            loop {
+                // Busy is a safe, retryable refusal under contention, not
+                // a successful update. All requested links must still land.
+                match lib.update_assignments(&["c0".into()], &patch) {
+                    Err(error) if error.code() == ErrorCode::Busy && retries > 0 => {
+                        retries -= 1;
+                        thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    result => {
+                        result.unwrap();
+                        break;
+                    }
+                }
+            }
         }));
     }
     for thread in threads {

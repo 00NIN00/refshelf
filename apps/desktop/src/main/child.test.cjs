@@ -1,0 +1,147 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const {spawn}=require('node:child_process');
+const {Core}=require('./child.cjs');
+const fixture=String.raw `
+const fs=require('node:fs'),path=require('node:path'),readline=require('node:readline');
+const dir=process.argv[1],mode=process.argv[2],data=path.join(dir,'catalog.txt'),seen=path.join(dir,'seen.txt');
+if(mode==='startup-error'){
+ process.stderr.write(JSON.stringify({error:{code:'recovery_required',message:'private-path must-not-leak'}})+'\n');
+ process.exitCode=9;
+}else{
+ const reply=(id,result)=>process.stdout.write(JSON.stringify({id,result})+'\n');
+ readline.createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method}=JSON.parse(line);
+  if(method==='write'){
+   fs.appendFileSync(seen,'write\n');
+   if(mode==='after')fs.appendFileSync(data,'committed\n');
+   process.exit(17);
+  }
+  if(method==='hang')return;
+  if(method==='stale'){
+   process.stdout.write(JSON.stringify({id,error:{code:'stale_page',message:'Page revision is stale'}})+'\n');return;
+  }
+  reply(id,method==='inspect'?(fs.existsSync(data)?fs.readFileSync(data,'utf8'):''):{version:1});
+ });
+}
+`;
+async function session(t){
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'refshelf-core-'));
+ const clients=[];
+ t.after(async()=>{
+  for(const client of clients)client.stop();
+  const [target,base]=await Promise.all([fs.realpath(dir),fs.realpath(os.tmpdir())]);
+  if(path.dirname(target)===base&&path.basename(target).startsWith('refshelf-core-'))await fs.rm(target,{recursive:true,force:true});
+ });
+ return {dir,open(mode,lost){
+  const client=new Core(process.execPath,dir,()=>{},lost,{
+   spawn:(_exe,_args,opts)=>spawn(process.execPath,['-e',fixture,dir,mode],opts),
+  });
+  clients.push(client);return client;
+ }};
+}
+test('startup keeps the safe Rust code but never stderr content',async t=>{
+ const s=await session(t),lost=[];
+ const client=s.open('startup-error',error=>lost.push(error));
+ await assert.rejects(client.request('protocol.info',{}, {timeoutMs:2000}),e=>e.code==='recovery_required'&&!e.message.includes('private-path'));
+ assert.equal(client.closed,true);assert.equal(lost.length,1);assert.equal(client.pending.size,0);
+});
+for(const phase of ['before','after']){
+ test('lost response '+phase+' a synthetic commit is not replayed; a fresh child sees durable state',async t=>{
+  const s=await session(t),lost=[],client=s.open(phase,error=>lost.push(error));
+  await client.request('protocol.info');client.ready=true;
+  const requests=[client.request('write'),client.request('inspect')];
+  for(const outcome of await Promise.allSettled(requests)){
+   assert.equal(outcome.status,'rejected');assert.equal(outcome.reason.code,'core_disconnected');
+  }
+  assert.equal(lost.length,1);assert.equal(client.pending.size,0);
+  await assert.rejects(client.request('write'),e=>e.code==='core_disconnected');
+  const reopened=s.open('reader',()=>assert.fail('explicit stop must not report a failure'));
+  await reopened.request('protocol.info');reopened.ready=true;
+  assert.equal(await reopened.request('inspect'),phase==='after'?'committed\n':'');
+  assert.equal(await fs.readFile(path.join(s.dir,'seen.txt'),'utf8'),'write\n');
+ });
+}
+test('a stale RPC is nonterminal; a bounded idle request closes once and rejects all pending',async t=>{
+ const s=await session(t),lost=[],client=s.open('reader',error=>lost.push(error));
+ await client.request('protocol.info');client.ready=true;
+ await assert.rejects(client.request('stale'),e=>e.code==='stale_page');
+ assert.equal(client.closed,false);assert.equal(lost.length,0);
+ const result=await Promise.allSettled([client.request('hang',{}, {timeoutMs:100}),client.request('hang')]);
+ assert.ok(result.every(x=>x.status==='rejected'&&x.reason.code==='core_timeout'));
+ assert.equal(client.pending.size,0);assert.equal(lost.length,1);
+});
+test('desktop disconnect revokes a generation and reopens only the approved library',async t=>{
+ const s=await session(t);
+ const file=path.join(s.dir,'sample.png');
+ await fs.writeFile(file,Buffer.from('89504e470d0a1a0a00000000','hex'));
+ const vm=require('node:vm'),{EventEmitter}=require('node:events'),{createRequire}=require('node:module');
+ const mainPath=path.join(__dirname,'index.cjs'),requireMain=createRequire(mainPath);
+ const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[];
+ let failNext=null,libraryId='library-one',win;
+ class BrowserWindow extends EventEmitter{
+  constructor(){super();win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
+   mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},
+   send(channel,data){events.push({channel,data});},startDrag(args){native.push(args);},
+  });}
+  removeMenu(){} isDestroyed(){return this.gone;} isFocused(){return true;} loadURL(){}
+ }
+ class TestCore{
+  constructor(_exe,folder,notify,lost){this.folder=folder;this.notify=notify;this.lost=lost;this.closed=false;this.pending=new Map();connections.push(this);}
+  async request(method,p={}){
+   if(method==='protocol.info'){if(failNext){const error=failNext;failNext=null;throw error;}return {version:1};}
+   if(method==='library.info')return {library_id:libraryId,catalog_revision:1};
+   if(method==='item.preview')return {path:file,media_type:'image'};
+   if(method==='exchange.resolve')return {files:p.ids.map(id=>({id,path:file})),lease:'fixture-lease',failed:[]};
+   return {ok:true};
+  }
+  fail(error){this.closed=true;this.lost(error);}
+  stop(){this.closed=true;}
+ }
+ const child=requireMain('./child.cjs');
+ const app=Object.assign(new EventEmitter(),{isPackaged:false,whenReady:()=>Promise.resolve(),quit(){}});
+ const electron={app,BrowserWindow,dialog:{showOpenDialog:async(_w,opt)=>{
+  const choices=opt.properties.includes('openFile')?[file]:[s.dir];chooser.push(opt.properties);return {canceled:false,filePaths:choices};
+ }},protocol:{registerSchemesAsPrivileged(){},handle:(name,fn)=>protocols.set(name,fn)},ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn),on:(ch,fn)=>handlers.set(ch,fn)},
+  nativeImage:{createFromBitmap:()=>({isEmpty:()=>false}),createThumbnailFromPath:async()=>null},
+  session:{defaultSession:{setPermissionRequestHandler(){},setPermissionCheckHandler(){},on(){}}}};
+ const source=await fs.readFile(mainPath,'utf8');
+ vm.runInNewContext(source,{require:(id)=>id==='electron'?electron:id==='./child.cjs'?{...child,Core:TestCore}:requireMain(id),
+  __dirname,Buffer,URL,Response,process,setTimeout,clearTimeout,setInterval:()=>({unref(){}})});
+ await new Promise(resolve=>setImmediate(resolve));
+ const ipc=(channel,...args)=>handlers.get(channel)({sender:win.webContents,senderFrame:win.webContents.mainFrame,reply:(...data)=>replies.push(data)},...args);
+ const open=await ipc('rs:library',{mode:'open'});
+ assert.equal(open.ok,true);assert.equal(open.value.id,'library-one');assert.equal(connections.length,1);
+ const [pick]=await ipc('rs:imports');
+ const prev=await ipc('rs:request','item.preview',{id:'fixture'});
+ assert.equal(prev.ok,true);
+ const oldDrag=await ipc('rs:prepare-media-drag',{ids:['fixture']});assert.ok(oldDrag.token);
+ assert.equal((await protocols.get('rs-media')(new Request(prev.value.url,{method:'HEAD'}))).status,200);
+
+ const error=new child.CoreError('core_disconnected','Connection lost');
+ const old=connections[0];old.fail(error);old.fail(error);
+ assert.equal(events.filter(x=>x.channel==='rs:connection-lost').length,1);assert.equal(connections.length,1);
+ assert.equal((await protocols.get('rs-media')(new Request(prev.value.url,{method:'HEAD'}))).status,404);
+ assert.equal((await ipc('rs:request','library.info',{})).error.code,'core_disconnected');
+ assert.equal((await ipc('rs:library',{mode:'reopen',directory:'not approved'})).ok,false);
+ assert.equal(connections.length,1);assert.equal(chooser.length,2);
+ libraryId='unexpected';
+ assert.equal((await ipc('rs:library',{mode:'reopen'})).error.code,'library_changed');
+ libraryId='library-one';
+ const reopened=await ipc('rs:library',{mode:'reopen'});
+ assert.equal(reopened.ok,true);assert.equal(connections.length,3);assert.equal(chooser.length,2);
+ assert.equal(connections[2].folder,old.folder);
+ await ipc('rs:start-media-drag',oldDrag.token);assert.equal(replies.at(-1)[2].started,false);assert.equal(native.length,0);
+ assert.equal((await ipc('rs:request','item.import',{sources:[{handle:pick.handle}]})).ok,false);
+ assert.equal((await protocols.get('rs-media')(new Request(prev.value.url,{method:'HEAD'}))).status,404);
+ old.notify({catalog_revision:999});old.fail(error);
+ assert.equal(events.length,1);
+ failNext=new child.CoreError('newer_schema','Safe startup text');
+ assert.equal((await ipc('rs:library',{mode:'open'})).error.code,'newer_schema');
+ assert.equal((await ipc('rs:request','library.info',{})).value.library_id,'library-one');
+ assert.equal(events.length,1);assert.equal(connections[2].closed,false);
+});

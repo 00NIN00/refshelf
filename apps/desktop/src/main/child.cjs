@@ -1,32 +1,100 @@
 'use strict';
 const {spawn}=require('node:child_process');
 const readline=require('node:readline');
+
+const MAX_REQUEST=1024*1024, MAX_STARTUP_STDERR=16*1024;
+const startupMessages=Object.freeze({
+ library_not_found:'Библиотека не найдена. Проверьте, что её папка доступна.',
+ incompatible_format:'Эта папка не содержит совместимую библиотеку RefShelf.',
+ newer_schema:'Для этой библиотеки нужна более новая версия RefShelf.',
+ unsupported_schema:'Эта версия RefShelf не поддерживает формат каталога.',
+ invalid_catalog:'Каталог не удаётся прочитать. Не меняйте файлы библиотеки.',
+ integrity_failed:'Проверка каталога не прошла. Не меняйте файлы библиотеки.',
+ recovery_required:'Каталогу требуется восстановление. Сохраните базу и журнал вместе; восстановление выполняется в новую папку.',
+ access_denied:'Не удалось получить доступ к библиотеке.',
+ busy:'Библиотека занята. Попробуйте открыть её снова.',
+ storage_error:'Устройство с библиотекой не отвечает или возникла ошибка чтения.',
+ no_space:'На диске недостаточно места.',
+});
+const reconnectMessage='Откройте библиотеку заново и проверьте результат прерванной операции. Она не будет повторена автоматически.';
+const disconnected=()=>new CoreError('core_disconnected','Связь с библиотекой потеряна. '+reconnectMessage);
+class CoreError extends Error {
+ constructor(code,message){super(message);this.code=code;}
+}
+function safeCatalogError(code){
+ return typeof code==='string'&&Object.hasOwn(startupMessages,code)?new CoreError(code,startupMessages[code]):null;
+}
+function safeStartupError(buffer){
+ if(buffer.length>MAX_STARTUP_STDERR)return disconnected();
+ try{
+  const {error}=JSON.parse(buffer.toString('utf8'));
+  return safeCatalogError(error?.code)??disconnected();
+ }catch{return disconnected();}
+}
+function publicIssue(error){
+ const code=typeof error?.code==='string'&&/^[a-z][a-z0-9_]{0,62}$/.test(error.code)?error.code:'desktop_error';
+ return {code,message:typeof error?.message==='string'?error.message.slice(0,2000):'Не удалось выполнить операцию.'};
+}
 class Core {
- constructor(exe,folder,notify){
-  this.seq=0;this.pending=new Map();this.closed=false;
-  this.child=spawn(exe,['serve',folder],{shell:false,windowsHide:true,stdio:['pipe','pipe','ignore']});
-  this.lines=readline.createInterface({input:this.child.stdout,crlfDelay:Infinity});
-  this.lines.on('line',line=>{
-   let m;try{m=JSON.parse(line)}catch{return this.stop(Error('Invalid JSON from RefShelf CLI'))}
-   if(m.event==='catalog.changed'){notify(m.data);return}
-   const p=this.pending.get(m.id);if(!p)return;this.pending.delete(m.id);
-   if(m.error)p.reject(Error(String(m.error.code)+': '+String(m.error.message)));
-   else p.resolve(m.result);
+ constructor(exe,folder,notify,lost=()=>{},{spawn:spawnCore=spawn}={}){
+  this.seq=0;this.pending=new Map();this.closed=false;this.ready=false;this.lost=lost;
+  const child=this.child=spawnCore(exe,['serve',folder],{shell:false,windowsHide:true,stdio:['pipe','pipe','pipe']});
+  let stderr=Buffer.alloc(0),overflow=false;
+  child.stderr.on('data',chunk=>{
+   if(this.ready||overflow)return;
+   if(stderr.length+chunk.length>MAX_STARTUP_STDERR){stderr=Buffer.alloc(0);overflow=true;return;}
+   stderr=Buffer.concat([stderr,chunk]);
   });
-  this.child.on('error',e=>this.stop(e));this.child.on('close',()=>this.stop(Error('RefShelf CLI stopped')));
-  this.child.stdin.on('error',e=>this.stop(e));
+  this.lines=readline.createInterface({input:child.stdout,crlfDelay:Infinity});
+  this.lines.on('line',line=>{
+   if(this.closed)return;
+   let m;try{m=JSON.parse(line)}catch{}
+   if(!m||typeof m!=='object')return this.fail(new CoreError('core_protocol','Ответ RefShelf повреждён. '+reconnectMessage));
+   if(m.event==='catalog.changed'){
+    if(Number.isSafeInteger(m.data?.catalog_revision)&&m.data.catalog_revision>=0)notify(m.data);
+    return;
+   }
+   const p=this.pending.get(m.id);if(!p)return;
+   if(m.error&&typeof m.error.code==='string'&&typeof m.error.message==='string'){
+    this.pending.delete(m.id);clearTimeout(p.timer);p.reject(new CoreError(m.error.code,m.error.message));
+   }else if(Object.hasOwn(m,'result')){
+    this.pending.delete(m.id);clearTimeout(p.timer);p.resolve(m.result);
+   }else this.fail(new CoreError('core_protocol','Ответ RefShelf неполный. '+reconnectMessage));
+  });
+  child.on('error',()=>this.fail(disconnected()));
+  child.on('close',()=>this.fail(!this.ready&&!overflow?safeStartupError(stderr):disconnected()));
+  const pipeError=()=>{if(this.ready)this.fail(disconnected());};
+  // At startup wait for close/stderr (or the bounded handshake), not an early EPIPE.
+  child.stdin.on('error',pipeError);
+  child.stdout.on('error',pipeError);
+  child.stderr.on('error',pipeError);
  }
- request(method,params={}){
-  if(this.closed)return Promise.reject(Error('RefShelf CLI is not running'));
-  if(this.pending.size>=512)return Promise.reject(Error('Too many pending requests'));
+ request(method,params={},options={}){
+  if(this.closed)return Promise.reject(this.reason);
+  if(this.pending.size>=512)return Promise.reject(new CoreError('busy','Слишком много запросов к библиотеке.'));
   const id=String(++this.seq),frame=JSON.stringify({id,method,params})+'\n';
-  if(Buffer.byteLength(frame)>1024*1024)return Promise.reject(Error('Request exceeds 1 MiB'));
-  return new Promise((resolve,reject)=>{this.pending.set(id,{resolve,reject});this.child.stdin.write(frame,'utf8',e=>{if(e)this.stop(e)});});
+  if(Buffer.byteLength(frame)>MAX_REQUEST)return Promise.reject(new CoreError('request_too_large','Запрос превышает 1 МиБ.'));
+  return new Promise((resolve,reject)=>{
+   const p={resolve,reject};this.pending.set(id,p);
+   // Only the handshake and an idle-only health check use this bound.
+   // In particular, a full-video import must not be killed by a short generic timeout.
+   if(options.timeoutMs>0){
+    p.timer=setTimeout(()=>this.fail(new CoreError('core_timeout','Библиотека не ответила вовремя. '+reconnectMessage)),options.timeoutMs);
+    p.timer.unref();
+   }
+   this.child.stdin.write(frame,'utf8',e=>{if(e&&this.ready)this.fail(disconnected());});
+  });
  }
- stop(reason=Error('Library closed')){
-  if(this.closed)return;this.closed=true;
+ fail(reason){
+  if(this.closed)return;
+  this.stop(reason);
+  this.lost(reason);
+ }
+ stop(reason=disconnected()){
+  if(this.closed)return;this.closed=true;this.reason=reason;
   this.lines.close();this.child.stdin.destroy();this.child.kill();
-  for(const p of this.pending.values())p.reject(reason);this.pending.clear();
+  for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(reason);}
+  this.pending.clear();
  }
 }
-module.exports={Core};
+module.exports={Core,CoreError,publicIssue,safeStartupError,safeCatalogError};

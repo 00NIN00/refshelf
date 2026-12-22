@@ -8,7 +8,7 @@
   "scripts": {
     "build": "vite build",
     "start": "electron .",
-    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs src/main/exchange.test.cjs",
+    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs src/main/exchange.test.cjs src/main/child.test.cjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

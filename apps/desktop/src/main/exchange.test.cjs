@@ -86,14 +86,19 @@ test('trusted paste and HTML drag each grant only one scoped preload action',asy
  const vm=require('node:vm'),path=require('node:path');
  const source=await fs.readFile(path.join(__dirname,'../preload/index.cjs'),'utf8');
  const listeners=new Map(),ipcListeners=new Map(),calls=[];
- let api,now=1;
+ let api,now=1,openGeneration=1;
  const windowStub={getSelection:()=>null,addEventListener:(event,fn)=>listeners.set(event,fn)};
  vm.runInNewContext(source,{
   require(name){assert.equal(name,'electron');return {
    contextBridge:{exposeInMainWorld(_name,value){api=value;}},
       ipcRenderer:{
     on(channel,callback){ipcListeners.set(channel,callback);},
-    invoke(channel,params){calls.push([channel,params]);return Promise.resolve(channel==='rs:prepare-media-drag'?{token:'known'}:{});},
+    invoke(channel,params){
+     calls.push([channel,params]);
+     if(channel==='rs:request')return Promise.resolve({ok:false,error:{code:'stale_page',message:'Try page one again'}});
+     if(channel==='rs:library')return Promise.resolve({ok:true,value:{connection_generation:openGeneration}});
+     return Promise.resolve(channel==='rs:prepare-media-drag'?{token:'known'}:{});
+    },
     send(channel,token){calls.push([channel,token]);ipcListeners.get('rs:drag-result')({},token,{started:true,failed:[]});},
    },
   };},
@@ -112,6 +117,7 @@ test('trusted paste and HTML drag each grant only one scoped preload action',asy
  fire('keydown',{ctrlKey:true,key:'с',code:'KeyC',target:{closest:()=>true}});await assert.rejects(api.copyMedia({}),/gesture/);
  assert.equal(calls.filter(([ch])=>ch==='rs:paste-media').length,3);
  assert.deepEqual(calls.filter(([ch])=>ch==='rs:copy-media').map(([,payload])=>payload.mode),['files','active-pixels']);
+ fire('keyup',{key:'Control'});
  const marker={hasAttribute:key=>key==='data-rs-export-grip'};
  await api.prepareMediaDrag({ids:['fixture']});
  await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
@@ -124,21 +130,32 @@ test('trusted paste and HTML drag each grant only one scoped preload action',asy
  await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
  const card={hasAttribute:key=>key==='data-rs-export-card'};
  await api.prepareMediaDrag({ids:['fixture']});
- fire('dragstart',{composedPath:()=>[card],shiftKey:true});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
- fire('dragstart',{composedPath:()=>[marker],shiftKey:true});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[card],ctrlKey:true});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[marker],ctrlKey:true});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
  fire('dragstart',{composedPath:()=>[card],isTrusted:false});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
- fire('keydown',{key:'Shift',code:'ShiftLeft'});
+ fire('keydown',{key:'Control',code:'ControlLeft'});
  fire('dragstart',{composedPath:()=>[card]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
- fire('keyup',{key:'Shift',code:'ShiftLeft',isTrusted:false});
+ fire('keyup',{key:'Control',code:'ControlLeft',isTrusted:false});
  fire('dragstart',{composedPath:()=>[card]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
- fire('keyup',{key:'Shift',code:'ShiftLeft'});
- fire('pointerdown',{shiftKey:true});
+ fire('keyup',{key:'Control',code:'ControlLeft'});
+ fire('pointerdown',{ctrlKey:true});
  fire('blur',{target:{}}); // Moving focus within the app does not clear held keys.
  fire('dragstart',{composedPath:()=>[card]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
  fire('blur',{target:windowStub});
  fire('dragstart',{composedPath:()=>[card]});assert.equal((await api.startMediaDrag({token:'known'})).started,true);
  await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
  assert.equal(calls.filter(([ch])=>ch==='rs:start-media-drag').length,2);
+ await assert.rejects(api.request('catalog.search'),/^Error: stale_page: /);
+ await api.pickLibrary({mode:'open'});
+ const losses=[],off=api.onConnectionLost(reason=>losses.push(reason));
+ await api.prepareMediaDrag({ids:['fixture']});
+ fire('dragstart',{composedPath:()=>[card]});
+ ipcListeners.get('rs:connection-lost')({},{code:'core_disconnected',message:'Library was disconnected',generation:1});
+ assert.equal(losses.length,1);assert.equal(losses[0].code,'core_disconnected');
+ await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ await assert.rejects(api.pickLibrary({mode:'reopen'}),/core_disconnected/);
+ openGeneration=2;assert.equal((await api.pickLibrary({mode:'reopen'})).connection_generation,2);
+ off();
 });
 
 test('native drag validates one-use selection, ignores reentry and releases after the native call',async()=>{
