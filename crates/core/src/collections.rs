@@ -154,7 +154,28 @@ impl Library {
             Ok(())
         })
     }
+
     pub fn search_smart_collection(&self, id: &str, page: &Page) -> Result<SearchResult, Error> {
-        self.catalog_read(|tx| query::search(tx, self, &smart(tx, id)?.query, page))
+        self.search_smart_collection_ordered(id, page, crate::CatalogSort::Id)
+    }
+
+    pub fn search_smart_collection_ordered(
+        &self,
+        id: &str,
+        page: &Page,
+        sort: crate::CatalogSort,
+    ) -> Result<SearchResult, Error> {
+        self.catalog_read(|tx| query::search_ordered(tx, self, &smart(tx, id)?.query, page, sort))
+    }
+
+    pub fn select_smart_collection_ordered(
+        &self,
+        id: &str,
+        page: &Page,
+        sort: crate::CatalogSort,
+    ) -> Result<crate::CatalogSelection, Error> {
+        self.catalog_read(|tx| {
+            query::selection_ordered(tx, self, &smart(tx, id)?.query, page, sort)
+        })
     }
 }

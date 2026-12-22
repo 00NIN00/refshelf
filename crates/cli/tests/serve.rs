@@ -1,0 +1,332 @@
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
+
+const BIN: &str = env!("CARGO_BIN_EXE_refshelf");
+
+fn cli(args: &[&str]) -> Value {
+    let output = Command::new(BIN).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+struct Session {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    changes: Vec<i64>,
+}
+
+impl Session {
+    fn start(root: &Path) -> Self {
+        let mut child = Command::new(BIN)
+            .arg("serve")
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            input,
+            output,
+            changes: Vec::new(),
+        }
+    }
+
+    fn request(&mut self, id: &str, method: &str, params: Value) -> Value {
+        writeln!(
+            &mut self.input,
+            "{}",
+            json!({"id": id, "method":method, "params":params})
+        )
+        .unwrap();
+        self.input.flush().unwrap();
+        loop {
+            let mut line = String::new();
+            assert!(
+                self.output.read_line(&mut line).unwrap() > 0,
+                "missing response to {method}"
+            );
+            let value: Value = serde_json::from_str(&line).unwrap();
+            if value["event"] == "catalog.changed" {
+                self.changes
+                    .push(value["data"]["catalog_revision"].as_i64().unwrap());
+            } else {
+                assert_eq!(value["id"], id);
+                return value;
+            }
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn serves_correlated_frames_and_reports_external_revision() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    assert_eq!(
+        session.request("hello", "protocol.info", json!({}))["result"],
+        json!({"version":1})
+    );
+    let before = session.request("start", "library.info", json!({}))["result"]["catalog_revision"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        session.request("bad", "shell.exec", json!({}))["error"]["code"],
+        "method_not_found"
+    );
+    assert_eq!(
+        session.request(
+            "bad-arg",
+            "item.preview",
+            json!({"id":"fake","path":"C:/arbitrary.gif"})
+        )["error"]["code"],
+        "invalid_params"
+    );
+
+    let tag = cli(&[
+        "tag",
+        "create",
+        root.to_str().unwrap(),
+        "CLI created",
+        "--json",
+    ]);
+    let after = session.request("poll", "library.info", json!({}))["result"]["catalog_revision"]
+        .as_i64()
+        .unwrap();
+    assert!(after > before);
+    let list = session.request("list", "tag.list", json!({}));
+    assert_eq!(list["result"][0]["id"], tag["id"]);
+    assert_eq!(session.changes, [after]);
+    assert_eq!(
+        session.request("search", "catalog.search", json!({}))["result"]["catalog_revision"],
+        after
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn cli_tag_change_preserves_gui_memberships_and_invalidates_page() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let r = root.to_str().unwrap();
+    cli(&["library", "init", r, "--json"]);
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets");
+    let mut session = Session::start(&root);
+    let report = session.request(
+        "import",
+        "item.import",
+        json!({"sources":[
+            {"path": assets.join("orbit.gif")}, {"path": assets.join("pulse.gif")}
+        ]}),
+    );
+    assert_eq!(report["result"]["added"].as_array().unwrap().len(), 2);
+    let id = report["result"]["added"][0]["id"].as_str().unwrap();
+    let tag = session.request("t", "tag.create", json!({"name":"Initial tag"}));
+    let tag_id = tag["result"]["id"].as_str().unwrap();
+    let collection = session.request("c", "collection.create", json!({"name":"GUI favourites"}));
+    let collection_id = collection["result"]["id"].as_str().unwrap();
+    let assign = session.request(
+        "assign",
+        "item.assign",
+        json!({
+            "ids":[id], "patch":{"add_tags":[tag_id],"add_collections":[collection_id]}
+        }),
+    );
+    assert_eq!(assign["result"]["affected"], 2);
+    let first = session.request("first", "catalog.search", json!({"page":{"limit":1}}));
+    let next = first["result"]["next_page"].clone();
+    assert!(!next.is_null());
+
+    cli(&["tag", "rename", r, tag_id, "CLI renamed", "--json"]);
+    assert!(
+        session
+            .request("stale", "catalog.search", json!({"page":next}))
+            .get("error")
+            .is_some()
+    );
+    let card = session.request("card", "item.info", json!({"id":id}));
+    assert_eq!(card["result"]["tags"], json!([tag_id]));
+    assert_eq!(card["result"]["collections"], json!([collection_id]));
+    let preview = session.request("preview", "item.preview", json!({"id":id}));
+    let resolved = Path::new(preview["result"]["path"].as_str().unwrap());
+    assert!(resolved.starts_with(root.join("media").canonicalize().unwrap()));
+    assert_eq!(preview["result"]["media_type"], "gif");
+    assert!(session.changes.len() >= 2);
+}
+
+#[test]
+fn sorts_and_selects_globally_without_changing_cli_order() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let r = root.to_str().unwrap();
+    cli(&["library", "init", r, "--json"]);
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO cards(id,name,byte_size,media_type,created_at,state)
+         VALUES ('a','Zulu',10,'gif','2024-01-03','available'),
+                ('b','Apple',30,'jpeg','2024-01-01','available'),
+                ('c','Banana',20,'mp4','2024-01-04','available'),
+                ('d','Banana',20,'png','2024-01-02','available'),
+                ('e','Banana',20,'png','2024-01-02','available');
+         INSERT INTO notifications(id,card_id,kind,path)
+         VALUES ('notice','b','rediscovered','fixture.jpg');",
+    )
+    .unwrap();
+    drop(db);
+    let query_file = area.path().join("query.json");
+    std::fs::write(&query_file, "{}").unwrap();
+    let legacy = cli(&["search", r, query_file.to_str().unwrap(), "--json"]);
+    let ids = |items: &Value| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&legacy["items"]), ["a", "b", "c", "d", "e"]);
+    let mut session = Session::start(&root);
+    for (sort, expected) in [
+        ("newest", ["c", "a", "d", "e", "b"]),
+        ("oldest", ["b", "d", "e", "a", "c"]),
+        ("name", ["b", "c", "d", "e", "a"]),
+        ("name-desc", ["a", "c", "d", "e", "b"]),
+        ("size", ["b", "c", "d", "e", "a"]),
+        ("type", ["a", "b", "d", "e", "c"]),
+    ] {
+        let mut page = json!({"limit":2});
+        let mut all = Vec::new();
+        loop {
+            let frame = session.request("sort", "catalog.search", json!({"page":page,"sort":sort}));
+            let result = &frame["result"];
+            assert_eq!(result["total"], 5, "{frame:?}");
+            all.extend(ids(&result["items"]));
+            page = result["next_page"].clone();
+            if page.is_null() {
+                break;
+            }
+        }
+        assert_eq!(all, expected, "sort {sort}");
+    }
+    let intent = session.request(
+        "smart",
+        "smart.create",
+        json!({"name":"Apple only","query":{"text":"apple"}}),
+    );
+    let smart_id = intent["result"]["id"].as_str().unwrap();
+    let smart = session.request(
+        "smart-ids",
+        "smart.selection",
+        json!({"id":smart_id,"sort":"name"}),
+    );
+    assert_eq!(
+        smart["result"]["items"],
+        json!([{"id":"b","tags":[],"collections":[]}])
+    );
+    let selection = session.request(
+        "select",
+        "catalog.selection",
+        json!({"page":{"limit":2},"sort":"newest"}),
+    );
+    assert_eq!(ids(&selection["result"]["items"]), ["c", "a"]);
+    let wrong = session.request(
+        "wrong",
+        "catalog.selection",
+        json!({"page":selection["result"]["next_page"],"sort":"oldest"}),
+    );
+    assert_eq!(wrong["error"]["code"], "invalid_query");
+    let second = session.request(
+        "second",
+        "catalog.selection",
+        json!({"page":selection["result"]["next_page"],"sort":"newest"}),
+    );
+    assert_eq!(ids(&second["result"]["items"]), ["d", "e"]);
+    let notices = session.request("notices", "notification.list", json!({}));
+    assert_eq!(notices["result"][0]["unread"], true);
+    assert_eq!(notices["result"][0]["card_id"], "b");
+    let noted = session.request("ack", "notification.read", json!({"id":"notice"}));
+    assert_eq!(noted["result"]["read"], "notice");
+    let stale = session.request(
+        "stale",
+        "catalog.selection",
+        json!({"page":second["result"]["next_page"],"sort":"newest"}),
+    );
+    assert_eq!(stale["error"]["code"], "stale_page");
+    assert_eq!(
+        session.request("read", "notification.list", json!({}))["result"][0]["unread"],
+        false
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn previews_owned_jpeg_png_and_browser_video() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let png = area.path().join("pixel.png");
+    // Authored one-pixel uncompressed RGBA PNG, no external dependency.
+    std::fs::write(
+        &png,
+        [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 16, 73, 68, 65, 84, 120, 1, 1, 5, 0, 250,
+            255, 0, 255, 0, 0, 255, 5, 0, 1, 255, 250, 92, 136, 209, 0, 0, 0, 0, 73, 69, 78, 68,
+            174, 66, 96, 130,
+        ],
+    )
+    .unwrap();
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets");
+    let mut session = Session::start(&root);
+    let imports = session.request(
+        "images",
+        "item.import",
+        json!({"sources":[
+            {"path": assets.join("photo-1441974231531-c6227db76b6e.jpg")},
+            {"path": png}
+        ]}),
+    );
+    assert_eq!(
+        imports["result"]["added"].as_array().unwrap().len(),
+        2,
+        "{imports:?}"
+    );
+    for entry in imports["result"]["added"].as_array().unwrap() {
+        let preview = session.request("show", "item.preview", json!({"id":entry["id"]}));
+        assert_eq!(preview["result"]["media_type"], "image", "{preview:?}");
+        assert!(Path::new(preview["result"]["path"].as_str().unwrap()).is_file());
+    }
+    // SQLite fixture represents an already validated import. An MP4 import
+    // itself can require a configured external decoder, outside this test.
+    let video = root.join("media").join("fixture.mp4");
+    std::fs::copy(assets.join("flower.mp4"), &video).unwrap();
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO cards(id,name,media_type,state,own_path,byte_size)
+         VALUES ('video','fixture.mp4','mp4','available','media/fixture.mp4',?1)",
+        [std::fs::metadata(&video).unwrap().len() as i64],
+    )
+    .unwrap();
+    drop(db);
+    let preview = session.request("video", "item.preview", json!({"id":"video"}));
+    assert_eq!(preview["result"]["media_type"], "video", "{preview:?}");
+}

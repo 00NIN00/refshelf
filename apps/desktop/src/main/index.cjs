@@ -1,0 +1,117 @@
+'use strict';
+const {app,BrowserWindow,dialog,ipcMain,protocol,session}=require('electron');
+const {randomUUID}=require('node:crypto');
+const path=require('node:path');
+const fs=require('node:fs/promises');
+const {Readable}=require('node:stream');
+const {execFile}=require('node:child_process');
+const {promisify}=require('node:util');
+const exec=promisify(execFile);
+const {allowed,record,previewMime,range}=require('./policy.cjs');
+const {ImportGrants}=require('./import-grants.cjs');
+const {Core}=require('./child.cjs');
+protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
+const entry='refshelf://app/index.html';
+const dist=path.resolve(__dirname,'../../dist');
+const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
+const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data:; media-src rs-media:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'";
+const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
+let win,core,selecting=false,mutating=0,dialogOpen=false,timer,polling=false;
+const files=new ImportGrants(),previews=new Map(),byItem=new Map();
+function assertFrame(ev){if(!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
+function active(){if(!core||core.closed||selecting)throw Error('Сначала откройте библиотеку.');return core;}
+async function asset(req){
+ try{const u=new URL(req.url);if(req.method!=='GET'||u.host!=='app')return new Response(null,{status:404});
+ const rel=decodeURIComponent(u.pathname).slice(1);
+ if(rel!=='index.html'&&!/^assets\/[A-Za-z0-9._-]+$/.test(rel))return new Response(null,{status:404});
+ const mime=types[path.extname(rel)];if(!mime)return new Response(null,{status:404});
+ const body=await fs.readFile(path.join(dist,rel));
+ return new Response(body,{headers:{'Content-Type':mime,'Content-Security-Policy':CSP,'X-Content-Type-Options':'nosniff'}});
+ }catch{return new Response(null,{status:404});}
+}
+async function preview(req){
+ let file;
+ try{
+  const u=new URL(req.url),token=u.pathname.slice(1),id=previews.get(token),client=core;
+  if(u.host!=='local'||!['GET','HEAD'].includes(req.method)||!client)return new Response(null,{status:404});
+  const picked=files.get(token);
+  if(!id&&!picked)return new Response(null,{status:404});
+  const filePath=picked||(await client.request('item.preview',{id})).path;
+  if(client!==core||!path.isAbsolute(filePath))return new Response(null,{status:404});
+  file=picked?await files.openPreview(token):await fs.open(filePath,'r');
+  const stat=await file.stat();if(!stat.isFile()||stat.size<1)throw Error();
+  const buf=Buffer.alloc(16);const {bytesRead}=await file.read(buf,0,16,0);
+  const mime=previewMime(filePath,buf.subarray(0,bytesRead));
+  if(!mime||client!==core||(picked&&!files.has(token)))return new Response(null,{status:415});
+  const slice=range(req.headers.get('range'),stat.size);
+  if(slice===false)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+stat.size}});
+  const [start,end]=slice||[0,stat.size-1];
+  const headers={'Content-Type':mime,'Content-Length':String(end-start+1),'Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cache-Control':'no-store'};
+  if(slice)headers['Content-Range']='bytes '+start+'-'+end+'/'+stat.size;
+  if(req.method==='HEAD')return new Response(null,{status:slice?206:200,headers});
+  const stream=file.createReadStream({start,end,autoClose:true});file=null;
+  return new Response(Readable.toWeb(stream),{status:slice?206:200,headers});
+ }catch{return new Response(null,{status:404});}finally{if(file)await file.close().catch(()=>{});}
+}
+async function chooseLibrary(options){
+ if(!record(options)||!['open','new'].includes(options.mode))throw Error('Invalid library action');
+ if(selecting||mutating||dialogOpen)throw Error('Дождитесь завершения текущей операции.');
+ selecting=true;let next;
+ try{
+  const r=await dialog.showOpenDialog(win,{title:options.mode==='new'?'Выберите пустую папку для новой библиотеки':'Открыть библиотеку RefShelf',properties:['openDirectory',...(options.mode==='new'?['createDirectory']:[])]});
+  if(r.canceled||r.filePaths.length!==1)return null;
+  const dir=r.filePaths[0];
+  if(options.mode==='new')await exec(exe,['library','init',dir,'--json'],{windowsHide:true,maxBuffer:1024*1024});
+  next=new Core(exe,dir,data=>{if(core===next&&win&&!win.isDestroyed())win.webContents.send('rs:changed',data)});
+  const version=await next.request('protocol.info');if(version.version!==1)throw Error('Неподдерживаемая версия протокола');
+  const info=await next.request('library.info');core?.stop();core=next;files.clear();previews.clear();byItem.clear();return info;
+ }finally{if(next&&next!==core)next.stop();selecting=false;}
+}
+async function chooseFiles(){
+ const client=active();if(dialogOpen)throw Error('Диалог уже открыт');dialogOpen=true;
+ try{const r=await dialog.showOpenDialog(win,{title:'Импорт медиа',properties:['openFile','multiSelections'],filters:[{name:'Медиа',extensions:['jpeg','jpg','jfif','png','gif','webp','heic','heif','mp4','webm']}]});
+ if(client!==core||r.canceled)return [];
+ if(r.filePaths.length>512||files.size+r.filePaths.length>8192)throw Error('Слишком много файлов; откройте библиотеку заново.');
+ return await files.pick(r.filePaths);
+ }finally{dialogOpen=false;}
+}
+async function request(method,params){
+ if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
+ const client=active();
+ if(method==='item.preview'){
+   if(typeof params.id!=='string'||params.id.length>128||!params.id)throw Error('Invalid item ID');
+   const {media_type}=await client.request(method,{id:params.id});if(client!==core)throw Error('Library changed');
+   let token=byItem.get(params.id);if(!token){token=randomUUID();byItem.set(params.id,token);previews.set(token,params.id);}
+   return {url:'rs-media://local/'+token,media_type};
+ }
+ const importing=method==='item.import'?files.begin(params):null;
+ if(importing)params=importing.params;
+ const write=/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
+ if(write)mutating++;
+ try{
+  if(method==='item.trash'){
+   if(dialogOpen||!Array.isArray(params.ids)||!params.ids.length||params.ids.length>512||params.ids.some(i=>typeof i!=='string'))throw Error('Недопустимый выбор');
+   const ids=[...new Set(params.ids)];dialogOpen=true;
+   try{const {response}=await dialog.showMessageBox(win,{type:'warning',title:'Корзина Windows',message:'Переместить выбранные файлы в системную корзину?',detail:'Карточек: '+ids.length+'. Если файл находится в подключённой папке, в корзину попадёт внешний оригинал.',buttons:['Отмена','В корзину'],defaultId:0,cancelId:0,noLink:true});
+   if(response!==1)throw Error('Операция отменена');}finally{dialogOpen=false;}
+   params={ids};
+  }
+  const result=await client.request(method,params);
+  return importing?files.finish(importing,result):result;
+ }finally{if(importing)files.unlock(importing);if(write)mutating--;}
+}
+function openWindow(){
+ win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',webPreferences:{preload:path.resolve(__dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
+ win.removeMenu();win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());win.webContents.on('will-attach-webview',e=>e.preventDefault());
+ win.on('closed',()=>{core?.stop();core=null;win=null;files.clear();previews.clear();byItem.clear()});
+ win.loadURL(entry);return win;
+}
+app.whenReady().then(()=>{
+ session.defaultSession.setPermissionRequestHandler((_w,_p,cb)=>cb(false));session.defaultSession.setPermissionCheckHandler(()=>false);
+ session.defaultSession.on('will-download',e=>e.preventDefault());
+ protocol.handle('refshelf',asset);protocol.handle('rs-media',preview);
+ for(const [ch,fn] of Object.entries({'rs:request':request,'rs:library':chooseLibrary,'rs:imports':chooseFiles,'rs:release-imports':handles=>files.release(handles)}))ipcMain.handle(ch,(ev,...args)=>{assertFrame(ev);return fn(...args)});
+ openWindow();
+ timer=setInterval(async()=>{if(polling||!core||core.closed||selecting||core.pending.size)return;polling=true;try{await core.request('library.info')}catch{}finally{polling=false;}},1500);timer.unref();
+});
+app.on('window-all-closed',()=>app.quit());app.on('will-quit',()=>{clearInterval(timer);core?.stop()});

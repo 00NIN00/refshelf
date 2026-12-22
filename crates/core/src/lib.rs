@@ -27,7 +27,10 @@ pub use import::{ImportFailure, ImportInput, ImportReport, ImportRequest, Import
 pub use item::ItemInfo;
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
 pub use notifications::Notification;
-pub use query::{MatchMode, Page, PageCursor, QuerySpec, SearchResult};
+pub use query::{
+    CatalogSelection, CatalogSort, MatchMode, Page, PageCursor, QuerySpec, SearchResult,
+    SelectionItem,
+};
 pub use sources::Source;
 pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
 pub use trash::{TrashFailure, TrashReport, TrashedItem};

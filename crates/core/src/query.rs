@@ -1,4 +1,4 @@
-use rusqlite::{Connection, functions::FunctionFlags, params};
+use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, ErrorCode, ItemInfo, Library, catalog, db, item, tags};
@@ -43,6 +43,42 @@ impl Default for QuerySpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CatalogSort {
+    #[default]
+    Id,
+    Newest,
+    Oldest,
+    Name,
+    NameDesc,
+    Size,
+    Type,
+}
+
+impl CatalogSort {
+    fn is_default(value: &Self) -> bool {
+        *value == Self::default()
+    }
+
+    fn keys(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        const NONE: &str = "CAST(0 AS INTEGER)";
+        const NAME: &str = "rfs_fold(c.name)";
+        const KIND: &str = "CASE WHEN c.media_type='gif' THEN 0
+            WHEN c.media_type IN ('jpeg','png','webp','heic','heif') THEN 1
+            WHEN c.media_type IN ('mp4','webm') THEN 2 ELSE 3 END";
+        match self {
+            Self::Id => ("c.id", NONE, "ASC", ">"),
+            Self::Newest => ("c.created_at", NONE, "DESC", "<"),
+            Self::Oldest => ("c.created_at", NONE, "ASC", ">"),
+            Self::Name => (NAME, NONE, "ASC", ">"),
+            Self::NameDesc => (NAME, NONE, "DESC", "<"),
+            Self::Size => ("coalesce(c.byte_size,-1)", NONE, "DESC", "<"),
+            Self::Type => (KIND, NAME, "ASC", ">"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageCursor {
@@ -50,6 +86,8 @@ pub struct PageCursor {
     pub revision: i64,
     pub library_id: String,
     pub query: QuerySpec,
+    #[serde(default, skip_serializing_if = "CatalogSort::is_default")]
+    pub sort: CatalogSort,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -74,6 +112,28 @@ pub struct SearchResult {
     pub items: Vec<ItemInfo>,
     pub total: i64,
     pub next_page: Option<Page>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SelectionItem {
+    pub id: String,
+    pub tags: Vec<String>,
+    pub collections: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CatalogSelection {
+    pub catalog_revision: i64,
+    pub items: Vec<SelectionItem>,
+    pub total: i64,
+    pub next_page: Option<Page>,
+}
+
+struct IdPage {
+    revision: i64,
+    ids: Vec<String>,
+    total: i64,
+    next_page: Option<Page>,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -125,18 +185,20 @@ const MATCHES: &str = "FROM cards c WHERE c.state!='archived'
     OR (json_extract(?1,'$.match')='OR' AND EXISTS(SELECT 1 FROM card_tags ct JOIN json_each(?1,'$.include') inc
         ON inc.value=ct.tag_id WHERE ct.card_id=c.id)))";
 
-pub(crate) fn search(
+fn page_ids(
     connection: &Connection,
     library: &Library,
     query: &QuerySpec,
     page: &Page,
-) -> Result<SearchResult, Error> {
+    sort: CatalogSort,
+) -> Result<IdPage, Error> {
     if !(1..=500).contains(&page.limit) {
         return Err(invalid("Page limit must be between 1 and 500"));
     }
     let revision = db::metadata(connection)?.0;
     if let Some(cursor) = &page.cursor {
         if cursor.query != *query
+            || cursor.sort != sort
             || cursor.library_id != library.id
             || cursor.revision < 0
             || cursor.after.is_empty()
@@ -162,62 +224,150 @@ pub(crate) fn search(
     let mut normalized = query.clone();
     normalized.text = tags::fold(query.text.trim());
     let json = serde_json::to_string(&normalized).map_err(|error| invalid(error.to_string()))?;
-    if let Some(cursor) = &page.cursor {
-        let matches: bool = connection.query_row(
-            &format!("SELECT EXISTS(SELECT 1 {MATCHES} AND c.id=?2)"),
-            params![json, cursor.after],
-            |row| row.get(0),
-        )?;
-        if !matches {
-            return Err(invalid("Cursor item is not in this query"));
-        }
-    }
+    let (key, subkey, direction, compare) = sort.keys();
+    let mut after = None;
+    let (key_value, subkey_value) = if let Some(cursor) = &page.cursor {
+        let keys = connection
+            .query_row(
+                &format!("SELECT {key},{subkey} {MATCHES} AND c.id=?2"),
+                params![json, cursor.after],
+                |row| Ok((row.get::<_, Value>(0)?, row.get::<_, Value>(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| invalid("Cursor item is not in this query"))?;
+        after = Some(cursor.after.as_str());
+        keys
+    } else {
+        (Value::Null, Value::Null)
+    };
     let total: i64 =
         connection.query_row(&format!("SELECT count(*) {MATCHES}"), [&json], |row| {
             row.get(0)
         })?;
-    let after = page
-        .cursor
-        .as_ref()
-        .map(|cursor| cursor.after.as_str())
-        .unwrap_or("");
-    let ids = connection
-        .prepare(&format!(
-            "SELECT c.id {MATCHES} AND c.id>?2 ORDER BY c.id LIMIT ?3"
-        ))?
-        .query_map(params![json, after, page.limit + 1], |row| {
-            row.get::<_, String>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let more = ids.len() > page.limit as usize;
-    let mut items = Vec::new();
-    for id in ids.iter().take(page.limit as usize) {
-        items.push(item::read(connection, id)?);
-    }
-    let next_page = if more {
+    let mut ids = if sort == CatalogSort::Id {
+        // Preserve the established ID-keyset API and its inexpensive index scan.
+        connection
+            .prepare(&format!(
+                "SELECT c.id {MATCHES} AND c.id>?2 ORDER BY c.id LIMIT ?3"
+            ))?
+            .query_map(params![json, after.unwrap_or(""), page.limit + 1], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        connection
+            .prepare(&format!(
+                "SELECT c.id {MATCHES}
+                 AND (?2 IS NULL OR ({key},{subkey}) {compare} (?3,?4)
+                    OR (({key},{subkey})=(?3,?4) AND c.id>?2))
+                 ORDER BY {key} {direction},{subkey} {direction},c.id ASC LIMIT ?5"
+            ))?
+            .query_map(
+                params![json, after, key_value, subkey_value, page.limit + 1],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let next_page = if ids.len() > page.limit as usize {
+        ids.truncate(page.limit as usize);
         Some(Page {
             limit: page.limit,
             cursor: Some(PageCursor {
-                after: items.last().unwrap().id.clone(),
+                after: ids.last().unwrap().clone(),
                 revision,
                 library_id: library.id.clone(),
                 query: query.clone(),
+                sort,
             }),
         })
     } else {
         None
     };
-    Ok(SearchResult {
-        query_version: 1,
-        catalog_revision: revision,
-        items,
+    Ok(IdPage {
+        revision,
+        ids,
         total,
         next_page,
     })
 }
 
+pub(crate) fn search_ordered(
+    connection: &Connection,
+    library: &Library,
+    query: &QuerySpec,
+    page: &Page,
+    sort: CatalogSort,
+) -> Result<SearchResult, Error> {
+    let found = page_ids(connection, library, query, page, sort)?;
+    let items = found
+        .ids
+        .iter()
+        .map(|id| item::read(connection, id))
+        .collect::<Result<_, _>>()?;
+    Ok(SearchResult {
+        query_version: 1,
+        catalog_revision: found.revision,
+        items,
+        total: found.total,
+        next_page: found.next_page,
+    })
+}
+
+pub(crate) fn selection_ordered(
+    connection: &Connection,
+    library: &Library,
+    query: &QuerySpec,
+    page: &Page,
+    sort: CatalogSort,
+) -> Result<CatalogSelection, Error> {
+    let found = page_ids(connection, library, query, page, sort)?;
+    let mut tags =
+        connection.prepare("SELECT tag_id FROM card_tags WHERE card_id=?1 ORDER BY tag_id")?;
+    let mut collections = connection.prepare(
+        "SELECT collection_id FROM collection_cards WHERE card_id=?1 ORDER BY collection_id",
+    )?;
+    let mut items = Vec::with_capacity(found.ids.len());
+    for id in found.ids {
+        let tags = tags
+            .query_map([&id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let collections = collections
+            .query_map([&id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        items.push(SelectionItem {
+            id,
+            tags,
+            collections,
+        });
+    }
+    Ok(CatalogSelection {
+        catalog_revision: found.revision,
+        items,
+        total: found.total,
+        next_page: found.next_page,
+    })
+}
+
 impl Library {
     pub fn search(&self, query: &QuerySpec, page: &Page) -> Result<SearchResult, Error> {
-        self.catalog_read(|tx| search(tx, self, query, page))
+        self.search_ordered(query, page, CatalogSort::Id)
+    }
+
+    pub fn search_ordered(
+        &self,
+        query: &QuerySpec,
+        page: &Page,
+        sort: CatalogSort,
+    ) -> Result<SearchResult, Error> {
+        self.catalog_read(|tx| search_ordered(tx, self, query, page, sort))
+    }
+
+    pub fn selection_ordered(
+        &self,
+        query: &QuerySpec,
+        page: &Page,
+        sort: CatalogSort,
+    ) -> Result<CatalogSelection, Error> {
+        self.catalog_read(|tx| selection_ordered(tx, self, query, page, sort))
     }
 }

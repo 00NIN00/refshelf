@@ -1,0 +1,25 @@
+{
+  "name": "refshelf-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "src/main/index.cjs",
+  "description": "Local RefShelf desktop client",
+  "scripts": {
+    "build": "vite build",
+    "start": "electron .",
+    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "vite": "8.4.5",
+    "typescript": "7.1.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  }
+}

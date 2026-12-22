@@ -1,0 +1,502 @@
+use refshelf_core::{
+    AssignmentPatch, CatalogSort, Error, ImportInput, ImportRequest, Library, Page, QuerySpec,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, BufRead, Read, Write},
+    path::{Component, Path, PathBuf},
+    process::ExitCode,
+};
+
+const VERSION: u32 = 1;
+const MAX_FRAME: usize = 1024 * 1024;
+const MAX_IMPORTS: usize = 512;
+
+#[derive(Debug, Serialize)]
+struct Failure {
+    code: &'static str,
+    message: String,
+}
+
+impl Failure {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::new(error.code().as_str(), error.to_string())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    id: String,
+    method: String,
+    #[serde(default = "empty_params")]
+    params: Value,
+}
+
+fn empty_params() -> Value {
+    json!({})
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Id {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Name {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdName {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ids {
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    #[serde(default)]
+    query: QuerySpec,
+    #[serde(default)]
+    page: Page,
+    #[serde(default)]
+    sort: CatalogSort,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmartSearch {
+    id: String,
+    #[serde(default)]
+    page: Page,
+    #[serde(default)]
+    sort: CatalogSort,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmartCreate {
+    name: String,
+    query: QuerySpec,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmartUpdate {
+    id: String,
+    name: String,
+    query: QuerySpec,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemAssign {
+    ids: Vec<String>,
+    patch: AssignmentPatch,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemEdit {
+    id: String,
+    note: Option<String>,
+    favorite: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportSource {
+    path: PathBuf,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    sources: Vec<ImportSource>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    collections: Vec<String>,
+}
+
+fn parse<T: DeserializeOwned>(params: Value) -> Result<T, Failure> {
+    serde_json::from_value(params)
+        .map_err(|error| Failure::new("invalid_params", error.to_string()))
+}
+
+fn check_nonempty(ids: &[String]) -> Result<(), Failure> {
+    if ids.is_empty() {
+        return Err(Failure::new("invalid_params", "Select at least one item"));
+    }
+    Ok(())
+}
+
+fn unavailable() -> Failure {
+    Failure::new("preview_unavailable", "Item has no available local preview")
+}
+
+fn reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+// Catalog-derived paths only; never accept an arbitrary path as a preview
+// argument. Reject nonregular files, replaced path components and directory
+// or file aliases. The main process must not expose the path as a file API.
+fn plain_path(path: &Path) -> bool {
+    let mut at = PathBuf::new();
+    for component in path.components() {
+        at.push(component.as_os_str());
+        match component {
+            Component::Prefix(_) | Component::RootDir => continue,
+            Component::Normal(_) => (),
+            _ => return false,
+        }
+        let Ok(metadata) = at.symlink_metadata() else {
+            return false;
+        };
+        if reparse(&metadata) || (at != path && !metadata.is_dir()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn preview(root: &Path, library: &Library, id: &str) -> Result<Value, Failure> {
+    let card = library.item_info(id)?;
+    if card.state != "available" {
+        return Err(unavailable());
+    }
+    let format = card.media_type.as_deref().ok_or_else(unavailable)?;
+    let (path, own) = if let Some(owned) = card.own_path.as_deref() {
+        let relative = Path::new(owned);
+        if !relative.starts_with("media")
+            || relative.components().count() < 2
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(unavailable());
+        }
+        (root.join(relative), true)
+    } else if let Some(external) = card.external_path {
+        (PathBuf::from(external), false)
+    } else {
+        return Err(unavailable());
+    };
+    if !path.is_absolute() || !plain_path(&path) {
+        return Err(unavailable());
+    }
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(unavailable)?;
+    let kind = match (format, extension.as_str()) {
+        ("jpeg", "jpg" | "jpeg" | "jfif") | ("png", "png") | ("webp", "webp") => "image",
+        ("gif", "gif") => "gif",
+        ("mp4", "mp4") | ("webm", "webm") => "video",
+        _ => return Err(unavailable()),
+    };
+    let metadata = path.symlink_metadata().map_err(|_| unavailable())?;
+    if !metadata.is_file()
+        || reparse(&metadata)
+        || card
+            .byte_size
+            .is_some_and(|size| u64::try_from(size).ok() != Some(metadata.len()))
+    {
+        return Err(unavailable());
+    }
+    let resolved = path.canonicalize().map_err(|_| unavailable())?;
+    let in_root = |allowed: &Path| {
+        plain_path(allowed)
+            && allowed
+                .canonicalize()
+                .is_ok_and(|allowed| resolved != allowed && resolved.starts_with(allowed))
+    };
+    let allowed = if own {
+        in_root(&root.join("media"))
+    } else {
+        library
+            .sources()?
+            .into_iter()
+            .any(|source| source.enabled && in_root(Path::new(&source.path)))
+    };
+    if !allowed {
+        return Err(unavailable());
+    }
+    Ok(json!({"path":resolved,"media_type":kind}))
+}
+
+fn dispatch(root: &Path, method: &str, params: Value) -> Result<Value, Failure> {
+    let read = || Library::open_read_only(root).map_err(Failure::from);
+    let write = || Library::open(root).map_err(Failure::from);
+    match method {
+        "protocol.info" => {
+            parse::<Empty>(params)?;
+            Ok(json!({"version":VERSION}))
+        }
+        "library.info" => {
+            parse::<Empty>(params)?;
+            Ok(json!(read()?.info()?))
+        }
+        "catalog.search" | "catalog.selection" => {
+            let Search { query, page, sort } = parse(params)?;
+            let library = read()?;
+            Ok(if method == "catalog.search" {
+                json!(library.search_ordered(&query, &page, sort)?)
+            } else {
+                json!(library.selection_ordered(&query, &page, sort)?)
+            })
+        }
+        "notification.list" => {
+            parse::<Empty>(params)?;
+            Ok(json!(read()?.notifications()?))
+        }
+        "notification.read" => {
+            let Id { id } = parse(params)?;
+            write()?.mark_notification_read(&id)?;
+            Ok(json!({"read":id}))
+        }
+        "item.info" => {
+            let Id { id } = parse(params)?;
+            Ok(json!(read()?.item_info(&id)?))
+        }
+        "item.preview" => {
+            let Id { id } = parse(params)?;
+            preview(root, &read()?, &id)
+        }
+        "item.assign" => {
+            let ItemAssign { ids, patch } = parse(params)?;
+            check_nonempty(&ids)?;
+            Ok(json!({"affected":write()?.update_assignments(&ids,&patch)?}))
+        }
+        "item.edit" => {
+            let ItemEdit { id, note, favorite } = parse(params)?;
+            if note.is_none() && favorite.is_none() {
+                return Err(Failure::new("invalid_params", "No item changes requested"));
+            }
+            Ok(json!(write()?.edit_item(&id, note.as_deref(), favorite)?))
+        }
+        "item.rename" => {
+            let IdName { id, name } = parse(params)?;
+            Ok(json!(write()?.rename(&id, &name)?))
+        }
+        "item.import" => {
+            let Import {
+                sources,
+                tags,
+                collections,
+            } = parse(params)?;
+            if sources.is_empty()
+                || sources.len() > MAX_IMPORTS
+                || sources.iter().any(|source| !source.path.is_absolute())
+            {
+                return Err(Failure::new(
+                    "invalid_params",
+                    "Expected 1–512 approved absolute import paths",
+                ));
+            }
+            let sources = sources
+                .into_iter()
+                .map(|source| ImportInput {
+                    path: source.path,
+                    name: source.name,
+                })
+                .collect();
+            Ok(json!(write()?.import(ImportRequest {
+                sources,
+                tags,
+                collections,
+                ..Default::default()
+            })))
+        }
+        "item.trash" => {
+            let Ids { ids } = parse(params)?;
+            check_nonempty(&ids)?;
+            Ok(json!(write()?.trash(&ids, None)))
+        }
+        "tag.list" | "collection.list" | "smart.list" => {
+            parse::<Empty>(params)?;
+            let library = read()?;
+            Ok(match method {
+                "tag.list" => json!(library.tags()?),
+                "collection.list" => json!(library.collections()?),
+                _ => json!(library.smart_collections()?),
+            })
+        }
+        "tag.create" | "collection.create" => {
+            let Name { name } = parse(params)?;
+            let library = write()?;
+            Ok(if method == "tag.create" {
+                json!(library.create_tag(&name)?)
+            } else {
+                json!(library.create_collection(&name)?)
+            })
+        }
+        "tag.rename" | "collection.rename" => {
+            let IdName { id, name } = parse(params)?;
+            let library = write()?;
+            Ok(if method == "tag.rename" {
+                json!(library.rename_tag(&id, &name)?)
+            } else {
+                json!(library.rename_collection(&id, &name)?)
+            })
+        }
+        "tag.delete" | "collection.delete" | "smart.delete" => {
+            let Id { id } = parse(params)?;
+            let library = write()?;
+            match method {
+                "tag.delete" => library.delete_tag(&id)?,
+                "collection.delete" => library.delete_collection(&id)?,
+                _ => library.delete_smart_collection(&id)?,
+            };
+            Ok(json!({"deleted":id}))
+        }
+        "smart.create" => {
+            let SmartCreate { name, query } = parse(params)?;
+            Ok(json!(write()?.create_smart_collection(&name, &query)?))
+        }
+        "smart.update" => {
+            let SmartUpdate { id, name, query } = parse(params)?;
+            Ok(json!(write()?.update_smart_collection(&id, &name, &query)?))
+        }
+        "smart.search" | "smart.selection" => {
+            let SmartSearch { id, page, sort } = parse(params)?;
+            let library = read()?;
+            Ok(if method == "smart.search" {
+                json!(library.search_smart_collection_ordered(&id, &page, sort)?)
+            } else {
+                json!(library.select_smart_collection_ordered(&id, &page, sort)?)
+            })
+        }
+        _ => Err(Failure::new("method_not_found", "Unknown IPC method")),
+    }
+}
+
+fn send(output: &mut impl Write, value: &Value) -> io::Result<()> {
+    serde_json::to_writer(&mut *output, value)?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
+
+fn run(
+    root: &Path,
+    mut input: impl BufRead,
+    mut output: impl Write,
+    mut revision: i64,
+) -> io::Result<()> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        // Take limits allocation even if a writer never sends a newline.
+        let len = Read::by_ref(&mut input)
+            .take((MAX_FRAME + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        if len == 0 {
+            return Ok(());
+        }
+        if len > MAX_FRAME {
+            send(
+                &mut output,
+                &json!({"id":null,"error":Failure::new("frame_too_large","Maximum request is 1 MiB")}),
+            )?;
+            return Ok(());
+        }
+        let request: Request = match serde_json::from_slice::<Request>(&line) {
+            Ok(request) if !request.id.is_empty() && request.id.len() <= 128 => request,
+            _ => {
+                send(
+                    &mut output,
+                    &json!({"id":null,"error":Failure::new("invalid_request","Expected one JSON request with a string id")}),
+                )?;
+                continue;
+            }
+        };
+        let response = match dispatch(root, &request.method, request.params) {
+            Ok(result) => json!({"id":request.id,"result":result}),
+            Err(error) => json!({"id":request.id,"error":error}),
+        };
+        send(&mut output, &response)?;
+        let observed = if request.method == "library.info" {
+            response["result"]["catalog_revision"].as_i64()
+        } else {
+            Library::open_read_only(root)
+                .and_then(|library| library.info())
+                .ok()
+                .map(|info| info.catalog_revision)
+        };
+        if let Some(observed) = observed
+            && observed != revision
+        {
+            revision = observed;
+            send(
+                &mut output,
+                &json!({"event":"catalog.changed","data":{"catalog_revision":revision}}),
+            )?;
+        }
+    }
+}
+
+pub(super) fn command(root: &Path) -> ExitCode {
+    if !root.is_absolute() {
+        return super::failure(
+            true,
+            2,
+            "usage",
+            "Usage: refshelf serve <absolute-approved-library-path>",
+        );
+    }
+    let root = match root.canonicalize() {
+        Ok(root) => root,
+        Err(error) => return super::core_failure(true, error.into()),
+    };
+    let info = match Library::open_read_only(&root).and_then(|library| library.info()) {
+        Ok(info) => info,
+        Err(error) => return super::core_failure(true, error),
+    };
+    match run(
+        &root,
+        io::stdin().lock(),
+        io::stdout().lock(),
+        info.catalog_revision,
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => super::core_failure(true, error.into()),
+    }
+}

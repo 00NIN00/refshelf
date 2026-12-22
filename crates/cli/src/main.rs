@@ -9,9 +9,10 @@ use std::{
 use refshelf_core::{Error, Library};
 mod catalog;
 mod items;
+mod serve;
 use serde_json::json;
 
-const USAGE: &str = "Usage: refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]\n       refshelf item trash <library> <item-ids...> [--json]";
+const USAGE: &str = "Usage: refshelf serve <absolute-approved-library-path>\n       refshelf library <init|info|check> <path> [--json]\n       refshelf library recover <source> <new-destination> [--json]\n       refshelf import <library> [--tag <id>] [--collection <id>] [--ffmpeg <exe>] [--heif-directory <dir>] <files...> [--json]\n       refshelf item info <library> <id> [--json]\n       refshelf item rename <library> <id> <new-stem> [--json]\n       refshelf item trash <library> <item-ids...> [--json]";
 
 fn main() -> ExitCode {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         return catalog::command(group, &args[1..], json);
     }
     match args.as_slice() {
+        [group, path] if group == "serve" => return serve::command(Path::new(path)),
         [group, tail @ ..] if group == "update" => return items::update(tail, json),
         [group, tail @ ..] if group == "import" => return items::import(tail, json),
         [group, tail @ ..] if group == "item" => return items::item(tail, json),
