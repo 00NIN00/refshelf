@@ -1,4 +1,5 @@
 mod availability;
+mod backup;
 mod catalog;
 mod collections;
 mod db;
@@ -17,12 +18,14 @@ mod notifications;
 #[cfg(windows)]
 mod operations;
 mod query;
+mod snapshot_restore;
 mod sources;
 mod sync;
 mod tags;
 mod trash;
 
 pub use availability::CleanupResult;
+pub use backup::{BackupInfo, BackupKind};
 pub use catalog::{AssignmentPatch, NamedEntity};
 pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
@@ -37,6 +40,7 @@ pub use query::{
     CatalogSelection, CatalogSort, MatchMode, Page, PageCursor, QuerySpec, SearchResult,
     SelectionItem, TagLogic,
 };
+pub use snapshot_restore::{RestoreIssue, RestoreReport};
 pub use sources::Source;
 pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};
 pub use trash::{TrashFailure, TrashReport, TrashedItem};

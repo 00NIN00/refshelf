@@ -155,7 +155,7 @@ impl Library {
         }
     }
 
-    fn from_manifest(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn from_manifest(path: &Path) -> Result<Self, Error> {
         let root = root(path)?;
         let path = root.join(MANIFEST);
         match fs::symlink_metadata(&path) {

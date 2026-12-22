@@ -87,7 +87,7 @@ pub(crate) fn write(root: &Path, id: &str) -> Result<Connection, Error> {
     connect(&root.join(CATALOG), OpenFlags::SQLITE_OPEN_READ_WRITE)
 }
 
-fn read_file(path: &Path) -> Result<Connection, Error> {
+pub(crate) fn read_file(path: &Path) -> Result<Connection, Error> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => {}
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
@@ -355,7 +355,7 @@ fn daily_due(snapshots: &[(u64, i64, PathBuf)], day: u64, revision: i64) -> bool
         })
 }
 
-fn snapshot(
+pub(crate) fn snapshot(
     root: &Path,
     folder: &Path,
     prefix: &str,
