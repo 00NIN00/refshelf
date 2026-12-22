@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -40,6 +40,96 @@ fn suffix(file: &mut File, expected: &[u8]) -> Result<(), Error> {
     }
 }
 
+// Read markers through a fixed buffer. A segment payload can contain marker
+// bytes (for example Exif thumbnails), and entropy data can contain stuffed
+// FF 00 or restart markers. None of those end the primary JPEG image.
+fn jpeg_marker(reader: &mut impl BufRead, request: &ImportRequest<'_>) -> Result<u8, Error> {
+    loop {
+        request.check_cancel()?;
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            return Err(invalid("The JPEG is missing its end-of-image marker"));
+        }
+        let marker = bytes.iter().position(|byte| *byte == 0xff);
+        let consumed = marker.map_or(bytes.len(), |index| index + 1);
+        reader.consume(consumed);
+        if marker.is_some() {
+            break;
+        }
+    }
+    loop {
+        request.check_cancel()?;
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            return Err(invalid("The JPEG is missing its end-of-image marker"));
+        }
+        if let Some(index) = bytes.iter().position(|byte| *byte != 0xff) {
+            let code = bytes[index];
+            reader.consume(index + 1);
+            return Ok(code);
+        }
+        let consumed = bytes.len();
+        reader.consume(consumed);
+    }
+}
+
+fn jpeg_end(file: &mut File, request: &ImportRequest<'_>) -> Result<(), Error> {
+    file.seek(SeekFrom::Start(2))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut saw_frame = false;
+    let mut saw_scan = false;
+    let mut in_scan = false;
+    loop {
+        let marker = jpeg_marker(&mut reader, request)?;
+        match marker {
+            0 | 0xd0..=0xd7 if in_scan => continue,
+            1 => continue, // TEM has no segment length.
+            0xd9 if saw_scan => return Ok(()),
+            0xd8 | 0xd9 => return Err(invalid("Invalid JPEG image marker order")),
+            0xc0..=0xfe if !(0xd0..=0xd7).contains(&marker) => (),
+            _ => return Err(invalid("Invalid JPEG marker")),
+        }
+
+        let mut length = [0; 2];
+        reader.read_exact(&mut length).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                invalid("Truncated JPEG segment length")
+            } else {
+                error.into()
+            }
+        })?;
+        let length = usize::from(u16::from_be_bytes(length));
+        if length < 2 {
+            return Err(invalid("Invalid JPEG segment length"));
+        }
+        // SOF markers describe the frame; C4, C8 and CC are not SOF.
+        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
+            if length < 8 {
+                return Err(invalid("Invalid JPEG frame header"));
+            }
+            saw_frame = true;
+        }
+        if marker == 0xda {
+            if !saw_frame || length < 8 {
+                return Err(invalid("Invalid JPEG scan header"));
+            }
+            saw_scan = true;
+        }
+        let mut remaining = length - 2;
+        while remaining != 0 {
+            request.check_cancel()?;
+            let available = reader.fill_buf()?.len();
+            if available == 0 {
+                return Err(invalid("Truncated JPEG segment payload"));
+            }
+            let consumed = remaining.min(available);
+            reader.consume(consumed);
+            remaining -= consumed;
+        }
+        // A DNL (define number of lines) segment may appear within a scan.
+        in_scan = marker == 0xda || (in_scan && marker == 0xdc);
+    }
+}
 fn variable_int(data: &[u8]) -> Option<(usize, usize)> {
     let width = data.first()?.leading_zeros() as usize + 1;
     let bytes = data.get(..width)?;
@@ -76,7 +166,7 @@ pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media
     let mut header = Vec::new();
     (&mut file).take(8192).read_to_end(&mut header)?;
     let kind = if header.starts_with(&[0xff, 0xd8, 0xff]) {
-        suffix(&mut file, &[0xff, 0xd9])?;
+        jpeg_end(&mut file, request)?;
         "jpeg"
     } else if header.starts_with(b"\x89PNG\r\n\x1a\n") {
         suffix(&mut file, b"\0\0\0\0IEND\xaeB\x60\x82")?;

@@ -653,3 +653,48 @@ fn import_json_stays_parseable_with_jpeg_codec_diagnostics() {
     let path = report["added"][0]["own_path"].as_str().unwrap();
     assert_eq!(fs::read(root.join(path)).unwrap(), bytes);
 }
+
+#[test]
+fn jpeg_allows_trailing_bytes_but_requires_structural_end_of_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    Library::init(&root).unwrap();
+
+    let original = fs::read(fixture("photo-1509316785289-025f5b846b35.jpg")).unwrap();
+    assert!(original.ends_with(&[0xff, 0xd9]));
+    let complete = dir.path().join("with-trailer.jpg");
+    let mut with_trailer = original.clone();
+    with_trailer.extend_from_slice(b"nonzero fixture trailer");
+    fs::write(&complete, &with_trailer).unwrap();
+
+    let truncated = dir.path().join("missing-eoi.jpg");
+    let mut without_end = original[..original.len() - 2].to_vec();
+    // A fake EOI inside a sized APP segment must not finish the image.
+    without_end.splice(2..2, [0xff, 0xed, 0, 6, 0x11, 0xff, 0xd9, 0x22]);
+    fs::write(&truncated, &without_end).unwrap();
+
+    let output = cli()
+        .arg("import")
+        .arg(&root)
+        .arg(&complete)
+        .arg(&truncated)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(10),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["added"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["failed"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["failed"][0]["index"], 1);
+    assert_eq!(report["failed"][0]["code"], "invalid_media");
+    let own_path = report["added"][0]["own_path"].as_str().unwrap();
+    assert_eq!(fs::read(root.join(own_path)).unwrap(), with_trailer);
+    assert_eq!(fs::read(&complete).unwrap(), with_trailer);
+    assert_eq!(fs::read(&truncated).unwrap(), without_end);
+}
