@@ -30,6 +30,13 @@ pub enum SourcePhase {
 pub struct SourceProgress {
     pub phase: SourcePhase,
     pub attempted: usize,
+    pub source_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_attempted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_total: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]

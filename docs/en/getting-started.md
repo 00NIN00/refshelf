@@ -33,7 +33,7 @@ Choose **＋ Импорт** (Import), select a few test files, optionally assign
 
 The published 0.1.0-alpha.1 ZIP connects folders through the [CLI](cli.md). In a build that includes the connected-folder interface, open **Подключённые папки** (Connected folders) in the sidebar and choose **Подключить папку** (Connect folder). This indexes files where they are, without copying or moving them. Use **Импорт** (Import) when you want a separate library copy.
 
-You can rescan one folder or all connected folders and review warnings and failures. Folder availability reflects the last check, not live monitoring. Disconnecting a folder leaves its originals alone. Cards with no other usable copy may disappear from search, but their metadata stays in the catalog.
+You can rescan one folder or all connected folders and review warnings and failures. The progress bar fills as files are checked once their number is known. Discovery is indeterminate; for multiple folders, the bar tracks the current folder rather than an estimated overall percentage. Folder availability reflects the last check, not live monitoring. Disconnecting a folder leaves its originals alone. Cards with no other usable copy may disappear from search, but their metadata stays in the catalog.
 
 ## Protect your originals
 

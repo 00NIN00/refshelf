@@ -19,6 +19,24 @@ function publicImportProgress(value,total){
  // Never forward arbitrary properties from a child frame (paths, names, etc.).
  return data;
 }
+function publicSourceProgress(value,lastAttempted){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null;
+ const {phase,attempted,source_count,source_index,source_attempted,source_total}=value;
+ if((phase!=='discovering'&&phase!=='indexing')||!Number.isSafeInteger(attempted)||attempted<lastAttempted)return null;
+ const data={phase,attempted};
+ if(source_count===undefined)
+  return [source_index,source_attempted,source_total].every(part=>part===undefined)?data:null;
+ if(!Number.isSafeInteger(source_count)||source_count<0)return null;
+ data.source_count=source_count;
+ if(source_count===0)
+  return phase==='discovering'&&[source_index,source_attempted,source_total].every(part=>part===undefined)?data:null;
+ if(!Number.isSafeInteger(source_index)||source_index<1||source_index>source_count)return null;
+ data.source_index=source_index;
+ if(phase==='discovering')return source_attempted===undefined&&source_total===undefined?data:null;
+ if(!Number.isSafeInteger(source_attempted)||!Number.isSafeInteger(source_total)||
+    source_attempted<0||source_attempted>source_total||source_attempted>attempted)return null;
+ return {...data,source_attempted,source_total};
+}
 const startupMessages=Object.freeze({
  library_not_found:'Библиотека не найдена. Проверьте, что её папка доступна.',
  incompatible_format:'Эта папка не содержит совместимую библиотеку RefShelf.',
@@ -72,10 +90,9 @@ class Core {
    }
    const p=this.pending.get(m.id);if(!p)return;
    if(m.event==='source.progress'){
-    const {phase,attempted}=m.data??{};
-    if(p.sourceProgress&&(phase==='discovering'||phase==='indexing')&&
-       Number.isSafeInteger(attempted)&&attempted>=p.lastAttempted){
-     p.lastAttempted=attempted;p.sourceProgress({phase,attempted});
+    if(p.sourceProgress){
+     const data=publicSourceProgress(m.data,p.lastAttempted);
+     if(data){p.lastAttempted=data.attempted;p.sourceProgress(data);}
     }
     return;
    }

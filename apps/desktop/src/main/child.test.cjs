@@ -39,7 +39,12 @@ if(mode==='startup-error'){
    const emit=(request,data)=>process.stdout.write(JSON.stringify({event:'source.progress',id:request,data})+'\n');
    emit('elsewhere',{phase:'indexing',attempted:99});
    emit(id,{phase:'discovering',attempted:0,path:'must not leak'});
-   emit(id,{phase:'indexing',attempted:3});
+   emit(id,{phase:'indexing',attempted:3,source_count:2,source_index:1,source_attempted:3,source_total:7,path:'private'});
+   emit(id,{phase:'indexing',attempted:4,source_count:2,source_index:1,source_attempted:8,source_total:7});
+   emit(id,{phase:'discovering',attempted:7,source_count:2,source_index:3});
+   emit(id,{phase:'discovering',attempted:7,source_count:2,source_index:2,source_total:10});
+   emit(id,{phase:'discovering',attempted:7,source_count:2,source_index:2});
+   emit(id,{phase:'indexing',attempted:7,source_count:2,source_index:2,source_attempted:0,source_total:0});
    emit(id,{phase:'indexing',attempted:2});
    emit(id,{phase:'fake',attempted:7});
    emit(id,{phase:'indexing',attempted:4.5});
@@ -438,7 +443,12 @@ test('core source progress is monotonic, request-bound and strips paths',async t
  const result=await client.request('source.scan',{progress:true},{sourceProgress:data=>progress.push(data)});
  assert.deepEqual(result,{scanned:2,failures:[]});
  await client.request('inspect');
- assert.deepEqual(progress,[{phase:'discovering',attempted:0},{phase:'indexing',attempted:3}]);
+ assert.deepEqual(progress,[
+  {phase:'discovering',attempted:0},
+  {phase:'indexing',attempted:3,source_count:2,source_index:1,source_attempted:3,source_total:7},
+  {phase:'discovering',attempted:7,source_count:2,source_index:2},
+  {phase:'indexing',attempted:7,source_count:2,source_index:2,source_attempted:0,source_total:0},
+ ]);
  await client.request('source.scan',{}, {sourceProgress:data=>progress.push(data)});
- assert.equal(progress.length,2,'progress requires explicit internal subscription');
+ assert.equal(progress.length,4,'progress requires explicit internal subscription');
 });

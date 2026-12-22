@@ -149,8 +149,8 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  const refreshRevision=useCallback((next:number)=>{
   if(!Number.isSafeInteger(next)||next<=refRev.current)return;
   refRev.current=next;window.clearTimeout(reconcileTimer.current);reconcileTimer.current=undefined;
-  setRevision(next);setRefresh(n=>n+1);
- },[]);
+  thumbnailQueue.advance(next);setRevision(next);setRefresh(n=>n+1);
+ },[thumbnailQueue]);
  const reconcileAfterMutation=useCallback((before:number)=>{
   if(!session.live||refRev.current>before||reconcileTimer.current!==undefined)return;
   // The backend normally emits catalog.changed after responding. Only pull if the event did not arrive.

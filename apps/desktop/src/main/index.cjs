@@ -14,7 +14,10 @@ const {Exchange}=require('./exchange.cjs');
 const {openOriginal}=require('./open-original.cjs');
 const {Thumbnails,decodeByHelper}=require('./thumbnails.cjs');
 const {readLastLibrary,rememberLastLibrary}=require('./last-library.cjs');
-protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
+const APP_ORIGIN='refshelf://app',THUMB_CONNECT='rs-media://local/thumb/';
+protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{
+ standard:true,secure:true,stream:true,supportFetchAPI:true,...(scheme==='rs-media'?{corsEnabled:true}:{}),
+}})));
 if(process.platform==='win32'){
  app.setAppUserModelId('org.refshelf.RefShelf');
  // Keep profiles created under the old package name; honor explicit test/portable profiles.
@@ -23,11 +26,11 @@ if(process.platform==='win32'){
   if(require('node:fs').existsSync(legacy))app.setPath('userData',legacy);
  }
 }
-const entry='refshelf://app/index.html';
+const entry=APP_ORIGIN+'/index.html';
 const dist=path.resolve(__dirname,'../../dist');
 const preload=path.resolve(__dirname,'../preload/index.cjs');
 const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
-const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data:; media-src rs-media:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'";
+const CSP=`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data: blob:; media-src rs-media:; font-src 'self'; connect-src 'self' ${THUMB_CONNECT}; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'`;
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 const HANDSHAKE_TIMEOUT=12000, HEALTH_TIMEOUT=12000;
 let win,core,openingCore,approvedLibrary,connectionProblem,connectionGeneration=0,selecting=false,mutating=0,dialogOpen=false,timer,polling=false,shuttingDown=false,restoreAttempted=false;
@@ -134,11 +137,16 @@ async function preview(req){
   const u=new URL(req.url),token=u.pathname.slice(1),id=previews.get(token),client=core;
   if(u.host!=='local'||!['GET','HEAD'].includes(req.method)||!client||client.closed)return new Response(null,{status:404});
   if(token.startsWith('thumb/')){
+   const origin=req.headers.get('origin');
+   if(u.protocol!=='rs-media:'||u.username||u.password||u.search||u.hash||
+      !/^thumb\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u.test(token)||
+      (origin!==null&&origin!==APP_ORIGIN))return new Response(null,{status:404});
    const ticket=token.slice(6),bytes=await thumbnails.get(ticket,req.signal);
    if(!bytes||client!==core||!thumbnails.has(ticket))return new Response(null,{status:404});
    return new Response(req.method==='HEAD'?null:bytes,{headers:{
     'Content-Type':'image/png','Content-Length':String(bytes.length),'X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'none'; sandbox",'Cache-Control':'no-store',
+    ...(origin===APP_ORIGIN?{'Access-Control-Allow-Origin':APP_ORIGIN}:{}),Vary:'Origin',
    }});
   }
   const picked=files.get(token);

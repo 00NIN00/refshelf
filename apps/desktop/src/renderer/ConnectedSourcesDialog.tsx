@@ -28,6 +28,10 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
  const locked=operation!==null;
  const critical=!!(error||report?.failures.length||report?.warnings.length);
+ const folderIndex=progress?.source_index,folderCount=progress?.source_count;
+ const total=progress?.phase==='indexing'?progress.source_total:undefined;
+ const processed=progress?.source_attempted;
+ const determinate=total!==undefined&&total>0&&processed!==undefined;
  function handleError(value:unknown){
   if(!mounted.current)return;
   const problem=connectionProblem(value);
@@ -59,7 +63,7 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
   setOperation('scan');setProgress({phase:'discovering',attempted:0});
   const stop=bridge.onSourceProgress(event=>{
    if(mounted.current)setProgress(previous=>({
-    phase:event.phase,attempted:Math.max(previous?.attempted??0,event.attempted),
+    ...event,attempted:Math.max(previous?.attempted??0,event.attempted),
    }));
   });
   try{
@@ -117,7 +121,10 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
    <div className="rs-source-progress">
     {operation&&<div role="status">
      {operation==='scan'?<>
-      <progress aria-label="Проверка подключённых папок"/>
+      {total===0?<span className="rs-source-progress-empty">В этой папке нет файлов для проверки.</span>:
+        <progress aria-label="Проверка файлов в текущей папке" value={determinate?processed:undefined} max={determinate?total:undefined}/>}
+      {folderIndex!==undefined&&folderCount!==undefined&&folderCount>1&&<span>Папка {folderIndex} из {folderCount}</span>}
+      {determinate&&<span>В этой папке: {processed} / {total}</span>}
       <span>{progress?.phase==='indexing'?'Проверяем файлы…':progress?'Ищем файлы…':'Обновляем список папок…'}</span>
       {!!progress?.attempted&&<span>Проверено кандидатов: {progress.attempted}</span>}
      </>:<span>{operation==='load'?'Загружаем папки…':operation==='connect'?'Ожидаем выбора папки…':'Отключаем папку…'}</span>}

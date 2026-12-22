@@ -1104,11 +1104,15 @@ fn connected_source_rpc_status_progress_and_disconnect_preserve_originals() {
     let events = &session.progress;
     assert_eq!(
         events[0],
-        json!({"event":"source.progress","id":"scan","data":{"phase":"discovering","attempted":0}})
+        json!({"event":"source.progress","id":"scan","data":{"phase":"discovering","attempted":0,"source_count":1,"source_index":1}})
+    );
+    assert_eq!(
+        events[1],
+        json!({"event":"source.progress","id":"scan","data":{"phase":"indexing","attempted":0,"source_count":1,"source_index":1,"source_attempted":0,"source_total":2}})
     );
     assert_eq!(
         events.last().unwrap(),
-        &json!({"event":"source.progress","id":"scan","data":{"phase":"indexing","attempted":2}})
+        &json!({"event":"source.progress","id":"scan","data":{"phase":"indexing","attempted":2,"source_count":1,"source_index":1,"source_attempted":2,"source_total":2}})
     );
     assert_eq!(list(&mut session)[0]["availability"], "online");
     let found = session.request("cards", "catalog.search", json!({}));
@@ -1140,6 +1144,43 @@ fn connected_source_rpc_status_progress_and_disconnect_preserve_originals() {
     assert_eq!(again["result"]["id"], id);
     assert_eq!(again["result"]["availability"], "unverified");
     session.request("again", "source.scan", json!({}));
+    assert!(session.progress.is_empty());
+
+    let empty = area.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    session.request("empty", "source.add", json!({"path":empty}));
+    std::fs::write(source.join("broken.gif"), b"GIF89a incomplete").unwrap();
+    let both = session.request("both", "source.scan", json!({"progress":true}));
+    assert_eq!(both["result"]["failures"].as_array().unwrap().len(), 1);
+    let events = &session.progress;
+    let attempted = |event: &Value| event["data"]["attempted"].as_u64().unwrap();
+    assert!(
+        events
+            .windows(2)
+            .all(|pair| attempted(&pair[0]) <= attempted(&pair[1]))
+    );
+    assert!(
+        events
+            .iter()
+            .all(|e| e["id"] == "both" && e["data"]["source_count"] == 2)
+    );
+    assert_eq!(attempted(events.last().unwrap()), 3);
+    for source_index in [1, 2] {
+        let source_events = events
+            .iter()
+            .filter(|e| e["data"]["source_index"] == source_index)
+            .collect::<Vec<_>>();
+        assert_eq!(source_events[0]["data"]["phase"], "discovering");
+        assert!(source_events[0]["data"].get("source_total").is_none());
+        assert_eq!(source_events[1]["data"]["source_attempted"], 0);
+        let last = &source_events.last().unwrap()["data"];
+        assert_eq!(last["source_attempted"], last["source_total"]);
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| e["data"]["source_total"] == 0 && e["data"]["source_attempted"] == 0)
+    );
     let info = session.request("card", "item.info", json!({"id":card}));
     assert_eq!(info["result"]["note"], "retain note");
     assert!(info["result"]["own_path"].is_null());

@@ -49,7 +49,10 @@ export type ConnectedSource={
  id:string;path:string;enabled:boolean;generation:number;
  availability:'online'|'root_offline'|'permission_denied'|'unverified';
 };
-export type SourceProgress={phase:'discovering'|'indexing';attempted:number};
+export type SourceProgress={
+ phase:'discovering'|'indexing';attempted:number;
+ source_count?:number;source_index?:number;source_attempted?:number;source_total?:number;
+};
 export type SourceScanIssue={source_id:string;path:string;code:string;message:string};
 export type SourceScanReport={scanned:number;added:number;updated:number;failures:SourceScanIssue[];warnings:SourceScanIssue[]};
 type RefShelf = {
