@@ -1,6 +1,6 @@
 # Release preparation · Публикация RefShelf
 
-**P10 preparation, not publication.** G5 was accepted and preparation of the Windows x64 alpha was authorized. The owner must approve the exact artifact at **G6** before it can be published. See [draft release notes](WINDOWS-ALPHA-NOTES.md) and [status](STATUS.md).
+**G6 accepted, publication pending.** On 22 December 2026 the owner approved the exact seventh Windows x64 alpha candidate (source 8ca52e8; D-38). The approval does not cover subsequent builds or P11. See [draft release notes](WINDOWS-ALPHA-NOTES.md) and [status](STATUS.md).
 
 ## Windows x64 alpha candidate · Подготовка
 
