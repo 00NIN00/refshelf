@@ -1,6 +1,6 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
-let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken;
+let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken,shiftHeld=false;
 const dragResults=new Map();
 const clock=()=>performance.now();
 window.addEventListener('drop',ev=>{
@@ -10,20 +10,24 @@ function editableEvent(ev){
  return (ev.composedPath?.()??[ev.target]).some(node=>node?.isContentEditable||
   node?.matches?.('input,textarea,select,[role="textbox"]'));
 }
-function grip(ev){return ev.composedPath?.().find(node=>node?.hasAttribute?.('data-rs-export-grip'));}
+function nativeDragSource(ev){return ev.composedPath?.().some(node=>node?.hasAttribute?.('data-rs-export-grip')||node?.hasAttribute?.('data-rs-export-card'));}
 window.addEventListener('paste',ev=>{if(ev.isTrusted&&!editableEvent(ev))pasteUntil=clock()+1000;},true);
+window.addEventListener('pointerdown',ev=>{if(ev.isTrusted)shiftHeld=ev.shiftKey===true;},true);
+window.addEventListener('keyup',ev=>{if(ev.isTrusted)shiftHeld=ev.shiftKey===true;},true);
 window.addEventListener('dragstart',ev=>{
- // A trusted HTML drag gesture on the external grip is the only route
+ // A trusted HTML drag gesture on a card or grip, without Shift, is the only route
  // to the already prepared, one-use native drag ticket.
- if(ev.isTrusted)dragPermit=grip(ev)&&preparedToken?{token:preparedToken,until:clock()+250}:undefined;
+ if(ev.isTrusted)dragPermit=!ev.shiftKey&&!shiftHeld&&nativeDragSource(ev)&&preparedToken?{token:preparedToken,until:clock()+250}:undefined;
 },true);
-window.addEventListener('blur',ev=>{if(ev.isTrusted&&ev.target===window)dragPermit=undefined;});
+window.addEventListener('blur',ev=>{if(ev.isTrusted&&ev.target===window){dragPermit=undefined;shiftHeld=false;}});
 ipcRenderer.on('rs:drag-result',(_event,token,result)=>{
  const pending=dragResults.get(token);if(!pending)return;
  dragResults.delete(token);pending(result);
 });
 window.addEventListener('keydown',ev=>{
- if(!ev.isTrusted||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.repeat)return;
+ if(!ev.isTrusted)return;
+ shiftHeld=ev.shiftKey===true||ev.key==='Shift'||ev.code==='ShiftLeft'||ev.code==='ShiftRight';
+ if(!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.repeat)return;
  const target=ev.target;
  if(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"]'))return;
  const key=ev.key.toLowerCase();
@@ -72,7 +76,7 @@ contextBridge.exposeInMainWorld('refshelf',Object.freeze({
  startMediaDrag:(params)=>{
   const p=dragPermit,token=params?.token;
   if(!p||p.until<=clock()||typeof token!=='string'||token!==p.token||token!==preparedToken)
-   return Promise.reject(Error('Drag requires a trusted gesture on the prepared grip'));
+   return Promise.reject(Error('Drag requires a trusted gesture on the prepared media'));
   dragPermit=undefined;preparedToken=undefined;
   return new Promise((resolve,reject)=>{
    dragResults.set(token,resolve);

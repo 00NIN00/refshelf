@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ExportGrip,Gallery,Icon,IconButton,Media} from './Gallery';
+import {Gallery,Icon,IconButton,Media} from './Gallery';
 import {api,call,Card,CatalogNotice,emptyQuery,ExchangeFailure,formatKind,Lib,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,StagedExchange,Tag} from './model';
 import {InspectorTags,tagKey} from './InspectorTags';
 import './RefShelf.css';
@@ -15,6 +15,7 @@ const setToggle=(items:string[],id:string,on:boolean)=>on?Array.from(new Set([..
 const stem=(name:string)=>name.lastIndexOf('.')>0?name.slice(0,name.lastIndexOf('.')):name;
 const editableTarget=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
  const externalFileDrag=(data:DataTransfer)=>Array.from(data.types).includes('Files')&&!Array.from(data.types).includes('application/x-refshelf-card');
+ const overCollectionSidebar=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('.sidebar');
  const failureLines=(failures:ExchangeFailure[])=>failures.map(f=>(f.name?f.name+': ':'')+f.message);
  const sortLabels:Record<Sort,string>={newest:'Сначала новые',oldest:'Сначала старые',name:'По имени А–Я','name-desc':'По имени Я–А',size:'Сначала крупные',type:'По типу файла'};
 
@@ -127,7 +128,7 @@ function App(){
   if(ok){if(create)setTags(prev=>prev.some(t=>t.id===real.id)?prev:[...prev,real]);setBulkCards(old=>{const next=new Map(old);for(const id of ids){const card=next.get(id);if(card)next.set(id,{...card,tags:setToggle(card.tags,real.id,!remove)})}return next})}
   return ok;
  };
- const canStage=()=>!!library&&!!api&&!busy&&!exchangeGate.current&&(!modal||modal.kind==='import'&&!importReport);
+ const canStage=()=>!!library&&!!api&&!busy&&!exchangeGate.current&&!exportInFlight.current&&(!modal||modal.kind==='import'&&!importReport);
  const acceptMedia=async(getPicks:()=>Promise<StagedExchange>,emptyMessage?:string)=>{
   if(!canStage())return;exchangeGate.current=true;setStaging(true);const fromModal=modal?.kind==='import';
   try{
@@ -151,12 +152,12 @@ function App(){
  };
  const onExternalEnter=(e:React.DragEvent)=>{
   if(!externalFileDrag(e.dataTransfer))return;
-  e.preventDefault();if(!canStage())return;
+  e.preventDefault();if(overCollectionSidebar(e.target)){dragDepth.current=0;setDragOver(false);return}if(!canStage())return;
   dragDepth.current+=1;setDragOver(true);
  };
  const onExternalOver=(e:React.DragEvent)=>{
   if(!externalFileDrag(e.dataTransfer))return;
-  e.preventDefault();e.dataTransfer.dropEffect=canStage()?'copy':'none';
+  e.preventDefault();const denied=overCollectionSidebar(e.target)||!canStage();e.dataTransfer.dropEffect=denied?'none':'copy';if(denied){dragDepth.current=0;setDragOver(false)}else setDragOver(true);
  };
  const onExternalLeave=(e:React.DragEvent)=>{
   if(!externalFileDrag(e.dataTransfer)&&!dragDepth.current)return;
@@ -165,6 +166,7 @@ function App(){
  const onExternalDrop=(e:React.DragEvent)=>{
   if(!externalFileDrag(e.dataTransfer))return;
   e.preventDefault();dragDepth.current=0;setDragOver(false);
+  if(overCollectionSidebar(e.target))return;
   const bridge=api;if(!canStage()||!bridge)return;
   const files=Array.from(e.dataTransfer.files);
   if(!files.length){setError('Приложение не передало файлы. Сохраните оригинал и добавьте его через «Импорт».');return}
@@ -196,7 +198,7 @@ function App(){
  const trash=(ids:string[])=>launch({kind:'delete',title:'В системную корзину',ids});
  const itemMenu=(ev:React.MouseEvent|React.KeyboardEvent,card:Card)=>showMenu(ev,'item',{card});
  const navigate=(id:string,caption:string,icon:string,entity?:Tag,group?:'collection'|'smart',seed?:Query)=><div className="nav-item" key={id}
-   onDragOver={e=>{if(group==='collection'&&e.dataTransfer.types.includes('application/x-refshelf-card'))e.preventDefault()}}
+   onDragOver={e=>{if(group==='collection'&&e.dataTransfer.types.includes('application/x-refshelf-card')){e.preventDefault();e.dataTransfer.dropEffect='copy'}}}
    onDrop={e=>{if(group!=='collection')return;const item=e.dataTransfer.getData('application/x-refshelf-card');if(!cards.some(c=>c.id===item))return;e.preventDefault();void assign(selection.has(item)?selected.map(c=>c.id):[item],{add_collections:[id]})}}>
    <button className={'nav-button'+(scope===id?' current':'')} aria-current={scope===id?'page':undefined} onClick={()=>changeScope(id,seed)}><Icon name={icon}/><span className="nav-label">{caption}</span></button>
    {entity&&<IconButton name="more" label={'Меню коллекции '+caption} extra="nav-more" onClick={e=>showMenu(e,'entity',{entity,group})}/>}
@@ -362,10 +364,10 @@ function App(){
      {button('Сбросить',filterReset,'btn tiny')}<span className="spacer"/>{smartCollection&&queryKey!==JSON.stringify(smartCollection.query)&&button('Обновить коллекцию',()=>void mutate(()=>call('smart.update',{id:smartCollection.id,name:smartCollection.name,query:resolvedQuery}),'Поиск сохранён'),'btn tiny')}
     </div>}
     {!modal&&mainError}
-    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)} onPrepareExport={prepareExport} onStartExport={startExport} onExportHint={()=>noteNotice('Удерживай кнопку мыши и перетащи в другое окно.')}/>}
+    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)} onPrepareExport={prepareExport} onStartExport={startExport}/>}
    </main>
    {inspector&&<aside className="inspector" aria-label="Свойства выбранного файла">
-    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><ExportGrip id={activeCard.id} onPrepare={prepareExport} onStart={startExport} onHint={()=>noteNotice('Удерживай кнопку мыши и перетащи в другое окно.')}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
+    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
     {!activeCard?<div className="inspector-empty"><Icon name="image"/><p>Выберите файл в сетке,<br/>чтобы посмотреть его свойства</p></div>:<>
      <button type="button" className="inspector-preview rs-preview-button" aria-label="Открыть предпросмотр" onClick={()=>openItem(activeCard)}><Media item={activeCard} revision={revision}/></button>
      <div className="inspector-body"><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>
