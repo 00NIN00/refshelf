@@ -1,5 +1,6 @@
 use refshelf_core::{
     AssignmentPatch, CatalogSort, Error, ImportInput, ImportRequest, Library, Page, QuerySpec,
+    VideoValidation,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -135,10 +136,29 @@ struct ImportSource {
     name: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DesktopVideoValidation {
+    #[default]
+    Quick,
+    Full,
+}
+
+impl From<DesktopVideoValidation> for VideoValidation {
+    fn from(mode: DesktopVideoValidation) -> Self {
+        match mode {
+            DesktopVideoValidation::Quick => Self::Quick,
+            DesktopVideoValidation::Full => Self::Full,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Import {
     sources: Vec<ImportSource>,
+    #[serde(default)]
+    video_validation: DesktopVideoValidation,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
@@ -321,6 +341,7 @@ fn dispatch(root: &Path, method: &str, params: Value) -> Result<Value, Failure> 
                 sources,
                 tags,
                 collections,
+                video_validation,
             } = parse(params)?;
             if sources.is_empty()
                 || sources.len() > MAX_IMPORTS
@@ -338,12 +359,15 @@ fn dispatch(root: &Path, method: &str, params: Value) -> Result<Value, Failure> 
                     name: source.name,
                 })
                 .collect();
-            Ok(json!(write()?.import(ImportRequest {
-                sources,
-                tags,
-                collections,
-                ..Default::default()
-            })))
+            Ok(json!(write()?.import_with_video_validation(
+                ImportRequest {
+                    sources,
+                    tags,
+                    collections,
+                    ..Default::default()
+                },
+                video_validation.into(),
+            )))
         }
         "item.trash" => {
             let Ids { ids } = parse(params)?;

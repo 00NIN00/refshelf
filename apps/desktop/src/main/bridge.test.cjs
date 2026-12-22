@@ -4,6 +4,8 @@ const {translateImport,previewMime,range}=require('./policy.cjs');
 test('only main-issued handles translate into import sources',()=>{
  const map=new Map([['cap','C:/fixtures/sea.gif']]);
  assert.deepEqual(translateImport({sources:[{handle:'cap'}],tags:['blue']},map),{sources:[{path:'C:/fixtures/sea.gif'}],tags:['blue']});
+ for(const mode of ['quick','full'])assert.equal(translateImport({sources:[{handle:'cap'}],video_validation:mode},map).video_validation,mode);
+ assert.throws(()=>translateImport({sources:[{handle:'cap'}],video_validation:'other'},map));
  assert.throws(()=>translateImport({sources:[{path:'x'}]},map));
  assert.throws(()=>translateImport({sources:[{handle:'cap',path:'x'}]},map));
  assert.throws(()=>translateImport({sources:[{handle:'revoked'}]},map));

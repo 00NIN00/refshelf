@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 export type Tag = {id:string;name:string};
 export type Smart = Tag & {query:Query};
-export type Query = {version:1;text:string;include:string[];exclude:string[];match:'AND'|'OR';types:string[];favorite:boolean;untagged:boolean;collection:string|null};
+export type Query = {version:1;text:string;include:string[];exclude:string[];match:'AND'|'OR';tag_logic?:'signed'|'global_exclude';types:string[];favorite:boolean;untagged:boolean;collection:string|null};
 export type Card = {id:string;name:string;note:string;favorite:boolean;media_type:string|null;byte_size:number|null;state:string;own_path?:string|null;external_path?:string|null;tags:string[];collections:string[]};
 export type Page = {limit:number;cursor:unknown};
 export type Search = {items:Card[];total:number;next_page:Page|null;catalog_revision:number};
@@ -26,7 +26,7 @@ export function call<T>(method:string,params:Record<string,unknown> = {}){
  if(!api)return Promise.reject(new Error('Мост RefShelf недоступен. Запустите настольное приложение.'));
  return api.request<T>(method,params);
 }
-export const emptyQuery:Query={version:1,text:'',include:[],exclude:[],match:'AND',types:[],favorite:false,untagged:false,collection:null};
+export const emptyQuery:Query={version:1,text:'',include:[],exclude:[],match:'AND',tag_logic:'signed',types:[],favorite:false,untagged:false,collection:null};
 export const domainKind=(v:string|null)=>v==='mp4'||v==='webm'||v==='video'?'video':v==='gif'?'gif':v===null?null:'image';
 export const formatKind=(v:string|null)=>domainKind(v)==='video'?'Видео':domainKind(v)==='gif'?'GIF':domainKind(v)==='image'?'Изображение':'Файл';
 export function size(bytes:number|null){if(bytes===null)return '';if(bytes<1024)return bytes+' Б'; if(bytes<1024**2)return (bytes/1024).toFixed(1)+' КБ';return (bytes/(1024**2)).toFixed(1)+' МБ'}

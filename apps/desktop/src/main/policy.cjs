@@ -3,7 +3,8 @@ const path=require('node:path');
 const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.rename item.import item.preview item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read').split(' '));
 function record(x){return x!==null && typeof x==='object' && !Array.isArray(x)}
 function translateImport(p,grants){
-  if(!record(p)||Object.keys(p).some(k=>!['sources','tags','collections'].includes(k))||!Array.isArray(p.sources)||p.sources.length<1||p.sources.length>512) throw Error('Invalid import request');
+  if(!record(p)||Object.keys(p).some(k=>!['sources','tags','collections','video_validation'].includes(k))||!Array.isArray(p.sources)||p.sources.length<1||p.sources.length>512) throw Error('Invalid import request');
+  if(p.video_validation!==undefined && !['quick','full'].includes(p.video_validation))throw Error('Invalid video validation mode');
   return {...p,sources:p.sources.map(s=>{
     if(!record(s)||Object.keys(s).some(k=>!['handle','name'].includes(k))||typeof s.handle!=='string'||!grants.has(s.handle))throw Error('Choose the files again in the import dialog');
     if(s.name!==undefined && (typeof s.name!=='string'||!s.name||s.name.length>240||/[<>:"/\\|?*\x00-\x1f]/u.test(s.name)||['.','..'].includes(s.name)))throw Error('Invalid import name');

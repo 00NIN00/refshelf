@@ -19,6 +19,13 @@ impl From<PathBuf> for ImportInput {
     }
 }
 
+/// How much of a newly imported video is decoded before accepting the staged copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VideoValidation {
+    Quick,
+    Full,
+}
+
 #[derive(Debug, Default)]
 pub struct ImportRequest<'a> {
     pub sources: Vec<ImportInput>,
@@ -70,12 +77,20 @@ pub struct ImportReport {
 
 impl Library {
     pub fn import(&self, request: ImportRequest<'_>) -> ImportReport {
+        self.import_with_video_validation(request, VideoValidation::Full)
+    }
+
+    pub fn import_with_video_validation(
+        &self,
+        request: ImportRequest<'_>,
+        mode: VideoValidation,
+    ) -> ImportReport {
         let mut report = ImportReport::default();
         for (index, input) in request.sources.iter().enumerate() {
             let source = input.path.to_string_lossy().into_owned();
             let result = request
                 .check_cancel()
-                .and_then(|()| import_one(self, &request, input));
+                .and_then(|()| import_one(self, &request, input, mode));
             match result {
                 Ok((status, id, own_path)) => {
                     let restored = matches!(status, Outcome::Restored);
@@ -116,7 +131,12 @@ enum Outcome {
 type ImportedItem = (Outcome, String, String);
 
 #[cfg(not(windows))]
-fn import_one(_: &Library, _: &ImportRequest<'_>, _: &ImportInput) -> Result<ImportedItem, Error> {
+fn import_one(
+    _: &Library,
+    _: &ImportRequest<'_>,
+    _: &ImportInput,
+    _: VideoValidation,
+) -> Result<ImportedItem, Error> {
     Err(Error::new(
         ErrorCode::UnsupportedPlatform,
         "Media import requires Windows",

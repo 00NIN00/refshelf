@@ -23,13 +23,15 @@ pub use availability::CleanupResult;
 pub use catalog::{AssignmentPatch, NamedEntity};
 pub use collections::SmartCollection;
 pub use error::{Error, ErrorCode};
-pub use import::{ImportFailure, ImportInput, ImportReport, ImportRequest, Imported};
+pub use import::{
+    ImportFailure, ImportInput, ImportReport, ImportRequest, Imported, VideoValidation,
+};
 pub use item::ItemInfo;
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
 pub use notifications::Notification;
 pub use query::{
     CatalogSelection, CatalogSort, MatchMode, Page, PageCursor, QuerySpec, SearchResult,
-    SelectionItem,
+    SelectionItem, TagLogic,
 };
 pub use sources::Source;
 pub use sync::{UpdateFailure, UpdateReport, UpdateRequest};

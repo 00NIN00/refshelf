@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Error, ErrorCode, ImportRequest, operations};
+use crate::{Error, ErrorCode, ImportRequest, VideoValidation, operations};
 
 #[path = "media-heif.rs"]
 mod heif;
@@ -160,6 +160,14 @@ fn is_webm(header: &[u8]) -> Option<bool> {
 }
 
 pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media, Error> {
+    validate_with_mode(path, request, VideoValidation::Full)
+}
+
+pub(crate) fn validate_with_mode(
+    path: &Path,
+    request: &ImportRequest<'_>,
+    mode: VideoValidation,
+) -> Result<Media, Error> {
     request.check_cancel()?;
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
@@ -182,7 +190,7 @@ pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media
         "webp"
     } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return match is_webm(&header) {
-            Some(true) => video(path, "webm", request),
+            Some(true) => video(path, "webm", request, mode),
             Some(false) => Err(Error::new(
                 ErrorCode::UnsupportedMedia,
                 "Matroska container is not WebM",
@@ -247,7 +255,7 @@ pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media
                     | b"M4V "
             )
         }) {
-            return video(path, "mp4", request);
+            return video(path, "mp4", request, mode);
         }
         return Err(Error::new(
             ErrorCode::UnsupportedMedia,
@@ -263,7 +271,12 @@ pub(crate) fn validate(path: &Path, request: &ImportRequest<'_>) -> Result<Media
     wic::decode(path, kind, request)
 }
 
-fn video(path: &Path, kind: &'static str, request: &ImportRequest<'_>) -> Result<Media, Error> {
+fn video(
+    path: &Path,
+    kind: &'static str,
+    request: &ImportRequest<'_>,
+    mode: VideoValidation,
+) -> Result<Media, Error> {
     let default = std::env::current_exe()?.with_file_name("ffmpeg.exe");
     let exe = request.ffmpeg.as_deref().unwrap_or(&default);
     operations::require_windows_disk(exe)
@@ -306,19 +319,39 @@ fn video(path: &Path, kind: &'static str, request: &ImportRequest<'_>) -> Result
     } else {
         command.args(["-f", "matroska"]);
     }
+    if mode == VideoValidation::Quick {
+        command.args(["-probesize", "1048576", "-analyzeduration", "2000000"]);
+    }
+    command.arg("-i").arg(path);
+    let (timeout, timeout_message, failure) = match mode {
+        VideoValidation::Quick => {
+            command.args(["-map", "0:V:0", "-frames:v", "1", "-an"]);
+            (
+                30,
+                "First-frame check exceeded 30 seconds",
+                "the first video frame",
+            )
+        }
+        VideoValidation::Full => {
+            command.args(["-map", "0:V", "-map", "0:a?"]);
+            (
+                30 * 60,
+                "FFmpeg validation exceeded 30 minutes",
+                "all video/audio streams",
+            )
+        }
+    };
     let mut child = command
-        .arg("-i")
-        .arg(path)
-        .args(["-map", "0:V", "-map", "0:a?", "-f", "null", "-"])
+        .args(["-f", "null", "-"])
         .spawn()
         .map_err(|error| unavailable(format!("Could not start FFmpeg: {error}")))?;
     let started = Instant::now();
     loop {
         let checked = request.check_cancel().and_then(|()| {
-            if started.elapsed() < Duration::from_secs(30 * 60) {
+            if started.elapsed() < Duration::from_secs(timeout) {
                 Ok(())
             } else {
-                Err(invalid("FFmpeg validation exceeded 30 minutes"))
+                Err(invalid(timeout_message))
             }
         });
         let result = checked.and_then(|()| child.try_wait().map_err(Into::into));
@@ -332,7 +365,7 @@ fn video(path: &Path, kind: &'static str, request: &ImportRequest<'_>) -> Result
             }
             Ok(Some(exit)) => {
                 return Err(invalid(format!(
-                    "FFmpeg could not decode all video/audio streams ({exit})"
+                    "FFmpeg could not decode {failure} ({exit})"
                 )));
             }
             Ok(None) => thread::sleep(Duration::from_millis(25)),

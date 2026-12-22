@@ -12,6 +12,22 @@ pub enum MatchMode {
     Or,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TagLogic {
+    /// Preserve the original v1 rule: excluded tags are always global.
+    #[default]
+    GlobalExclude,
+    /// Combine individual positive and negative tag predicates with AND/OR.
+    Signed,
+}
+
+impl TagLogic {
+    fn is_default(value: &Self) -> bool {
+        *value == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct QuerySpec {
@@ -21,6 +37,8 @@ pub struct QuerySpec {
     pub exclude: Vec<String>,
     #[serde(rename = "match")]
     pub match_mode: MatchMode,
+    #[serde(default, skip_serializing_if = "TagLogic::is_default")]
+    pub tag_logic: TagLogic,
     pub types: Vec<String>,
     pub favorite: bool,
     pub untagged: bool,
@@ -35,6 +53,7 @@ impl Default for QuerySpec {
             include: Vec::new(),
             exclude: Vec::new(),
             match_mode: MatchMode::And,
+            tag_logic: TagLogic::default(),
             types: Vec::new(),
             favorite: false,
             untagged: false,
@@ -178,12 +197,24 @@ const MATCHES: &str = "FROM cards c WHERE c.state!='archived'
         WHEN c.media_type='gif' THEN 'gif' WHEN c.media_type IN ('jpeg','png','webp','heic','heif') THEN 'image' END))
  AND (NOT json_extract(?1,'$.favorite') OR c.favorite=1)
  AND (NOT json_extract(?1,'$.untagged') OR NOT EXISTS(SELECT 1 FROM card_tags WHERE card_id=c.id))
- AND NOT EXISTS(SELECT 1 FROM card_tags ct JOIN json_each(?1,'$.exclude') ex ON ex.value=ct.tag_id WHERE ct.card_id=c.id)
+ AND (CASE WHEN json_extract(?1,'$.tag_logic')='signed' THEN
+    CASE WHEN json_array_length(?1,'$.include')+json_array_length(?1,'$.exclude')=0 THEN 1
+      WHEN json_extract(?1,'$.match')='OR' THEN
+        EXISTS(SELECT 1 FROM card_tags ct JOIN json_each(?1,'$.include') inc
+            ON inc.value=ct.tag_id WHERE ct.card_id=c.id)
+        OR EXISTS(SELECT 1 FROM json_each(?1,'$.exclude') ex
+            WHERE NOT EXISTS(SELECT 1 FROM card_tags ct WHERE ct.card_id=c.id AND ct.tag_id=ex.value))
+      ELSE NOT EXISTS(SELECT 1 FROM json_each(?1,'$.include') inc
+            WHERE NOT EXISTS(SELECT 1 FROM card_tags ct WHERE ct.card_id=c.id AND ct.tag_id=inc.value))
+        AND NOT EXISTS(SELECT 1 FROM card_tags ct JOIN json_each(?1,'$.exclude') ex
+            ON ex.value=ct.tag_id WHERE ct.card_id=c.id)
+    END
+ ELSE NOT EXISTS(SELECT 1 FROM card_tags ct JOIN json_each(?1,'$.exclude') ex ON ex.value=ct.tag_id WHERE ct.card_id=c.id)
  AND (json_array_length(?1,'$.include')=0
     OR (json_extract(?1,'$.match')='AND' AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.include') inc
         WHERE NOT EXISTS(SELECT 1 FROM card_tags ct WHERE ct.card_id=c.id AND ct.tag_id=inc.value)))
     OR (json_extract(?1,'$.match')='OR' AND EXISTS(SELECT 1 FROM card_tags ct JOIN json_each(?1,'$.include') inc
-        ON inc.value=ct.tag_id WHERE ct.card_id=c.id)))";
+        ON inc.value=ct.tag_id WHERE ct.card_id=c.id))) END)";
 
 fn page_ids(
     connection: &Connection,

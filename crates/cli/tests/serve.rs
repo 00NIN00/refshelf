@@ -330,3 +330,164 @@ fn previews_owned_jpeg_png_and_browser_video() {
     let preview = session.request("video", "item.preview", json!({"id":"video"}));
     assert_eq!(preview["result"]["media_type"], "video", "{preview:?}");
 }
+
+#[test]
+fn signed_tag_predicates_preserve_legacy_search_and_saved_filters() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let r = root.to_str().unwrap();
+    cli(&["library", "init", r, "--json"]);
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO tags VALUES ('a','School','school'),('b','One','one');
+         INSERT INTO manual_collections VALUES ('picked','Picked');
+         INSERT INTO cards(id,name,media_type,state) VALUES
+            ('both','Test Both','png','available'),
+            ('just-a','Test A','png','available'),
+            ('just-b','Other B','mp4','available'),
+            ('neither','Test Neither','png','available');
+         INSERT INTO card_tags VALUES ('both','a'),('both','b'),('just-a','a'),('just-b','b');
+         INSERT INTO collection_cards VALUES ('picked','both'),('picked','just-a'),('picked','just-b');",
+    )
+    .unwrap();
+    drop(db);
+    let mut session = Session::start(&root);
+    let ids = |response: &Value| {
+        response["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing result items in {response}"))
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let legacy = json!({"include":["a"],"exclude":["b"],"match":"OR"});
+    let signed = json!({"include":["a"],"exclude":["b"],"match":"OR","tag_logic":"signed"});
+    for (query, expected) in [
+        (legacy.clone(), vec!["just-a"]),
+        (signed.clone(), vec!["both", "just-a", "neither"]),
+        (
+            json!({"include":["a"],"exclude":["b"],"match":"AND","tag_logic":"signed"}),
+            vec!["just-a"],
+        ),
+        (
+            json!({"exclude":["a","b"],"match":"OR","tag_logic":"signed"}),
+            vec!["just-a", "just-b", "neither"],
+        ),
+        (
+            json!({"exclude":["a","b"],"match":"AND","tag_logic":"signed"}),
+            vec!["neither"],
+        ),
+        (
+            json!({"match":"OR","tag_logic":"signed"}),
+            vec!["both", "just-a", "just-b", "neither"],
+        ),
+        (
+            json!({"match":"AND","tag_logic":"signed"}),
+            vec!["both", "just-a", "just-b", "neither"],
+        ),
+        (
+            json!({"include":["a","b"],"match":"OR","tag_logic":"signed"}),
+            vec!["both", "just-a", "just-b"],
+        ),
+        (
+            json!({"include":["a"],"exclude":["b"],"match":"OR","tag_logic":"signed",
+                "text":"test","types":["image"],"collection":"picked"}),
+            vec!["both", "just-a"],
+        ),
+    ] {
+        let response = session.request("filter", "catalog.search", json!({"query":query}));
+        assert_eq!(ids(&response), expected, "{query}");
+    }
+
+    let legacy_smart = session.request(
+        "legacy-smart",
+        "smart.create",
+        json!({"name":"Legacy","query":legacy}),
+    );
+    let legacy_id = legacy_smart["result"]["id"].as_str().unwrap();
+    assert!(legacy_smart["result"]["query"].get("tag_logic").is_none());
+    let saved = session.request(
+        "signed-smart",
+        "smart.create",
+        json!({"name":"Signed","query":signed}),
+    );
+    let saved_id = saved["result"]["id"].as_str().unwrap();
+    assert_eq!(saved["result"]["query"]["tag_logic"], "signed");
+    drop(session);
+    let mut session = Session::start(&root);
+    assert_eq!(
+        ids(&session.request("old", "smart.search", json!({"id":legacy_id}))),
+        ["just-a"]
+    );
+    let first = session.request(
+        "first",
+        "smart.selection",
+        json!({"id":saved_id,"page":{"limit":1},"sort":"name"}),
+    );
+    assert_eq!(ids(&first), ["just-a"]);
+    let page = first["result"]["next_page"].clone();
+    assert_eq!(page["cursor"]["query"]["tag_logic"], "signed");
+    assert_eq!(
+        ids(&session.request(
+            "second",
+            "smart.selection",
+            json!({"id":saved_id,"page":page,"sort":"name"})
+        )),
+        ["both"]
+    );
+    assert_eq!(
+        session.request(
+            "other-query",
+            "catalog.search",
+            json!({"query":legacy,"page":page,"sort":"name"})
+        )["error"]["code"],
+        "invalid_query"
+    );
+    cli(&["tag", "create", r, "Revision bump", "--json"]);
+    assert_eq!(
+        session.request(
+            "old-page",
+            "smart.selection",
+            json!({"id":saved_id,"page":page,"sort":"name"})
+        )["error"]["code"],
+        "stale_page"
+    );
+
+    let query_file = area.path().join("query.json");
+    std::fs::write(&query_file, serde_json::to_vec(&signed).unwrap()).unwrap();
+    let cli_result = cli(&["search", r, query_file.to_str().unwrap(), "--json"]);
+    assert_eq!(
+        ids(&json!({"result":cli_result})),
+        ["both", "just-a", "neither"]
+    );
+}
+
+#[test]
+fn import_rpc_accepts_quick_or_full_video_validation_only() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    for mode in ["quick", "full"] {
+        let empty = session.request(
+            "empty-import",
+            "item.import",
+            json!({"sources":[],"video_validation":mode}),
+        );
+        assert!(
+            empty["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("approved absolute import paths"),
+            "{empty}"
+        );
+    }
+    assert_eq!(
+        session.request(
+            "unknown-validation",
+            "item.import",
+            json!({"sources":[],"video_validation":"other"}),
+        )["error"]["code"],
+        "invalid_params"
+    );
+}

@@ -6,7 +6,7 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{ImportInput, ImportRequest, ImportedItem, Outcome};
+use super::{ImportInput, ImportRequest, ImportedItem, Outcome, VideoValidation};
 use crate::{
     Error, ErrorCode, Library, db, identity,
     library::recovery::valid_destination_name,
@@ -169,6 +169,7 @@ pub(super) fn import_one(
     library: &Library,
     request: &ImportRequest<'_>,
     input: &ImportInput,
+    mode: VideoValidation,
 ) -> Result<ImportedItem, Error> {
     if !library.writable {
         return Err(Error::new(
@@ -228,7 +229,7 @@ pub(super) fn import_one(
     let stage = stage.into_temp_path();
     let staged_file = identity::verify(&stage, &expected.0, expected.1)?;
     let staged_stamp = identity::stamp(&staged_file)?;
-    let validated = media::validate(&stage, request)?;
+    let validated = media::validate_with_mode(&stage, request, mode)?;
 
     let _guard = operations::lock(library)?;
     operations::reconcile(library)?;
