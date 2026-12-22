@@ -1190,3 +1190,50 @@ fn connected_source_rpc_status_progress_and_disconnect_preserve_originals() {
         video_bytes
     );
 }
+
+#[test]
+fn bulk_notification_snapshot_marks_850_without_taking_new_rows_or_history() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<850)
+        INSERT INTO notifications(id,kind,path) SELECT 'notice-'||i,'rediscovered','fixture.gif' FROM n;").unwrap();
+    let mut session = Session::start(&root);
+    let list =
+        |s: &mut Session| s.request("list", "notification.list", json!({}))["result"].clone();
+    let first = list(&mut session);
+    let ids = first
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 850);
+    db.execute(
+        "INSERT INTO notifications(id,kind,path) VALUES('new','source_online','fixture')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let revision =
+        session.request("start", "library.info", json!({}))["result"]["catalog_revision"]
+            .as_i64()
+            .unwrap();
+    for affected in [850, 0] {
+        assert_eq!(
+            session.request("read", "notification.read_all", json!({"ids":ids}))["result"],
+            json!({"affected":affected})
+        );
+    }
+    let history = list(&mut session);
+    let history = history.as_array().unwrap();
+    assert_eq!(history.len(), 851);
+    let unread = history
+        .iter()
+        .filter(|n| n["unread"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0]["id"], "new");
+    assert_eq!(session.changes, [revision + 1]);
+}

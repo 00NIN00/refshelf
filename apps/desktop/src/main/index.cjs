@@ -12,7 +12,7 @@ const {ImportGrants}=require('./import-grants.cjs');
 const {Core,CoreError,publicIssue,safeStartupError,safeCatalogError}=require('./child.cjs');
 const {Exchange}=require('./exchange.cjs');
 const {openOriginal}=require('./open-original.cjs');
-const {Thumbnails,decodeByHelper}=require('./thumbnails.cjs');
+const {Thumbnails,ThumbnailWorkerPool}=require('./thumbnails.cjs');
 const {readLastLibrary,rememberLastLibrary}=require('./last-library.cjs');
 const APP_ORIGIN='refshelf://app',THUMB_CONNECT='rs-media://local/thumb/';
 protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{
@@ -68,9 +68,10 @@ async function dragIcon(file){
  }catch{return fallback;}finally{clearTimeout(timer);}
 }
 const exchange=new Exchange(exe,files,active,undefined,dragIcon);
+const thumbnailWorkers=new ThumbnailWorkerPool(exe);
 const thumbnails=new Thumbnails({
  current:client=>client===core&&!client.closed,
- decode:(file,size,signal)=>decodeByHelper(exe,file,size,signal),
+ decode:(file,size,signal)=>thumbnailWorkers.decode(file,size,signal),
 });
 function assertFrame(ev){if(shuttingDown||!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
 function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
@@ -81,7 +82,7 @@ function active(){
 }
 async function clearSession(){
  runningImport=null;sourceJob=null;
- thumbnails.reset();files.clear();previews.clear();byItem.clear();
+ thumbnails.reset();thumbnailWorkers.reset();files.clear();previews.clear();byItem.clear();
  for(const stream of streams)stream.destroy();
  streams.clear();
  await exchange.clear();
@@ -359,7 +360,7 @@ async function disconnectSource(input){
  });
 }
 function isWrite(method){
- return method==='notification.read'||method==='item.edit_many'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
+ return method==='notification.read'||method==='notification.read_all'||method==='item.edit_many'||/\.(?:import|trash|assign|edit|rename|create|update|delete)$/.test(method);
 }
 async function request(method,params,progressId){
  if(progressId!==undefined&&(method!=='item.import'||typeof progressId!=='string'||!/^[1-9]\d{0,14}$/u.test(progressId)))

@@ -35,6 +35,10 @@ The published 0.1.0-alpha.1 ZIP connects folders through the [CLI](cli.md). In a
 
 You can rescan one folder or all connected folders and review warnings and failures. The progress bar fills as files are checked once their number is known. Discovery is indeterminate; for multiple folders, the bar tracks the current folder rather than an estimated overall percentage. Folder availability reflects the last check, not live monitoring. Disconnecting a folder leaves its originals alone. Cards with no other usable copy may disappear from search, but their metadata stays in the catalog.
 
+## Read notifications
+
+In builds that include the bulk action, open **Уведомления** (Notifications) and choose **Прочитать все** (Mark all as read). It marks the unread notifications already shown in the panel without deleting their history. New notifications that arrive during the action stay unread. This action is not in the published 0.1.0-alpha.1 ZIP.
+
 ## Protect your originals
 
 **В системную корзину** (Move to Recycle Bin) affects the actual file, even an external original. To remove an item from a collection, remove its membership instead. For a full backup, close RefShelf and copy the library folder to a separate location; back up connected external folders separately. A catalog snapshot contains metadata, not media.

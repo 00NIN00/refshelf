@@ -89,7 +89,10 @@ export function Gallery({items,selection,active,revision,cellSize,layout,onSelec
   while(ratioValues.current.size>2048)ratioValues.current.delete(ratioValues.current.keys().next().value!);
   if(layout==='natural'&&!ratioFrame.current)ratioFrame.current=requestAnimationFrame(()=>{ratioFrame.current=0;bumpRatios(n=>n+1)});
  };
- useEffect(()=>{if(hasMore&&!loadingMore&&items.length>0&&view.top+view.height+250>=total)onMore()},[items.length,view.top,view.height,total,hasMore,loadingMore,onMore]);
+ // Request at most the next cursor page while there is still a viewport of
+ // metadata to scroll through. Actual image work is independently bounded.
+ const pageLead=Math.max(250,Math.min(1400,Math.round(view.height*1.35)));
+ useEffect(()=>{if(hasMore&&!loadingMore&&items.length>0&&view.top+view.height+pageLead>=total)onMore()},[items.length,view.top,view.height,pageLead,total,hasMore,loadingMore,onMore]);
  const showCard=(index:number)=>{const node=ref.current,item=items[index];if(!node||!item)return;
   const box=masonry?.byIndex[index]??fixedBox(index);
   if(box.top<node.scrollTop)node.scrollTop=box.top;else if(box.top+box.height>node.scrollTop+node.clientHeight)node.scrollTop=box.top+box.height-node.clientHeight+30;

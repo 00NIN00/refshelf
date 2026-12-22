@@ -422,6 +422,10 @@ fn dispatch(
             parse::<Empty>(params)?;
             Ok(json!(read()?.notifications()?))
         }
+        "notification.read_all" => {
+            let Ids { ids } = parse(params)?;
+            Ok(json!({"affected":write()?.mark_notifications_read(&ids)?}))
+        }
         "notification.read" => {
             let Id { id } = parse(params)?;
             write()?.mark_notification_read(&id)?;

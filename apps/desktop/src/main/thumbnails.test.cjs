@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {Thumbnails,validPng}=require('./thumbnails.cjs');
+const {Thumbnails,ThumbnailWorkerPool,validPng}=require('./thumbnails.cjs');
 
 const pause=()=>new Promise(resolve=>setImmediate(resolve));
 async function until(fn){for(let i=0;i<80;i++){if(fn())return;await pause();}assert.fail('Thumbnail fixture did not settle');}
@@ -81,4 +81,45 @@ test('stale decode and failed codec are isolated; encoded LRU stays within its b
  const a=f.grant('a'),b=f.grant('b');
  assert.ok(await f.get(a));assert.ok(await f.get(b));assert.ok(await f.get(a));
  assert.equal(f.decodes.filter(x=>x.endsWith('/a')).length,2);
+});
+
+test('two persistent bounded workers reuse split frames, recycle, and restart on abort or malformed output',async t=>{
+ const {EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');
+ const path=require('node:path');
+ const workers=[],requests=[];
+ const pool=new ThumbnailWorkerPool(path.resolve('trusted-exe'),{recycle:2,spawnWorker(_exe,args,options){
+  assert.deepEqual(args,['exchange-native','thumbnail-worker']);
+  assert.equal(options.shell,false);
+  const c=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),killed:0,kill(){
+   this.killed++;queueMicrotask(()=>this.emit('close',1));return true;
+  }});
+  c.stdin.on('data',part=>requests.push({worker:c,payload:JSON.parse(part.toString())}));
+  workers.push(c);return c;
+ }});
+ t.after(()=>pool.reset());
+ const file=path.resolve('fixture.png'),signal=()=>new AbortController().signal;
+ const reply=(child,bytes)=>{
+  const header=Buffer.alloc(4);header.writeUInt32BE(bytes.length);
+  child.stdout.write(header.subarray(0,2));child.stdout.write(Buffer.concat([header.subarray(2),bytes.subarray(0,3)]));
+  child.stdout.write(bytes.subarray(3));
+ };
+ const first=pool.decode(file,128,signal()),second=pool.decode(file,256,signal());
+ assert.equal(workers.length,2);
+ assert.equal(await pool.decode(file,128,signal()),null,'no concurrent third process');
+ assert.equal(await pool.decode('relative.png',128,signal()),null);
+ assert.deepEqual(requests.map(r=>r.payload),[{path:file,size:128},{path:file,size:256}]);
+ reply(workers[0],png());reply(workers[1],Buffer.alloc(0));
+ assert.ok((await first).equals(png()));assert.equal(await second,null,'per-file decoder failure leaves worker usable');
+ const again=pool.decode(file,128,signal());
+ assert.equal(workers.length,2,'existing worker reused');
+ reply(workers[0],png());assert.ok(await again);assert.equal(workers[0].killed,1,'fixed work limit recycles process');
+ const abort=new AbortController(),third=pool.decode(file,128,abort.signal);
+ assert.equal(workers.length,3);abort.abort();assert.equal(await third,null);assert.equal(workers[2].killed,1);
+ const invalid=pool.decode(file,128,signal());
+ assert.equal(workers.length,4);
+ const oversized=Buffer.alloc(4);oversized.writeUInt32BE(0x7fffffff);workers[3].stdout.write(oversized);
+ assert.equal(await invalid,null);assert.equal(workers[3].killed,1);
+ const after=pool.decode(file,128,signal());
+ assert.equal(workers.length,5);reply(workers[4],png());assert.ok(await after);
+ pool.reset();assert.equal(workers[1].killed,1);assert.equal(workers[4].killed,1);
 });

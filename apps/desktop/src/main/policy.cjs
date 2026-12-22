@@ -1,6 +1,6 @@
 'use strict';
 const path=require('node:path');
-const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.metadata item.edit_many item.rename item.import item.preview item.thumbnail item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read').split(' '));
+const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.metadata item.edit_many item.rename item.import item.preview item.thumbnail item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read notification.read_all').split(' '));
 function record(x){return x!==null && typeof x==='object' && !Array.isArray(x)}
 function validItemMetadataRequest(method,p){
  if(!record(p)||!Object.hasOwn(p,'ids')||!Array.isArray(p.ids)||p.ids.length===0)return false;

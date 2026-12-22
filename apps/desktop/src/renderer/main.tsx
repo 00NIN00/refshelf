@@ -251,7 +251,9 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   });
   return()=>{gone=true};
  },[bulkIds,revision,bulkReload,call]);
- const rediscovered=useMemo(()=>notifications.filter(n=>n.unread&&['rediscovered','own_restored','source_readded'].includes(n.kind)&&n.card_id),[notifications]);
+ const unreadNotices=useMemo(()=>notifications.filter(n=>n.unread),[notifications]);
+ const rediscovered=useMemo(()=>unreadNotices.filter(n=>['rediscovered','own_restored','source_readded'].includes(n.kind)&&n.card_id),[unreadNotices]);
+ const readAllInFlight=useRef(false);
  const unreadIds=useMemo(()=>new Set(rediscovered.flatMap(n=>n.card_id?[n.card_id]:[])),[rediscovered]);
  useEffect(()=>{bulkEpoch.current++;setBulkCards(new Map());if(!pendingFocus.current){setSelection(new Set());setActive(null);setActiveExtra(null)}},[queryKey]);
  useEffect(()=>{if(!representativeId||cardById.has(representativeId))return;let gone=false;call<Card>('item.info',{id:representativeId}).then(i=>{if(!gone)setActiveExtra(i)}).catch(()=>{});return()=>{gone=true}},[representativeId,cardById,revision,call]);
@@ -514,13 +516,24 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
  },[menu?.kind,inspector]);
  const showMenu=(ev:React.MouseEvent|React.KeyboardEvent,kind:Menu['kind'],data:Partial<Menu>={})=>{ev.preventDefault();ev.stopPropagation();placeMenu(ev.currentTarget.getBoundingClientRect(),kind,data,ev.type==='contextmenu'&&'clientX'in ev?{x:ev.clientX,y:ev.clientY}:undefined)};
  const readNotice=async(id:string)=>{
-  if(readingNotices.current.has(id))return;
+  if(readAllInFlight.current||readingNotices.current.has(id))return;
   const before=refRev.current;readingNotices.current.add(id);
   try{
    const {read}=await call<{read:string}>('notification.read',{id});
    setNotifications(old=>old.map(n=>n.id===read&&n.unread?{...n,unread:false}:n));
   }catch(e){setError(unknownError(e))}
   finally{readingNotices.current.delete(id);reconcileAfterMutation(before)}
+ };
+ const readAllNotices=async()=>{
+  if(busy||readAllInFlight.current||!unreadNotices.length)return;
+  const ids=new Set(unreadNotices.map(n=>n.id));
+  readAllInFlight.current=true;
+  try{
+   await mutate(async()=>{
+    await call<{affected:number}>('notification.read_all',{ids:[...ids]});
+    setNotifications(old=>old.map(n=>n.unread&&ids.has(n.id)?{...n,unread:false}:n));
+   });
+  }finally{readAllInFlight.current=false}
  };
  const acknowledge=(id:string)=>{for(const n of rediscovered)if(n.card_id===id)void readNotice(n.id)};
  const openItem=(card:Card)=>{acknowledge(card.id);launch({kind:'preview',title:card.name,card})};
@@ -775,7 +788,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     <div className="sidebar-bottom">{api?.listSources&&<button type="button" className="nav-button" aria-disabled={connecting||busy||staging||!!modal} onClick={()=>{
      if(!session.live||connecting||busy||staging||modalCurrent.current||exchangeGate.current||exportInFlight.current||importJumpInFlight.current)return;
      sourceRevision.current=refRev.current;launch({kind:'sources',title:'Подключённые папки'});
-    }}><Icon name="folder"/><span>Подключённые папки</span></button>}<button className="nav-button" onClick={()=>launch({kind:'manager',group:'tag',title:'Теги'})}><Icon name="tag"/><span>Управление тегами</span></button><button className="nav-button" onClick={()=>launch({kind:'notifications',title:'Уведомления'})}><Icon name="info"/><span>Уведомления {rediscovered.length||''}</span></button><button className="nav-button" aria-disabled={connecting||busy||staging||!!modal||!!suspendedImport}
+    }}><Icon name="folder"/><span>Подключённые папки</span></button>}<button className="nav-button" onClick={()=>launch({kind:'manager',group:'tag',title:'Теги'})}><Icon name="tag"/><span>Управление тегами</span></button><button className="nav-button" onClick={()=>launch({kind:'notifications',title:'Уведомления'})}><Icon name="info"/><span>Уведомления {unreadNotices.length||''}</span></button><button className="nav-button" aria-disabled={connecting||busy||staging||!!modal||!!suspendedImport}
     title={suspendedImport?'Сначала вернитесь к результатам импорта и закройте их.':undefined} onClick={()=>{
      if(connecting||busy||staging||modalCurrent.current||suspendedImport||exchangeGate.current||exportInFlight.current||importJumpInFlight.current)return;
      void leave();
@@ -876,7 +889,10 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     {modal.kind==='name'&&modal.deleteEntity&&<><p>{modal.tagDependencies!==undefined?'Тег будет снят со всех карточек. Файлы останутся на диске.':'Запись будет удалена из медиатеки. Файлы останутся на диске.'}</p>{!!modal.tagDependencies?.length&&<div className="rs-dialog-options"><p><strong>Тег используется в умных коллекциях:</strong></p><ul>{modal.tagDependencies.map(c=><li key={c.id}>{c.name}</li>)}</ul><p>Удалить также условия с этим тегом? Состав этих коллекций изменится; если других условий не останется, коллекция может показать все файлы. Сами коллекции сохранятся.</p></div>}</>}{modal.kind==='name'&&!modal.deleteEntity&&<input autoFocus type="text" aria-label="Название" value={value} maxLength={200} required onChange={e=>setValue(e.target.value)}/>}
     {modal.help&&<p className="rs-mini">{modal.help}</p>}{modal.kind==='name'&&modal.path&&<div className="rs-path" aria-label="Путь к файлу">Путь: {modal.path}</div>}
     {modal.kind==='delete'&&<p>Выбрано файлов: <strong>{modal.ids?.length}</strong>. Отправить оригиналы выбранных карточек в системную корзину? Это не просто скрытие карточки.</p>}
-    {modal.kind==='notifications'&&<div className="rs-dialog-options">{rediscovered.length===0?<p>Нет непрочитанных уведомлений.</p>:rediscovered.map(n=><div key={n.id} className="rs-notice"><div>Файл снова найден</div><div className="rs-notice-path">{n.path}</div>{n.card_id&&button('К карточке',()=>void jumpFromReport(n.card_id!),'btn tiny')}{button('Отметить прочитанным',()=>void readNotice(n.id),'btn tiny')}</div>)}</div>}{modal.kind==='manager'&&<><div className="rs-dialog-options">{tags.map(t=><div className="check-row rs-nav-manager" key={t.id}>{t.name}<div className="rs-action-cluster"><IconButton name="edit" label={'Переименовать '+t.name} onClick={()=>renameEntity('tag',t)}/><IconButton name="trash" label={'Удалить '+t.name} onClick={()=>removeEntity('tag',t)}/></div></div>)}</div>{button('Создать тег',addTag,'btn outline')}</>}
+    {modal.kind==='notifications'&&<div className="rs-dialog-options">{unreadNotices.length===0?<p>Нет непрочитанных уведомлений.</p>:unreadNotices.map(n=><div key={n.id} className="rs-notice">
+     <div>{n.kind==='rediscovered'?'Файл снова найден':n.kind==='own_restored'?'Оригинал восстановлен':n.kind==='source_readded'?'Файл вернулся из источника':n.kind==='source_online'?'Папка снова доступна':n.kind==='primary_changed'?'Изменился путь к оригиналу':'Обновление медиатеки'}</div>
+     <div className="rs-notice-path">{n.path}</div>{n.card_id&&button('К карточке',()=>void jumpFromReport(n.card_id!),'btn tiny')}{button('Отметить прочитанным',()=>void readNotice(n.id),'btn tiny')}
+    </div>)}</div>}{modal.kind==='manager'&&<><div className="rs-dialog-options">{tags.map(t=><div className="check-row rs-nav-manager" key={t.id}>{t.name}<div className="rs-action-cluster"><IconButton name="edit" label={'Переименовать '+t.name} onClick={()=>renameEntity('tag',t)}/><IconButton name="trash" label={'Удалить '+t.name} onClick={()=>removeEntity('tag',t)}/></div></div>)}</div>{button('Создать тег',addTag,'btn outline')}</>}
     {modal.kind==='collectionAdd'&&<><input autoFocus type="text" aria-label="Найти файлы в медиатеке" value={pickerText} onChange={e=>setPickerText(e.target.value)}/><div className="collection-file-options">{pickerItems.map(i=><label key={i.id} className={'collection-choice'+(draftSelected.includes(i.id)?' chosen':'')}><input type="checkbox" disabled={i.collections.includes(modal.collection!.id)} checked={i.collections.includes(modal.collection!.id)||draftSelected.includes(i.id)} onChange={e=>setDraftSelected(s=>setToggle(s,i.id,e.target.checked))}/><div className="thumb"><Media item={i} revision={revision} tier={thumbnailSize(128)}/></div><span className="collection-choice-name">{i.name}</span></label>)}</div>{pickerNext&&<button type="button" className="btn rs-load-more" disabled={pickerBusy} onClick={()=>void morePicker()}>{pickerBusy?'Загрузка…':'Показать ещё'}</button>}</>}
     {modal.kind==='import'&&importRun&&<ImportProgressPanel run={importRun}/>}
     {modal.kind==='import'&&(importReport?<div className="rs-report" role="status">
@@ -898,6 +914,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     </div></>)}
     {mainError}
     <div className="dialog-actions">{!busy&&button(importReport||['preview','manager','notifications'].includes(modal.kind)?'Закрыть':'Отмена',close)}{modal.kind==='import'&&!importReport&&!busy&&button('Добавить ещё',()=>void chooseMoreFiles(),'btn outline')}
+     {modal.kind==='notifications'&&unreadNotices.length>0&&<button type="button" className="btn primary" disabled={busy} onClick={()=>void readAllNotices()}>Прочитать все</button>}
      {!['preview','manager','notifications'].includes(modal.kind)&&(!importReport||importReport.failed.length>0)&&<button type="submit" className={'btn '+(modal.kind==='delete'||modal.deleteEntity?'danger':'primary')} disabled={busy||staging||(modal.kind==='collectionAdd'&&!draftSelected.length)}>{busy?(modal.kind==='import'?'Импортируем '+countLabel(importReport?.failed.length??modal.files?.length??0)+'…':'Подождите…'):importReport?'Повторить неудачные':modal.kind==='import'||modal.kind==='collectionAdd'?'Добавить':modal.kind==='delete'?'В корзину':modal.tagDependencies?.length?'Удалить тег и условия':modal.deleteEntity?'Удалить':'Сохранить'}</button>}
     </div>
    </form>

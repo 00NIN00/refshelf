@@ -19,6 +19,28 @@ impl Library {
             .query_map([], |r| Ok(Notification { id:r.get(0)?, card_id:r.get(1)?, source_id:r.get(2)?, kind:r.get(3)?, path:r.get(4)?, unread:r.get(5)?, created_at:r.get(6)? }))?
             .collect::<Result<Vec<_>,_>>()?))
     }
+    /// Mark only the unread IDs captured by the caller when they confirmed.
+    pub fn mark_notifications_read(&self, ids: &[String]) -> Result<usize, Error> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        if ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 128 || id.contains('\0'))
+        {
+            return Err(Error::new(
+                ErrorCode::InvalidAssignment,
+                "Invalid notification ID",
+            ));
+        }
+        let ids = serde_json::to_string(ids)
+            .map_err(|error| Error::new(ErrorCode::InvalidAssignment, error.to_string()))?;
+        self.catalog_write(|tx| Ok(tx.execute(
+            "UPDATE notifications SET unread=0 WHERE unread=1 AND id IN (SELECT value FROM json_each(?1))",
+            [&ids],
+        )?))
+    }
+
     pub fn mark_notification_read(&self, id: &str) -> Result<(), Error> {
         self.catalog_write(|tx| {
             let exists: bool = tx.query_row(
