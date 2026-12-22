@@ -47,6 +47,7 @@ async function run(){
     id:'card-'+id,name:'Fixture '+id,media_type:'png',state:'available',byte_size:123,note:'',favorite:false,tags:[],collections:[],
     own_path:'media/'+id+'.png',fingerprint:'asset-'+id,
    }));
+   delete cards[1].fingerprint;
    window.rsPerfFixture={grants:0,searchRevision:0,metadata(id){cards[id].note='Changed test note';rev++;change({catalog_revision:rev});},replace(id){cards[id].fingerprint='changed';rev++;change({catalog_revision:rev})}};
    window.refshelf={
     async pickLibrary(){return {id:'fixture',catalog_revision:rev}},
@@ -107,9 +108,25 @@ async function run(){
    assert.ok(stats.finalMounted<64,'mounted too many cards');
    const image=page.locator('[data-item-id=card-0] img');
    const previous=await image.getAttribute('src');
+   const unknown=page.locator('[data-item-id=card-1] img');
+   const unknownPrevious=await unknown.getAttribute('src');
+   let intercept;
+   const pendingResponse=new Promise(resolve=>{intercept=resolve});
+   const latestUnknown=/\/thumb\/card-1\?2$/u;
+   await page.route(latestUnknown,route=>intercept(route));
    phase='metadata';
-   await page.evaluate(()=>window.rsPerfFixture.metadata(0));
-   await page.waitForFunction(()=>window.rsPerfFixture.searchRevision===2);
+   await Promise.all([
+    page.waitForFunction(()=>window.rsPerfFixture.searchRevision===2),
+    page.waitForRequest(latestUnknown),
+    page.evaluate(()=>window.rsPerfFixture.metadata(0)),
+   ]);
+   const stillChecking=await pendingResponse;
+   assert.equal(await unknown.getAttribute('src'),unknownPrevious,'unknown fingerprint blanked before revalidation answered');
+   assert.equal(await unknown.evaluate(i=>i.complete&&i.naturalWidth>0),true);
+   assert.equal(await page.evaluate(async url=>fetch(url).then(()=>false,()=>true),unknownPrevious),true,'unknown fallback should not keep the retired object URL readable');
+   await stillChecking.fulfill({status:404});
+   await unknown.waitFor({state:'detached'});
+   await page.locator('[data-item-id=card-1] .rs-preview-fallback').getByText('Нет предпросмотра',{exact:true}).waitFor();
    assert.equal(await image.getAttribute('src'),previous,'same painted asset should survive metadata-only change');
    assert.equal(await image.evaluate(i=>i.complete&&i.naturalWidth>0),true);
    assert.equal(await page.evaluate(async url=>fetch(url).then(()=>false,()=>true),previous),true,'obsolete object URL should already be revoked');

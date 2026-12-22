@@ -201,7 +201,10 @@ export function useThumbnail(item:Card|undefined,revision:number,size:ThumbnailS
   return ()=>{subscription.current?.dispose();subscription.current=undefined};
  },[queue,key,id,requested,asset,size,stable,revision,retry]);
  useEffect(()=>{if(priority)subscription.current?.priority(priority)},[priority]);
- const data=requested&&asset&&reply?.asset===asset&&(reply.revision===revision||stable&&painted.current===reply)?reply.data:null;
+ // Keep the existing img mounted while the current revision is revalidated.
+ // An unknown fingerprint still requests fresh bytes; its result (even null)
+ // replaces this display-only fallback. No retired URL returns from the cache.
+ const data=requested&&asset&&reply?.asset===asset&&reply.size===size?reply.data:null;
  return {marker,data,pending:requested&&!!id&&(!reply||reply.asset!==asset||reply.revision!==revision&&!data),
   loaded:(url:string)=>{if(data?.url===url&&reply)painted.current=reply;},
   failed:(url:string)=>{
