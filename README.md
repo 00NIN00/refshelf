@@ -1,28 +1,30 @@
 # RefShelf
 
-**Local media library for Windows.** Import reference images, GIFs and videos, add tags, and find them again with search, filters and collections. The desktop app and standalone CLI use the same local catalog. The current interface is in Russian.
+[Русский](README.ru.md) · [Quick start](docs/QUICKSTART.md) · [Documentation](docs/README.md)
 
-**Windows x64 alpha is in preparation, not published.** A development checkout and private test packages are not public downloads. Published builds, when available, will appear under [GitHub Releases](https://github.com/00NIN00/refshelf/releases). The standalone HTML prototype is a design preview, not the desktop app.
+RefShelf is a local reference library for Windows. Collect photos, illustrations, GIFs and videos in one searchable grid. Tag a selection, mark favorites, or save a search as a smart collection that updates as you add references. The desktop app and CLI work with the same library.
 
-[Quick start · Быстрый старт](docs/QUICKSTART.md) · [Contributing · Участие](CONTRIBUTING.md) · [Release preparation](docs/RELEASES.md) · [Status](docs/STATUS.md)
+## Download the Windows alpha
 
-## По-русски
+**[Download the portable ZIP (Windows x64)](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.1/RefShelf-0.1.0-alpha.1-windows-x64.zip)** · [Release notes and checksum](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1)
 
-RefShelf хранит медиатеку на вашем компьютере. В настольном приложении можно импортировать файлы, назначать теги, искать, создавать ручные и умные коллекции и переносить оригиналы в другие приложения Windows. **Публичная Windows x64 alpha ещё не опубликована.** Начните с [краткой инструкции](docs/QUICKSTART.md) и отдельной тестовой папки.
+Extract the **whole ZIP**, then run `RefShelf.exe`. No installer is needed. The alpha is unsigned. Keep a separate backup of important files; try it first with copies in a new library.
 
-## Build from source · Сборка из исходников
+![RefShelf Windows alpha gallery, collections and selected-item inspector](docs/media/refshelf-alpha-gallery.png)
 
-On Windows, use a checkout containing `apps/desktop`. Follow the [desktop build and test steps](CONTRIBUTING.md#windows-desktop); they require Node.js 24, Rustup, MSVC Build Tools and Windows SDK. To try the standalone CLI or manage connected sources and recovery, see the [CLI guide and media checks](docs/API.md).
+Actual Russian-language alpha interface. [See tag filtering in action](docs/media/refshelf-alpha-search.png). Demo media: [third-party notices](THIRD_PARTY_NOTICES.md).
 
-To open only the design prototype:
+## From folder to reference board
 
-```powershell
-npm run build
-npm start
-```
+1. Create a library and import a few files. Import copies the originals; adding a connected source indexes files where they already live.
+2. Select cards to add tags or notes. Make a manual collection for a project, or save a combination of filters as a smart collection.
+3. Press **Space** for the original preview. Copy or drag references into another application; supported transfer formats depend on the receiving app.
 
-Open `http://127.0.0.1:4173/`. This browser demo does not save a desktop media library. Its prototype bundle and the Windows package are built separately.
+The current interface is in Russian. Video playback and HEIC support depend on installed codecs. [Format and compatibility details](docs/WINDOWS-ALPHA-NOTES.md).
 
-## Help and license · Обратная связь и лицензия
+## Develop or automate
 
-Use [GitHub Issues](https://github.com/00NIN00/refshelf/issues) for bugs and suggestions; use [private disclosure](SECURITY.md) for security issues. The code and documentation are [MIT](LICENSE). Sample media and packaged dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md) and the notices inside the relevant package.
+- [Build the app and contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/00NIN00/refshelf/issues) · [Report a vulnerability privately](SECURITY.md)
+- [Standalone CLI](docs/API.md) · [CLI workflows for agents](docs/CLI-AGENT-GUIDE.md) · [Portable RefShelf skill](skills/refshelf/SKILL.md)
+
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

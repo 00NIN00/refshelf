@@ -1,6 +1,6 @@
 # Security · Безопасность
 
-RefShelf's Windows desktop alpha is being prepared. The HTML prototype is not a desktop release. Use an isolated test library, keep a separate copy of important media, and follow the notes for the exact build you test.
+RefShelf's published Windows x64 alpha is unsigned. The HTML prototype is not a desktop release. Use an isolated test library, keep a separate copy of important media, and follow the notes for the exact build you test.
 
 ## Report privately · Как сообщить приватно
 

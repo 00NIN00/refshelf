@@ -6,7 +6,7 @@ Bug reports, documentation fixes and small pull requests are welcome. Use [GitHu
 
 ## Submit a change · Предложить изменение
 
-1. Start from the branch relevant to the change; the default branch may not yet include every desktop feature. For broad changes, discuss the scope in an issue before implementing.
+1. Start from main unless a maintainer identifies a different base for the change. For broad changes, discuss the scope in an issue before implementing.
 2. Read [SPEC](SPEC.md), [AGENTS](AGENTS.md) and [project status](docs/STATUS.md). Keep the PR small and state what changed, how you tested it, and what's still unverified.
 3. Use synthetic media or the existing [licensed samples](THIRD_PARTY_NOTICES.md). Don't add personal libraries, caches, binaries, or large generated test sets. For any new sample, add its author, source and license to `work/credits.json` and the notices.
 4. Wait for checks and any required maintainer review. Do not rewrite published history or treat CI as approval to release.

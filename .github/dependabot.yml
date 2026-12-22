@@ -4,9 +4,24 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 1
+  - package-ecosystem: npm
+    directory: /apps/desktop
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      react:
+        patterns: [react, react-dom, '@types/react', '@types/react-dom']
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 2
+    # Keep full SHA pins. If Actions policy allowlists specific SHAs, approve a
+    # replacement SHA there before expecting a Dependabot PR to run its checks.
