@@ -37,8 +37,8 @@ pub use item::ItemInfo;
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
 pub use notifications::Notification;
 pub use query::{
-    CatalogSelection, CatalogSort, MatchMode, Page, PageCursor, QuerySpec, SearchResult,
-    SelectionItem, TagLogic,
+    CatalogSelection, CatalogSort, MatchMode, Page, PageCursor, PageDirection, QuerySpec,
+    SearchResult, SelectionItem, TagLogic,
 };
 pub use snapshot_restore::{RestoreIssue, RestoreReport};
 pub use sources::Source;
@@ -55,3 +55,7 @@ mod catalog_tests;
 #[cfg(all(test, windows))]
 #[path = "source-regression-tests.rs"]
 mod source_regression_tests;
+
+#[cfg(test)]
+#[path = "performance-tests.rs"]
+mod performance_tests;

@@ -20,6 +20,9 @@ use windows::{
 };
 #[path = "exchange-pixels.rs"]
 mod pixels;
+#[path = "thumbnail.rs"]
+mod thumbnail;
+pub use thumbnail::render as thumbnail_png;
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 const MAX_FILES: usize = 512;
 const MAX_FILE: usize = 256 * 1024 * 1024;

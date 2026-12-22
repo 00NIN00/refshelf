@@ -553,3 +553,119 @@ fn exchange_leases_verified_originals_and_reports_incomplete_selection() {
     );
     assert!(writable().is_ok());
 }
+
+#[test]
+fn tail_pages_reverse_every_sort_without_missing_ties_or_reusing_stale_cursors() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let r = root.to_str().unwrap();
+    cli(&["library", "init", r, "--json"]);
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO cards(id,name,byte_size,media_type,created_at,state)
+         VALUES ('a','Zulu',10,'gif','2024-01-03','available'),
+                ('b','Apple',30,'jpeg','2024-01-01','available'),
+                ('c','Banana',20,'mp4','2024-01-04','available'),
+                ('d','Banana',20,'png','2024-01-02','available'),
+                ('e','Banana',20,'png','2024-01-02','available'),
+                ('f','Blue',28,'gif','2024-01-02','archived');",
+    )
+    .unwrap();
+    drop(db);
+    let ids = |response: &Value| {
+        response["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing result items in {response}"))
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut session = Session::start(&root);
+    let smart = session.request(
+        "smart",
+        "smart.create",
+        json!({"name":"Tail smart","query":{}}),
+    );
+    let smart_id = smart["result"]["id"].as_str().unwrap();
+    let mut stale_cursor = Value::Null;
+    for sort in [
+        "id",
+        "newest",
+        "oldest",
+        "name",
+        "name-desc",
+        "size",
+        "type",
+    ] {
+        let first = session.request("forward", "catalog.search", json!({"sort":sort}));
+        assert!(first["result"].get("previous_page").is_none());
+        let expected = ids(&first);
+        let last = session.request(
+            "last",
+            "catalog.search",
+            json!({"sort":sort,"edge":"last","page":{"limit":2,"cursor":null}}),
+        );
+        assert_eq!(ids(&last), expected[3..]);
+        assert_eq!(last["result"]["total"], 5);
+        assert!(last["result"]["next_page"].is_null());
+        let previous = last["result"]["previous_page"].clone();
+        assert_eq!(previous["cursor"]["direction"], "backward");
+        let invalid = session.request(
+            "edge-and-cursor",
+            "catalog.search",
+            json!({"sort":sort,"edge":"last","page":previous}),
+        );
+        assert_eq!(invalid["error"]["code"], "invalid_query");
+        let previous_result = session.request(
+            "previous",
+            "catalog.search",
+            json!({"sort":sort,"page":previous}),
+        );
+        assert_eq!(ids(&previous_result), expected[1..3]);
+        assert!(previous_result["result"]["next_page"].is_null());
+        let head = session.request(
+            "head",
+            "catalog.search",
+            json!({"sort":sort,"page":previous_result["result"]["previous_page"]}),
+        );
+        assert_eq!(ids(&head), expected[..1]);
+        assert_eq!(head["result"].get("previous_page"), Some(&Value::Null));
+        let smart_last = session.request(
+            "smart-last",
+            "smart.search",
+            json!({"id":smart_id,"sort":sort,"edge":"last","page":{"limit":2}}),
+        );
+        assert_eq!(ids(&smart_last), expected[3..]);
+        let smart_previous = session.request(
+            "smart-prev",
+            "smart.search",
+            json!({"id":smart_id,"sort":sort,"page":smart_last["result"]["previous_page"]}),
+        );
+        assert_eq!(ids(&smart_previous), expected[1..3]);
+        let normal_selection =
+            session.request("selection", "catalog.selection", json!({"sort":sort}));
+        assert_eq!(ids(&normal_selection), expected);
+        if sort == "type" {
+            stale_cursor = previous;
+        }
+    }
+    let different = session.request(
+        "different",
+        "catalog.search",
+        json!({"query":{"text":"banana"},"sort":"type","page":stale_cursor}),
+    );
+    assert_eq!(different["error"]["code"], "invalid_query");
+    let wrong = session.request(
+        "wrong",
+        "catalog.search",
+        json!({"sort":"name","page":stale_cursor}),
+    );
+    assert_eq!(wrong["error"]["code"], "invalid_query");
+    cli(&["tag", "create", r, "new revision", "--json"]);
+    let stale = session.request(
+        "stale",
+        "catalog.search",
+        json!({"sort":"type","page":stale_cursor}),
+    );
+    assert_eq!(stale["error"]["code"], "stale_page");
+}

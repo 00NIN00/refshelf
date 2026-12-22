@@ -1,6 +1,6 @@
 use refshelf_core::{
-    AssignmentPatch, CatalogSort, Error, ImportInput, ImportRequest, Library, Page, QuerySpec,
-    VideoValidation,
+    AssignmentPatch, CatalogSort, Error, ImportInput, ImportRequest, Library, Page, PageDirection,
+    QuerySpec, SearchResult, VideoValidation,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -78,6 +78,28 @@ struct Ids {
     ids: Vec<String>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Edge {
+    Last,
+}
+
+fn search_response(result: SearchResult, backwards: bool) -> Value {
+    let mut value = json!(result);
+    if backwards && value.get("previous_page").is_none() {
+        value["previous_page"] = Value::Null;
+    }
+    value
+}
+
+fn backwards(edge: Option<Edge>, page: &Page) -> bool {
+    edge.is_some()
+        || page
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.direction == PageDirection::Backward)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
@@ -87,6 +109,7 @@ struct Search {
     page: Page,
     #[serde(default)]
     sort: CatalogSort,
+    edge: Option<Edge>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +120,7 @@ struct SmartSearch {
     page: Page,
     #[serde(default)]
     sort: CatalogSort,
+    edge: Option<Edge>,
 }
 
 #[derive(Deserialize)]
@@ -325,13 +349,28 @@ fn dispatch(
             Ok(json!(read()?.info()?))
         }
         "catalog.search" | "catalog.selection" => {
-            let Search { query, page, sort } = parse(params)?;
+            let Search {
+                query,
+                page,
+                sort,
+                edge,
+            } = parse(params)?;
             let library = read()?;
-            Ok(if method == "catalog.search" {
-                json!(library.search_ordered(&query, &page, sort)?)
+            if method == "catalog.selection" {
+                if edge.is_some() {
+                    return Err(Failure::new(
+                        "invalid_params",
+                        "Selection does not take an edge",
+                    ));
+                }
+                Ok(json!(library.selection_ordered(&query, &page, sort)?))
             } else {
-                json!(library.selection_ordered(&query, &page, sort)?)
-            })
+                let found = match edge {
+                    Some(Edge::Last) => library.search_ordered_last(&query, &page, sort)?,
+                    None => library.search_ordered(&query, &page, sort)?,
+                };
+                Ok(search_response(found, backwards(edge, &page)))
+            }
         }
         "notification.list" => {
             parse::<Empty>(params)?;
@@ -492,13 +531,30 @@ fn dispatch(
             Ok(json!(write()?.update_smart_collection(&id, &name, &query)?))
         }
         "smart.search" | "smart.selection" => {
-            let SmartSearch { id, page, sort } = parse(params)?;
+            let SmartSearch {
+                id,
+                page,
+                sort,
+                edge,
+            } = parse(params)?;
             let library = read()?;
-            Ok(if method == "smart.search" {
-                json!(library.search_smart_collection_ordered(&id, &page, sort)?)
+            if method == "smart.selection" {
+                if edge.is_some() {
+                    return Err(Failure::new(
+                        "invalid_params",
+                        "Selection does not take an edge",
+                    ));
+                }
+                Ok(json!(
+                    library.select_smart_collection_ordered(&id, &page, sort)?
+                ))
             } else {
-                json!(library.select_smart_collection_ordered(&id, &page, sort)?)
-            })
+                let found = match edge {
+                    Some(Edge::Last) => library.search_smart_collection_last(&id, &page, sort)?,
+                    None => library.search_smart_collection_ordered(&id, &page, sort)?,
+                };
+                Ok(search_response(found, backwards(edge, &page)))
+            }
         }
         _ => Err(Failure::new("method_not_found", "Unknown IPC method")),
     }

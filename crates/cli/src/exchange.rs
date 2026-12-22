@@ -10,7 +10,8 @@ use std::{
 
 pub(super) const CLIPBOARD_USAGE: &str =
     "refshelf clipboard copy <library> [--active-pixels] <item-ids...> [--json]";
-const NATIVE_USAGE: &str = "refshelf exchange-native <copy-files|copy-pixels|paste|drag-files>";
+const NATIVE_USAGE: &str =
+    "refshelf exchange-native <copy-files|copy-pixels|paste|drag-files|thumbnail>";
 const MAX_NATIVE_REQUEST: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -145,10 +146,12 @@ pub(super) fn native(args: &[OsString]) -> ExitCode {
     let [operation] = args else {
         return super::failure(true, 2, "usage", NATIVE_USAGE);
     };
-    let Some(op) = operation
-        .to_str()
-        .filter(|op| matches!(*op, "copy-files" | "copy-pixels" | "paste" | "drag-files"))
-    else {
+    let Some(op) = operation.to_str().filter(|op| {
+        matches!(
+            *op,
+            "copy-files" | "copy-pixels" | "paste" | "drag-files" | "thumbnail"
+        )
+    }) else {
         return super::failure(true, 2, "usage", NATIVE_USAGE);
     };
     let mut bytes = Vec::new();
@@ -166,6 +169,18 @@ pub(super) fn native(args: &[OsString]) -> ExitCode {
         Ok(input) if input.is_object() => input,
         _ => return super::failure(true, 3, "invalid_params", "Expected one JSON object"),
     };
+    #[cfg(windows)]
+    if op == "thumbnail" {
+        use io::Write;
+        return match refshelf_core::exchange_native::thumbnail_png(&input) {
+            Ok(png) if io::stdout().lock().write_all(&png).is_ok() => ExitCode::SUCCESS,
+            Ok(_) => ExitCode::from(6),
+            Err(_) => {
+                eprintln!("Thumbnail unavailable");
+                ExitCode::from(6)
+            }
+        };
+    }
     match run_native(op, &input) {
         Ok(result) => super::items::emit(true, result, "", ExitCode::SUCCESS),
         Err(message) => super::failure(true, 6, "native_exchange_failed", &message),

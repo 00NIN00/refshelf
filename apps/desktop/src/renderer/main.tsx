@@ -1,8 +1,9 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Gallery,Icon,IconButton,Media} from './Gallery';
+import {FocusTarget,Gallery,Icon,IconButton,Media} from './Gallery';
 import {api,call as request,Card,CatalogNotice,connectionProblem,ConnectionProblem,describeProblem,emptyQuery,endsConnection,ExchangeFailure,formatKind,Lib,LibraryMode,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,StagedExchange,Tag} from './model';
 import {InspectorTags,tagKey} from './InspectorTags';
+import {ThumbnailContext,ThumbnailQueue,thumbnailSize} from './thumbnails';
 import './RefShelf.css';
 
 type Modal={title:string;kind:'name'|'preview'|'import'|'delete'|'note'|'manager'|'collectionAdd'|'notifications';deleteEntity?:boolean;path?:string;help?:string;initial?:string;nameAction?:(value:string)=>Promise<void>;card?:Card;ids?:string[];files?:Pick[];exchangeNotes?:string[];collection?:Tag;group?:'tag'|'collection'|'smart'};
@@ -13,6 +14,11 @@ type Session={library:Lib;key:number;live:boolean};
 const button=(caption:string,action:React.MouseEventHandler<HTMLButtonElement>,className='btn')=><button type="button" className={className} onClick={action}>{caption}</button>;
 const countLabel=(n:number)=>n+' '+(n%10===1&&n%100!==11?'файл':[2,3,4].includes(n%10)&&![12,13,14].includes(n%100)?'файла':'файлов');
 const rpcPage={limit:72,cursor:null};
+const prependPage=(current:Search|null,previous:Search):Search=>{
+ if(!current)return previous;
+ const ids=new Set(current.items.map(i=>i.id));
+ return {...current,previous_page:previous.previous_page,items:[...previous.items.filter(i=>!ids.has(i.id)),...current.items]};
+};
 const setToggle=(items:string[],id:string,on:boolean)=>on?Array.from(new Set([...items,id])):items.filter(i=>i!==id);
 const stem=(name:string)=>name.lastIndexOf('.')>0?name.slice(0,name.lastIndexOf('.')):name;
 const editableTarget=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
@@ -58,6 +64,8 @@ function App(){
 
 function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{session:Session;connect:(mode:LibraryMode)=>Promise<void>;connecting:boolean;connectionError:React.ReactNode;onLost:(problem:ConnectionProblem)=>void}){
  const library=session.library;
+ const thumbnailQueue=useMemo(()=>new ThumbnailQueue(),[session]);
+ useEffect(()=>{thumbnailQueue.resume();return()=>thumbnailQueue.close()},[thumbnailQueue]);
  const call=useCallback(async<T,>(method:string,params:Record<string,unknown> = {}):Promise<T>=>{
   if(!session.live)throw new Error('core_disconnected: Library session ended');
   try{
@@ -69,6 +77,8 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
  const [tags,setTags]=useState<Tag[]>([]),[collections,setCollections]=useState<Tag[]>([]),[smart,setSmart]=useState<Smart[]>([]);
  const [query,setQuery]=useState<Query>(emptyQuery),[scope,setScope]=useState('all'),[result,setResult]=useState<Search|null>(null);
  const [revision,setRevision]=useState(library.catalog_revision),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(false),[more,setMore]=useState(false),[busy,setBusy]=useState(false);
+ const [focusTarget,setFocusTarget]=useState<FocusTarget|null>(null),[prependVersion,setPrependVersion]=useState(0);
+ const boundarySerial=useRef(0),boundaryRunning=useRef(false);
  const [active,setActive]=useState<string|null>(null),[selection,setSelection]=useState<Set<string>>(new Set());
  const [inspectorTagsOpen,setInspectorTagsOpen]=useState(false);
  const [dragOver,setDragOver]=useState(false),[staging,setStaging]=useState(false);
@@ -94,13 +104,28 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
   return()=>{gone=true};
  },[library,refresh]);
  useEffect(()=>{if(!library)return;const my=++queryEpoch.current;setLoading(true);const timer=window.setTimeout(()=>{call<Search>('catalog.search',{query:JSON.parse(queryKey),page:rpcPage,sort}).then(r=>{if(my!==queryEpoch.current)return;setResult(r);setLoading(false)}).catch(e=>{if(my===queryEpoch.current){setError(unknownError(e));setResult(null);setLoading(false)}})},145);return()=>{window.clearTimeout(timer);queryEpoch.current++}},[library,queryKey,sort,refresh]);
- const refreshStalePage=useCallback(()=>{setResult(r=>r?{...r,next_page:null}:r);setRefresh(r=>r+1)},[]);
- const loadMore=useCallback(async()=>{if(!result?.next_page||loading||pageBusy.current)return;
+ const refreshStalePage=useCallback(()=>{setResult(r=>r?{...r,next_page:null,previous_page:null}:r);setRefresh(r=>r+1)},[]);
+ const loadMore=useCallback(async()=>{if(!result?.next_page||loading||pageBusy.current||boundaryRunning.current)return;
   pageBusy.current=true;setMore(true);const epoch=queryEpoch.current;try{
    const next=await call<Search>('catalog.search',{query:JSON.parse(queryKey),page:result.next_page as Page,sort});
-   if(epoch===queryEpoch.current)setResult(r=>r?{...next,items:[...r.items,...next.items.filter(i=>!r.items.some(j=>j.id===i.id))]}:next);
+    if(epoch===queryEpoch.current)setResult(r=>{
+     if(!r)return next;
+     const existing=new Set(r.items.map(i=>i.id));
+     return {...next,items:[...r.items,...next.items.filter(i=>!existing.has(i.id))]};
+    });
   }catch(e){if(epoch===queryEpoch.current){if(stalePage(e))refreshStalePage();else{setError(unknownError(e));setResult(r=>r?{...r,next_page:null}:r)}}}
   finally{pageBusy.current=false;setMore(false)}
+ },[result,loading,queryKey,sort,call,refreshStalePage]);
+ const loadPrevious=useCallback(async()=>{
+  if(!result?.previous_page||loading||pageBusy.current||boundaryRunning.current)return;
+  pageBusy.current=true;setMore(true);
+  const epoch=queryEpoch.current;
+  try{
+   const before=await call<Search>('catalog.search',{query:JSON.parse(queryKey),page:result.previous_page,sort});
+   if(epoch===queryEpoch.current){setResult(r=>prependPage(r,before));setPrependVersion(v=>v+1)}
+  }catch(e){if(epoch===queryEpoch.current){
+   if(stalePage(e))refreshStalePage();else{setError(unknownError(e));setResult(r=>r?{...r,previous_page:null}:r)}
+  }}finally{pageBusy.current=false;if(!boundaryRunning.current)setMore(false)}
  },[result,loading,queryKey,sort,call,refreshStalePage]);
  useEffect(()=>{if(!notice)return;const t=window.setTimeout(()=>setNotice(''),4500);return()=>window.clearTimeout(t)},[notice]);
  useEffect(()=>{modalCurrent.current=modal},[modal]);
@@ -113,7 +138,13 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
  const cards=result?.items??[];
  const cardById=useMemo(()=>new Map(cards.map(c=>[c.id,c])),[cards]);
  const selected=useMemo(()=>Array.from(selection).flatMap(id=>{const c=cardById.get(id)??bulkCards.get(id);return c?[c]:[]}),[selection,cardById,bulkCards]);
- const activeCard=cards.find(c=>c.id===active)??(activeExtra?.id===active?activeExtra:undefined);
+ const activeCard=(active?cardById.get(active):undefined)??(activeExtra?.id===active?activeExtra:undefined);
+ const assignmentTargets=useMemo(()=>selected.length?selected:activeCard?[activeCard]:[],[selected,activeCard]);
+ const selectedCollections=useMemo(()=>{
+  const counts=new Map<string,number>();
+  for(const item of assignmentTargets)for(const id of item.collections)counts.set(id,(counts.get(id)??0)+1);
+  return counts;
+ },[assignmentTargets]);
  const rediscovered=useMemo(()=>notifications.filter(n=>n.unread&&['rediscovered','own_restored','source_readded'].includes(n.kind)&&n.card_id),[notifications]);
  const unreadIds=useMemo(()=>new Set(rediscovered.flatMap(n=>n.card_id?[n.card_id]:[])),[rediscovered]);
  useEffect(()=>{bulkEpoch.current++;setBulkCards(new Map());if(!pendingFocus.current){setSelection(new Set());setActive(null);setActiveExtra(null)}},[queryKey]);
@@ -226,12 +257,66 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
  const goPreview=async(direction:number)=>{
   if(modal?.kind!=='preview'||!modal.card||previewPage.current)return;const ix=cards.findIndex(c=>c.id===modal.card!.id);
   if(ix<0)return;let card:Card|undefined=cards[ix+direction];
-  if(!card&&direction>0&&result?.next_page){previewPage.current=true;const epoch=queryEpoch.current;try{const next=await call<Search>('catalog.search',{query:JSON.parse(queryKey),page:result.next_page,sort});if(epoch!==queryEpoch.current)return;setResult(old=>old?{...next,items:[...old.items,...next.items]}:next);card=next.items[0]}catch(e){if(stalePage(e))refreshStalePage();else setError(unknownError(e))}finally{previewPage.current=false}}
+  const cursor=direction>0?result?.next_page:result?.previous_page;
+  if(!card&&cursor&&!pageBusy.current){
+   previewPage.current=true;pageBusy.current=true;const epoch=queryEpoch.current;
+   try{
+    const next=await call<Search>('catalog.search',{query:JSON.parse(queryKey),page:cursor,sort});
+    if(epoch!==queryEpoch.current)return;
+    if(direction>0){setResult(old=>old?{...next,items:[...old.items,...next.items]}:next);card=next.items[0]}
+    else {setResult(old=>prependPage(old,next));setPrependVersion(v=>v+1);card=next.items.at(-1)}
+   }catch(e){if(stalePage(e))refreshStalePage();else setError(unknownError(e))}
+   finally{previewPage.current=false;pageBusy.current=false}
+  }
   if(card){acknowledge(card.id);setModal(current=>current?.kind==='preview'?{...current,title:card!.name,card}:current);setActive(card.id);setSelection(new Set([card.id]))}
  };
- const endGrid=async(extend:boolean)=>{if(!result||pageBusy.current)return;pageBusy.current=true;setMore(true);
-  try{const epoch=queryEpoch.current;const all=[...result.items];let page=result.next_page;let last=result;while(page){last=await call<Search>('catalog.search',{query:JSON.parse(queryKey),page,sort});if(epoch!==queryEpoch.current)return;all.push(...last.items);page=last.next_page}setResult({...last,items:all});const id=all.at(-1)?.id;if(id){setActive(id);setSelection(new Set(extend&&anchor.current?all.slice(Math.max(0,all.findIndex(c=>c.id===anchor.current))).map(c=>c.id):[id]));requestAnimationFrame(()=>document.querySelector('.gallery-scroll')?.dispatchEvent(new CustomEvent('refshelf-focus-card',{detail:id})))}}
-  catch(e){if(stalePage(e))refreshStalePage();else setError(unknownError(e))}finally{pageBusy.current=false;setMore(false)}
+ const focusBoundary=async(edge:'first'|'last',extend:boolean,from:string)=>{
+  if(!result||loading)return;
+  const serial=++boundarySerial.current,epoch=++queryEpoch.current;
+  bulkEpoch.current++;boundaryRunning.current=true;setMore(true);
+  const query:Query=JSON.parse(queryKey);
+  try{
+   const seek=edge==='last'?!!result.next_page:!!result.previous_page;
+   const target=seek?await call<Search>('catalog.search',{query,sort,page:rpcPage,...(edge==='last'?{edge:'last'}:{})}):result;
+   if(epoch!==queryEpoch.current)return;
+   const card=(edge==='last'?target.items.at(-1):target.items[0]);if(!card)return;
+   if(extend){
+    const fromAnchor=anchor.current??from;
+    if(target.items.length===target.total){
+     const index=target.items.findIndex(i=>i.id===fromAnchor);
+     const start=index>=0?index:Math.max(0,target.items.findIndex(i=>i.id===from));
+     setSelection(new Set((edge==='last'?target.items.slice(start):target.items.slice(0,start+1)).map(i=>i.id)));
+     setBulkCards(new Map());
+    }else{
+     const range=new Map<string,SelectionCard>(),fallback=new Map<string,SelectionCard>();
+     let seenAnchor=false,seenFrom=false,page:Page|null={limit:500,cursor:null};
+     while(page){
+      const response:SelectionPage=await call('catalog.selection',{query,sort,page});
+      if(epoch!==queryEpoch.current)return;
+      if(response.catalog_revision!==target.catalog_revision)throw new Error('stale_page: catalog changed while reading range');
+      for(const row of response.items){
+       if(edge==='first'){
+        if(!seenFrom)fallback.set(row.id,row);
+        seenFrom||=row.id===from;
+        range.set(row.id,row);
+        if(row.id===fromAnchor){seenAnchor=true;break}
+       }else{
+        seenFrom||=row.id===from;seenAnchor||=row.id===fromAnchor;
+        if(seenAnchor)range.set(row.id,row);
+        else if(seenFrom)fallback.set(row.id,row);
+       }
+      }
+      page=edge==='first'&&seenAnchor?null:response.next_page;
+     }
+     const chosen=seenAnchor?range:fallback;
+     if(!chosen.size)chosen.set(card.id,card);
+     setBulkCards(chosen);setSelection(new Set(chosen.keys()));
+    }
+   }else{anchor.current=card.id;setBulkCards(new Map());setSelection(new Set([card.id]))}
+   if(seek)setResult(target);
+   setActive(card.id);setActiveExtra(null);setInspector(true);setFocusTarget({id:card.id,serial});
+  }catch(e){if(epoch===queryEpoch.current){if(stalePage(e))refreshStalePage();else setError(unknownError(e))}}
+  finally{if(serial===boundarySerial.current){boundaryRunning.current=false;setMore(false)}}
  };
  const renameItem=(card:Card)=>launch({kind:'name',title:'Переименовать файл',initial:stem(card.name),path:card.own_path??card.external_path??undefined,nameAction:async name=>{await call('item.rename',{id:card.id,name})}});
  const editNote=(card:Card)=>launch({kind:'note',title:'Заметка',card,initial:card.note});
@@ -354,12 +439,12 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
  };
  const renameEntity=(g:'tag'|'collection'|'smart',entity:Tag)=>nameDialog('Переименовать «'+entity.name+'»',entity.name,async name=>{if(g==='smart')await call('smart.update',{id:entity.id,name,query:(entity as Smart).query});else await call(g+'.rename',{id:entity.id,name})});
  const removeEntity=(g:'tag'|'collection'|'smart',entity:Tag)=>launch({kind:'name',deleteEntity:true,title:'Удалить «'+entity.name+'»?',initial:entity.name,nameAction:async()=>{await call(g+'.delete',{id:entity.id});if(g==='tag')setTag(entity.id,'none');if(scope===entity.id)changeScope('all')}});
- const activeIds=selected.length?selected.map(c=>c.id):activeCard?[activeCard.id]:[];
+ const activeIds=useMemo(()=>assignmentTargets.map(c=>c.id),[assignmentTargets]);
  const title=collection?.name??smartCollection?.name??(scope==='favorites'?'Избранное':scope==='untagged'?'Без тегов':'Все файлы');
  const filterActive=!!(query.types.length||query.favorite||query.untagged);
  const openMoreCollection=()=>{if(collection)launch({kind:'collectionAdd',title:'Добавить в «'+collection.name+'»',collection})};
  const mainError=error?<div className="rs-error" role="alert">{error} <button type="button" onClick={clearError} aria-label="Закрыть сообщение">×</button></div>:null;
- return <div ref={rootRef} onKeyDown={onKeyboard} onDragEnter={onExternalEnter} onDragOver={onExternalOver} onDragLeave={onExternalLeave} onDrop={onExternalDrop}>
+ return <ThumbnailContext.Provider value={thumbnailQueue}><div ref={rootRef} onKeyDown={onKeyboard} onDragEnter={onExternalEnter} onDragOver={onExternalOver} onDragLeave={onExternalLeave} onDrop={onExternalDrop}>
   <div className={'shell'+(!inspector?' no-inspector':' inspector-open')}>
    <aside className={'sidebar'+(nav?' open':'')} aria-label="Навигация медиатеки">
     <IconButton name="x" label="Закрыть навигацию" extra="sidebar-close" onClick={()=>setNav(false)}/>
@@ -404,7 +489,7 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
     </div>}
     {connectionError}
     {!modal&&mainError}
-    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)} onPrepareExport={prepareExport} onStartExport={startExport}/>}
+    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} hasPrevious={!!result?.previous_page} loadingMore={more} unreadIds={unreadIds} onBoundary={(edge,extend,from)=>void focusBoundary(edge,extend,from)} onPrevious={()=>void loadPrevious()} focusTarget={focusTarget} prependVersion={prependVersion} onPrepareExport={prepareExport} onStartExport={startExport}/>}
    </main>
    {inspector&&<aside className="inspector" aria-label="Свойства выбранного файла">
     <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
@@ -413,11 +498,11 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
      <div className="inspector-body"><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>
       <div className="file-extension">{formatKind(activeCard.media_type)} {size(activeCard.byte_size)} {activeCard.state!=='available'?' · Файл недоступен':''}</div>
       {selected.length>1&&<p className="rs-selection" role="status">Выбрано: {selected.length}</p>}
-      <InspectorTags tags={tags} targets={selected.length?selected:[activeCard]} open={inspectorTagsOpen} onOpen={setInspectorTagsOpen}
+      <InspectorTags tags={tags} targets={assignmentTargets} open={inspectorTagsOpen} onOpen={setInspectorTagsOpen}
        onAdd={async t=>assignTag(activeIds,t,t.create===true,false)} onRemove={async t=>assignTag(activeIds,t,false,true)}/>
       <section className="inspector-section" id="rs-assignment-collections">
        <h3 className="section-title">Коллекции<span className="spacer"/><IconButton name="plus" label="Создать коллекцию" onClick={addCollection}/></h3>
-       <div className="tag-wrap">{collections.length?collections.map(t=>{const target=selected.length?selected:[activeCard];const count=target.filter(i=>i.collections.includes(t.id)).length;const all=count===target.length;return <button key={t.id} type="button" className={'tag-pill'+(all?' active':'')} role="checkbox" aria-checked={count>0&&!all?'mixed':all} onClick={()=>void assign(activeIds,{[all?'remove_collections':'add_collections']:[t.id]})}>{count>0&&!all?'± ':all?'✓ ':''}{t.name}</button>}):<span className="rs-mini">Пока нет</span>}</div>
+       <div className="tag-wrap">{collections.length?collections.map(t=>{const count=selectedCollections.get(t.id)??0;const all=count===assignmentTargets.length;return <button key={t.id} type="button" className={'tag-pill'+(all?' active':'')} role="checkbox" aria-checked={count>0&&!all?'mixed':all} onClick={()=>void assign(activeIds,{[all?'remove_collections':'add_collections']:[t.id]})}>{count>0&&!all?'± ':all?'✓ ':''}{t.name}</button>}):<span className="rs-mini">Пока нет</span>}</div>
       </section>
       <section className="inspector-section"><h3 className="section-title">Заметка<span className="spacer"/><IconButton name="edit" label="Редактировать заметку" onClick={()=>editNote(activeCard)}/></h3><div className="rs-note">{activeCard.note||'Нет заметки'}</div></section>
      </div>
@@ -441,7 +526,7 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
     {modal.help&&<p className="rs-mini">{modal.help}</p>}{modal.kind==='name'&&modal.path&&<div className="rs-path" aria-label="Путь к файлу">Путь: {modal.path}</div>}{modal.kind==='note'&&<textarea autoFocus aria-label="Заметка" value={value} maxLength={5000} onChange={e=>setValue(e.target.value)}/>}
     {modal.kind==='delete'&&<p>Выбрано файлов: <strong>{modal.ids?.length}</strong>. Отправить оригиналы выбранных карточек в системную корзину? Это не просто скрытие карточки.</p>}
     {modal.kind==='notifications'&&<div className="rs-dialog-options">{rediscovered.length===0?<p>Нет непрочитанных уведомлений.</p>:rediscovered.map(n=><div key={n.id} className="rs-notice"><div>Файл снова найден</div><div className="rs-notice-path">{n.path}</div>{n.card_id&&button('К карточке',()=>void jumpFromReport(n.card_id!),'btn tiny')}{button('Отметить прочитанным',()=>void mutate(()=>call('notification.read',{id:n.id})),'btn tiny')}</div>)}</div>}{modal.kind==='manager'&&<><div className="rs-dialog-options">{tags.map(t=><div className="check-row rs-nav-manager" key={t.id}>{t.name}<div className="rs-action-cluster"><IconButton name="edit" label={'Переименовать '+t.name} onClick={()=>renameEntity('tag',t)}/><IconButton name="trash" label={'Удалить '+t.name} onClick={()=>removeEntity('tag',t)}/></div></div>)}</div>{button('Создать тег',addTag,'btn outline')}</>}
-    {modal.kind==='collectionAdd'&&<><input autoFocus type="text" aria-label="Найти файлы в медиатеке" value={pickerText} onChange={e=>setPickerText(e.target.value)}/><div className="collection-file-options">{pickerItems.map(i=><label key={i.id} className={'collection-choice'+(draftSelected.includes(i.id)?' chosen':'')}><input type="checkbox" disabled={i.collections.includes(modal.collection!.id)} checked={i.collections.includes(modal.collection!.id)||draftSelected.includes(i.id)} onChange={e=>setDraftSelected(s=>setToggle(s,i.id,e.target.checked))}/><div className="thumb"><Media item={i} revision={revision}/></div><span className="collection-choice-name">{i.name}</span></label>)}</div>{pickerNext&&<button type="button" className="btn rs-load-more" disabled={pickerBusy} onClick={()=>void morePicker()}>{pickerBusy?'Загрузка…':'Показать ещё'}</button>}</>}
+    {modal.kind==='collectionAdd'&&<><input autoFocus type="text" aria-label="Найти файлы в медиатеке" value={pickerText} onChange={e=>setPickerText(e.target.value)}/><div className="collection-file-options">{pickerItems.map(i=><label key={i.id} className={'collection-choice'+(draftSelected.includes(i.id)?' chosen':'')}><input type="checkbox" disabled={i.collections.includes(modal.collection!.id)} checked={i.collections.includes(modal.collection!.id)||draftSelected.includes(i.id)} onChange={e=>setDraftSelected(s=>setToggle(s,i.id,e.target.checked))}/><div className="thumb"><Media item={i} revision={revision} tier={thumbnailSize(128)}/></div><span className="collection-choice-name">{i.name}</span></label>)}</div>{pickerNext&&<button type="button" className="btn rs-load-more" disabled={pickerBusy} onClick={()=>void morePicker()}>{pickerBusy?'Загрузка…':'Показать ещё'}</button>}</>}
     {modal.kind==='import'&&(importReport?<div className="rs-report" role="status">
      <p className="rs-import-summary">Добавлено: {importReport.added} · Перенесено из внешних: {importReport.promoted} · Дубли: {importReport.duplicate.length} · Ошибки: {importReport.failed.length}</p>
      {importReport.duplicate.map(d=><div key={d.id+'-'+d.index} className="check-row"><span>{modal.files?.[d.index]?.name}: файл уже есть</span>{button('К карточке',()=>void jumpFromReport(d.id),'btn tiny')}</div>)}
@@ -465,6 +550,6 @@ function LibraryWorkspace({session,connect,connecting,connectionError,onLost}:{s
    </form>
   </dialog>}
   {notice&&<div className="toast" role="status" aria-live="polite">{notice}</div>}
- </div>
+ </div></ThumbnailContext.Provider>
 }
 createRoot(document.getElementById('root')!).render(<App/>);

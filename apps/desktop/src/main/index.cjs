@@ -11,6 +11,7 @@ const {allowed,record,previewMime,range}=require('./policy.cjs');
 const {ImportGrants}=require('./import-grants.cjs');
 const {Core,CoreError,publicIssue,safeStartupError,safeCatalogError}=require('./child.cjs');
 const {Exchange}=require('./exchange.cjs');
+const {Thumbnails,decodeByHelper}=require('./thumbnails.cjs');
 protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
 const entry='refshelf://app/index.html';
 const dist=path.resolve(__dirname,'../../dist');
@@ -48,6 +49,10 @@ async function dragIcon(file){
  }catch{return fallback;}finally{clearTimeout(timer);}
 }
 const exchange=new Exchange(exe,files,active,undefined,dragIcon);
+const thumbnails=new Thumbnails({
+ current:client=>client===core&&!client.closed,
+ decode:(file,size,signal)=>decodeByHelper(exe,file,size,signal),
+});
 function assertFrame(ev){if(!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
 function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
 function active(){
@@ -56,7 +61,7 @@ function active(){
  return core;
 }
 async function clearSession(){
- files.clear();previews.clear();byItem.clear();
+ thumbnails.reset();files.clear();previews.clear();byItem.clear();
  for(const stream of streams)stream.destroy();
  streams.clear();
  await exchange.clear();
@@ -88,6 +93,14 @@ async function preview(req){
  try{
   const u=new URL(req.url),token=u.pathname.slice(1),id=previews.get(token),client=core;
   if(u.host!=='local'||!['GET','HEAD'].includes(req.method)||!client||client.closed)return new Response(null,{status:404});
+  if(token.startsWith('thumb/')){
+   const ticket=token.slice(6),bytes=await thumbnails.get(ticket,req.signal);
+   if(!bytes||client!==core||!thumbnails.has(ticket))return new Response(null,{status:404});
+   return new Response(req.method==='HEAD'?null:bytes,{headers:{
+    'Content-Type':'image/png','Content-Length':String(bytes.length),'X-Content-Type-Options':'nosniff',
+    'Content-Security-Policy':"default-src 'none'; sandbox",'Cache-Control':'no-store',
+   }});
+  }
   const picked=files.get(token);
   if(!id&&!picked)return new Response(null,{status:404});
   const filePath=picked||(await client.request('item.preview',{id})).path;
@@ -130,7 +143,9 @@ async function chooseLibrary(options){
    }
   }
   next=new Core(exe,dir,data=>{
-   if(core===next&&win===owner&&!owner.isDestroyed()&&!owner.webContents.isDestroyed())owner.webContents.send('rs:changed',data);
+   if(core===next&&win===owner&&!owner.isDestroyed()&&!owner.webContents.isDestroyed()){
+    thumbnails.invalidate();owner.webContents.send('rs:changed',data);
+   }
   },reason=>disconnected(next,reason));
     const timeout={timeoutMs:HANDSHAKE_TIMEOUT};
   const handshake=async method=>{
@@ -166,6 +181,7 @@ async function chooseFiles(){
 async function request(method,params){
  if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
  const client=active();
+ if(method==='item.thumbnail')return thumbnails.grant(client,params);
  if(method==='item.preview'){
    if(typeof params.id!=='string'||params.id.length>128||!params.id)throw Error('Invalid item ID');
    const {media_type}=await client.request(method,{id:params.id});if(client!==core)throw Error('Library changed');

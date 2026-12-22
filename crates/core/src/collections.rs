@@ -168,6 +168,15 @@ impl Library {
         self.catalog_read(|tx| query::search_ordered(tx, self, &smart(tx, id)?.query, page, sort))
     }
 
+    pub fn search_smart_collection_last(
+        &self,
+        id: &str,
+        page: &Page,
+        sort: crate::CatalogSort,
+    ) -> Result<SearchResult, Error> {
+        self.catalog_read(|tx| query::search_last(tx, self, &smart(tx, id)?.query, page, sort))
+    }
+
     pub fn select_smart_collection_ordered(
         &self,
         id: &str,

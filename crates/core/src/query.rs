@@ -98,6 +98,20 @@ impl CatalogSort {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PageDirection {
+    #[default]
+    Forward,
+    Backward,
+}
+
+impl PageDirection {
+    fn is_default(value: &Self) -> bool {
+        *value == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageCursor {
@@ -107,6 +121,8 @@ pub struct PageCursor {
     pub query: QuerySpec,
     #[serde(default, skip_serializing_if = "CatalogSort::is_default")]
     pub sort: CatalogSort,
+    #[serde(default, skip_serializing_if = "PageDirection::is_default")]
+    pub direction: PageDirection,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -131,6 +147,8 @@ pub struct SearchResult {
     pub items: Vec<ItemInfo>,
     pub total: i64,
     pub next_page: Option<Page>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_page: Option<Page>,
 }
 
 #[derive(Debug, Serialize)]
@@ -153,6 +171,7 @@ struct IdPage {
     ids: Vec<String>,
     total: i64,
     next_page: Option<Page>,
+    previous_page: Option<Page>,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -222,10 +241,19 @@ fn page_ids(
     query: &QuerySpec,
     page: &Page,
     sort: CatalogSort,
+    last: bool,
 ) -> Result<IdPage, Error> {
     if !(1..=500).contains(&page.limit) {
         return Err(invalid("Page limit must be between 1 and 500"));
     }
+    if last && page.cursor.is_some() {
+        return Err(invalid("End page must not have a cursor"));
+    }
+    let backwards = last
+        || page
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.direction == PageDirection::Backward);
     let revision = db::metadata(connection)?.0;
     if let Some(cursor) = &page.cursor {
         if cursor.query != *query
@@ -255,12 +283,36 @@ fn page_ids(
     let mut normalized = query.clone();
     normalized.text = tags::fold(query.text.trim());
     let json = serde_json::to_string(&normalized).map_err(|error| invalid(error.to_string()))?;
+    let unfiltered = normalized.text.is_empty()
+        && normalized.include.is_empty()
+        && normalized.exclude.is_empty()
+        && normalized.types.is_empty()
+        && !normalized.favorite
+        && !normalized.untagged
+        && normalized.collection.is_none();
+    // Keep placeholder numbering shared with filtered queries, but avoid
+    // running their JSON and tag branches for the ordinary all-items view.
+    let matches = if unfiltered {
+        "FROM cards c WHERE c.state!='archived' AND ?1 IS NOT NULL"
+    } else {
+        MATCHES
+    };
     let (key, subkey, direction, compare) = sort.keys();
+    let (direction, compare, id_order, id_compare) = if backwards {
+        if direction == "ASC" {
+            ("DESC", "<", "DESC", "<")
+        } else {
+            ("ASC", ">", "DESC", "<")
+        }
+    } else {
+        (direction, compare, "ASC", ">")
+    };
+
     let mut after = None;
     let (key_value, subkey_value) = if let Some(cursor) = &page.cursor {
         let keys = connection
             .query_row(
-                &format!("SELECT {key},{subkey} {MATCHES} AND c.id=?2"),
+                &format!("SELECT {key},{subkey} {matches} AND c.id=?2"),
                 params![json, cursor.after],
                 |row| Ok((row.get::<_, Value>(0)?, row.get::<_, Value>(1)?)),
             )
@@ -272,14 +324,14 @@ fn page_ids(
         (Value::Null, Value::Null)
     };
     let total: i64 =
-        connection.query_row(&format!("SELECT count(*) {MATCHES}"), [&json], |row| {
+        connection.query_row(&format!("SELECT count(*) {matches}"), [&json], |row| {
             row.get(0)
         })?;
-    let mut ids = if sort == CatalogSort::Id {
+    let mut ids = if sort == CatalogSort::Id && !backwards {
         // Preserve the established ID-keyset API and its inexpensive index scan.
         connection
             .prepare(&format!(
-                "SELECT c.id {MATCHES} AND c.id>?2 ORDER BY c.id LIMIT ?3"
+                "SELECT c.id {matches} AND c.id>?2 ORDER BY c.id LIMIT ?3"
             ))?
             .query_map(params![json, after.unwrap_or(""), page.limit + 1], |row| {
                 row.get::<_, String>(0)
@@ -288,10 +340,10 @@ fn page_ids(
     } else {
         connection
             .prepare(&format!(
-                "SELECT c.id {MATCHES}
+                "SELECT c.id {matches}
                  AND (?2 IS NULL OR ({key},{subkey}) {compare} (?3,?4)
-                    OR (({key},{subkey})=(?3,?4) AND c.id>?2))
-                 ORDER BY {key} {direction},{subkey} {direction},c.id ASC LIMIT ?5"
+                    OR (({key},{subkey})=(?3,?4) AND c.id{id_compare}?2))
+                 ORDER BY {key} {direction},{subkey} {direction},c.id {id_order} LIMIT ?5"
             ))?
             .query_map(
                 params![json, after, key_value, subkey_value, page.limit + 1],
@@ -299,37 +351,56 @@ fn page_ids(
             )?
             .collect::<Result<Vec<_>, _>>()?
     };
-    let next_page = if ids.len() > page.limit as usize {
+    let more = ids.len() > page.limit as usize;
+    if more {
         ids.truncate(page.limit as usize);
+    }
+    if backwards {
+        ids.reverse();
+    }
+    let continuation = if more {
+        let anchor = if backwards { ids.first() } else { ids.last() };
         Some(Page {
             limit: page.limit,
             cursor: Some(PageCursor {
-                after: ids.last().unwrap().clone(),
+                after: anchor.expect("nonempty page").clone(),
                 revision,
                 library_id: library.id.clone(),
                 query: query.clone(),
                 sort,
+                direction: if backwards {
+                    PageDirection::Backward
+                } else {
+                    PageDirection::Forward
+                },
             }),
         })
     } else {
         None
+    };
+    let (next_page, previous_page) = if backwards {
+        (None, continuation)
+    } else {
+        (continuation, None)
     };
     Ok(IdPage {
         revision,
         ids,
         total,
         next_page,
+        previous_page,
     })
 }
 
-pub(crate) fn search_ordered(
+fn search_at(
     connection: &Connection,
     library: &Library,
     query: &QuerySpec,
     page: &Page,
     sort: CatalogSort,
+    last: bool,
 ) -> Result<SearchResult, Error> {
-    let found = page_ids(connection, library, query, page, sort)?;
+    let found = page_ids(connection, library, query, page, sort, last)?;
     let items = found
         .ids
         .iter()
@@ -341,7 +412,28 @@ pub(crate) fn search_ordered(
         items,
         total: found.total,
         next_page: found.next_page,
+        previous_page: found.previous_page,
     })
+}
+
+pub(crate) fn search_ordered(
+    connection: &Connection,
+    library: &Library,
+    query: &QuerySpec,
+    page: &Page,
+    sort: CatalogSort,
+) -> Result<SearchResult, Error> {
+    search_at(connection, library, query, page, sort, false)
+}
+
+pub(crate) fn search_last(
+    connection: &Connection,
+    library: &Library,
+    query: &QuerySpec,
+    page: &Page,
+    sort: CatalogSort,
+) -> Result<SearchResult, Error> {
+    search_at(connection, library, query, page, sort, true)
 }
 
 pub(crate) fn selection_ordered(
@@ -351,7 +443,14 @@ pub(crate) fn selection_ordered(
     page: &Page,
     sort: CatalogSort,
 ) -> Result<CatalogSelection, Error> {
-    let found = page_ids(connection, library, query, page, sort)?;
+    if page
+        .cursor
+        .as_ref()
+        .is_some_and(|cursor| cursor.direction == PageDirection::Backward)
+    {
+        return Err(invalid("Selection requires a forward page cursor"));
+    }
+    let found = page_ids(connection, library, query, page, sort, false)?;
     let mut tags =
         connection.prepare("SELECT tag_id FROM card_tags WHERE card_id=?1 ORDER BY tag_id")?;
     let mut collections = connection.prepare(
@@ -391,6 +490,15 @@ impl Library {
         sort: CatalogSort,
     ) -> Result<SearchResult, Error> {
         self.catalog_read(|tx| search_ordered(tx, self, query, page, sort))
+    }
+
+    pub fn search_ordered_last(
+        &self,
+        query: &QuerySpec,
+        page: &Page,
+        sort: CatalogSort,
+    ) -> Result<SearchResult, Error> {
+        self.catalog_read(|tx| search_last(tx, self, query, page, sort))
     }
 
     pub fn selection_ordered(

@@ -660,3 +660,52 @@ fn changed_cursor_revision_precedes_deleted_tag_and_collection_references() {
         );
     }
 }
+
+#[test]
+fn unfiltered_catalog_keeps_order_and_cursor_scope() {
+    let (_area, library, _tags, _) = fixture();
+    let default = QuerySpec::default();
+    let equivalent_signed = QuerySpec {
+        text: " \u{3000} ".into(),
+        tag_logic: crate::TagLogic::Signed,
+        match_mode: MatchMode::Or,
+        ..Default::default()
+    };
+    let page = Page {
+        limit: 2,
+        ..Default::default()
+    };
+    for sort in [
+        crate::CatalogSort::Id,
+        crate::CatalogSort::Newest,
+        crate::CatalogSort::Oldest,
+        crate::CatalogSort::Name,
+        crate::CatalogSort::NameDesc,
+        crate::CatalogSort::Size,
+        crate::CatalogSort::Type,
+    ] {
+        let first = library.search_ordered(&default, &page, sort).unwrap();
+        let same = library
+            .search_ordered(&equivalent_signed, &page, sort)
+            .unwrap();
+        assert_eq!(first.total, same.total);
+        let ids = |items: &[crate::ItemInfo]| {
+            items.iter().map(|item| item.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&first.items), ids(&same.items));
+        let next = first.next_page.unwrap();
+        let next_signed = same.next_page.unwrap();
+        let more = library.search_ordered(&default, &next, sort).unwrap();
+        let signed_more = library
+            .search_ordered(&equivalent_signed, &next_signed, sort)
+            .unwrap();
+        assert_eq!(ids(&more.items), ids(&signed_more.items));
+        assert_eq!(
+            library
+                .search_ordered(&equivalent_signed, &next, sort)
+                .unwrap_err()
+                .code(),
+            ErrorCode::InvalidQuery
+        );
+    }
+}

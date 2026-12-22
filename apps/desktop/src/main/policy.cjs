@@ -1,6 +1,6 @@
 'use strict';
 const path=require('node:path');
-const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.rename item.import item.preview item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read').split(' '));
+const allowed=new Set(('protocol.info library.info catalog.search item.info item.assign item.edit item.rename item.import item.preview item.thumbnail item.trash tag.list tag.create tag.rename tag.delete collection.list collection.create collection.rename collection.delete smart.list smart.create smart.update smart.delete smart.search catalog.selection smart.selection notification.list notification.read').split(' '));
 function record(x){return x!==null && typeof x==='object' && !Array.isArray(x)}
 function translateImport(p,grants){
   if(!record(p)||Object.keys(p).some(k=>!['sources','tags','collections','video_validation'].includes(k))||!Array.isArray(p.sources)||p.sources.length<1||p.sources.length>512) throw Error('Invalid import request');
