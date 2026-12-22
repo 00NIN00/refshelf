@@ -26,11 +26,21 @@ The target is **Windows x64**. A tested package on a development PC or with a fr
 
 ## Exact artifact · Данные кандидата
 
-Fill these from the final verified candidate before G6:
+The following identifies the exact **private**, unsigned release candidate, not an available public download. Later edits to this document do not change the source commit or archive.
 
-- Exact source commit, Windows x64 ZIP filename and detached SHA-256. App/CLI candidate version: `0.1.0-alpha.1`.
-- Windows build(s), architecture and environment: fresh profile or clean VM, and whether machine prerequisites were already present.
-- Authenticode status; bundled runtime and any decoder prerequisites; package license and notice files.
-- Format/interop exceptions from the exact archive verification, with untested paths marked distinctly.
+| Artifact / evidence | Verified value |
+| --- | --- |
+| App / CLI · target | `0.1.0-alpha.1` · Windows x64 |
+| Source commit | `9fad17128ce3d6363f1d506fe826e28b8fda6467` (clean) |
+| Candidate ZIP | `RefShelf-0.1.0-alpha.1-windows-x64.zip` · 164,789,064 bytes (157.16 MiB) |
+| ZIP SHA-256 | `1377a8274880e1183ac9f0dc9de00c0d0b24e2bc9e14835af0fe0322261ba371`; detached checksum: `RefShelf-0.1.0-alpha.1-windows-x64.zip.sha256` |
+| Inner manifest SHA-256 | `6B2C6247CD009E97F039BDDB1F83FEF26DB6246B54E0208C2431E65D2D83B4EA`; 176 payload files rehashed |
+| CLI SHA-256 / Authenticode | `D1EEB4292602E0B18B702BFD01F7B61D8D9D9035BF5A70A9A3C450ABE6BB8459` / NotSigned |
+| GUI SHA-256 / Authenticode | `6C5E608D5AD6AABC47D95D1FF1769187F511C8D25A3C825EA8C06F47A2063391` / NotSigned |
+| License inventory | 46 runtime components; retain the included license notices |
+
+The ZIP was extracted into a path containing Unicode and spaces. On the Windows development host, a fresh application profile and an environment without development tools on PATH exercised the extracted app and CLI. Quick import succeeded for test PNG, JPEG, GIF and the licensed MDN MP4. PNG/JPEG thumbnails, original PNG viewing, MP4 metadata, catalog integrity and backup listing were checked. Without the additional decoders, full video validation and HEIC import returned `decoder_unavailable` and did not add media. This does **not** establish WebM/HEIC playback, behavior on a clean retail Windows VM, or what SmartScreen will show.
+
+G6 approval for publication of these exact bytes is pending.
 
 [Build and publication gates](RELEASES.md) · [Safe usage and recovery](QUICKSTART.md) · [Security reports](../SECURITY.md).
