@@ -15,7 +15,13 @@ export function Media({item,revision,controls=false,tier=512,onRatio}:{item:Card
   ?<span className="rs-preview-fallback"><Icon name={domainKind(item.media_type)==='video'?'play':'image'}/><span className="rs-mini">{item.state==='available'?'Нет предпросмотра':'Файл недоступен'}</span></span>
   :controls&&data.media_type==='video'
    ?<video src={data.url} aria-label={item.name} controls preload="metadata" playsInline onError={()=>setFailedUrl(data.url)}/>
-   :<img src={data.url} alt={item.name} draggable={false} loading={controls?'eager':'lazy'} onLoad={e=>{const i=e.currentTarget;if(i.naturalHeight)onRatio?.(i.naturalWidth/i.naturalHeight)}} onError={()=>setFailedUrl(data.url)}/>}</span>;
+   :<img src={data.url} alt={item.name} draggable={false} loading={controls?'eager':'lazy'} onLoad={e=>{
+    const image=e.currentTarget,url=data.url;
+    if(image.naturalHeight)onRatio?.(image.naturalWidth/image.naturalHeight);
+    if(!controls)void image.decode().then(()=>{
+     if(image.isConnected&&image.getAttribute('src')===url)thumbnail.loaded(url);
+    }).catch(()=>{});
+   }} onError={()=>{if(controls)setFailedUrl(data.url);else thumbnail.failed(data.url)}}/>}</span>;
 }
 export type FocusTarget={id:string;serial:number};
 type LayoutBox={index:number;top:number;left:number;height:number};

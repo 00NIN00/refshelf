@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 export type Tag = {id:string;name:string};
 export type Smart = Tag & {query:Query};
 export type Query = {version:1;text:string;include:string[];exclude:string[];match:'AND'|'OR';tag_logic?:'signed'|'global_exclude';types:string[];favorite:boolean;untagged:boolean;collection:string|null};
-export type Card = {id:string;name:string;note:string;favorite:boolean;media_type:string|null;byte_size:number|null;state:string;own_path?:string|null;external_path?:string|null;tags:string[];collections:string[]};
+export type Card = {id:string;name:string;note:string;favorite:boolean;media_type:string|null;byte_size:number|null;state:string;own_path?:string|null;external_path?:string|null;fingerprint?:string|null;tags:string[];collections:string[]};
 export type Page = {limit:number;cursor:unknown};
 export type Search = {items:Card[];total:number;next_page:Page|null;previous_page?:Page|null;catalog_revision:number};
 export type Lib = {id:string;catalog_revision:number;root?:string};
@@ -14,6 +14,7 @@ export function connectionProblem(value:unknown):ConnectionProblem {
  return match?{code:match[1],message:match[2]}:{code:'unknown',message};
 }
 const problemText:Record<string,string>={
+ dependency_conflict:'Связанные правила коллекций изменились или требуют подтверждения. Ничего не удалено. Закройте окно и повторите действие.',
  recovery_required:'Предыдущее изменение прервалось. Закройте другие окна RefShelf для этой библиотеки и снова откройте её. Если сообщение повторится, восстановите библиотеку в отдельную папку командой refshelf library recover.',
  integrity_failed:'Проверка целостности каталога не прошла. Не изменяйте исходную папку; восстановите каталог из резервной копии в отдельную папку.',
  invalid_catalog:'Каталог не распознан или повреждён. Проверьте, что выбрана папка библиотеки RefShelf. Если папка верна, не изменяйте её и восстановите каталог в отдельную папку.',
@@ -63,11 +64,13 @@ export const domainKind=(v:string|null)=>v==='mp4'||v==='webm'||v==='video'?'vid
 export const formatKind=(v:string|null)=>domainKind(v)==='video'?'Видео':domainKind(v)==='gif'?'GIF':domainKind(v)==='image'?'Изображение':'Файл';
 export function size(bytes:number|null){if(bytes===null)return '';if(bytes<1024)return bytes+' Б'; if(bytes<1024**2)return (bytes/1024).toFixed(1)+' КБ';return (bytes/(1024**2)).toFixed(1)+' МБ'}
 export function usePreview(item:Card|undefined,revision:number) {
- const [data,setData]=useState<{url:string;media_type:string}|null>(null);
+ const [reply,setReply]=useState<{id:string;data:{url:string;media_type:string}|null}|null>(null);
+ const id=item?.state==='available'?item.id:undefined;
  useEffect(()=>{
-  let done=false;setData(null);
-  if(item?.state==='available')call<{url:string;media_type:string}>('item.preview',{id:item.id}).then(p=>{if(!done)setData(p)}).catch(()=>{});
+  if(!id)return;
+  let done=false;
+  call<{url:string;media_type:string}>('item.preview',{id}).then(data=>{if(!done)setReply({id,data})},()=>{if(!done)setReply({id,data:null})});
   return()=>{done=true};
- },[item?.id,item?.state,revision]);
- return data;
+ },[id,revision]);
+ return id&&reply?.id===id?reply.data:null;
 }

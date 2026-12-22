@@ -84,7 +84,7 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
  const handlers=new Map(),protocols=new Map(),connections=[],events=[],chooser=[],replies=[],native=[],fatal=[];
  let failNext=null,libraryId='library-one',win,quits=0;
  class BrowserWindow extends EventEmitter{
-  constructor(){super();win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
+  constructor(options){super();assert.equal(path.basename(options.icon),'refshelf.png');win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{
    mainFrame:{url:'refshelf://app/index.html'},isDestroyed:()=>this.gone,setWindowOpenHandler(){},
    send(channel,data){events.push({channel,data});},startDrag(args){native.push(args);},
   });}
@@ -103,7 +103,7 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
   stop(){this.closed=true;}
  }
  const child=requireMain('./child.cjs');
- const app=Object.assign(new EventEmitter(),{isPackaged:false,whenReady:()=>Promise.resolve(),quit(){quits++;}});
+ const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true},isPackaged:false,whenReady:()=>Promise.resolve(),quit(){quits++;}});
  const electron={app,BrowserWindow,dialog:{showErrorBox:(...args)=>fatal.push(args),showOpenDialog:async(_w,opt)=>{
   const choices=opt.properties.includes('openFile')?[file]:[s.dir];chooser.push(opt.properties);return {canceled:false,filePaths:choices};
  }},protocol:{registerSchemesAsPrivileged(){},handle:(name,fn)=>protocols.set(name,fn)},ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn),on:(ch,fn)=>handlers.set(ch,fn)},
@@ -172,7 +172,7 @@ test('portable main rejects incomplete resources and never shows raw startup err
  function launch(failLoad=false){
   let windows=0,display;
   const quit=new Promise(resolve=>{
-   const app=Object.assign(new EventEmitter(),{isPackaged:true,whenReady:()=>Promise.resolve(),quit:resolve});
+   const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true},isPackaged:true,whenReady:()=>Promise.resolve(),quit:resolve});
    class BrowserWindow extends EventEmitter{
     constructor(){super();windows++;this.webContents=Object.assign(new EventEmitter(),{setWindowOpenHandler(){}});}
     removeMenu(){} isDestroyed(){return false;}

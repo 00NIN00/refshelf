@@ -1,6 +1,6 @@
 use refshelf_core::{
     AssignmentPatch, CatalogSort, Error, ImportInput, ImportRequest, Library, Page, PageDirection,
-    QuerySpec, SearchResult, VideoValidation,
+    QuerySpec, SearchResult, SmartCollection, VideoValidation,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -57,6 +57,13 @@ struct Empty {}
 #[serde(deny_unknown_fields)]
 struct Id {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TagDelete {
+    id: String,
+    update_dependents: Option<Vec<SmartCollection>>,
 }
 
 #[derive(Deserialize)]
@@ -512,14 +519,27 @@ fn dispatch(
                 json!(library.rename_collection(&id, &name)?)
             })
         }
-        "tag.delete" | "collection.delete" | "smart.delete" => {
+        "tag.delete" => {
+            let TagDelete {
+                id,
+                update_dependents,
+            } = parse(params)?;
+            let library = write()?;
+            if let Some(expected) = update_dependents {
+                library.delete_tag_updating_dependents(&id, &expected)?;
+            } else {
+                library.delete_tag(&id)?;
+            }
+            Ok(json!({"deleted":id}))
+        }
+        "collection.delete" | "smart.delete" => {
             let Id { id } = parse(params)?;
             let library = write()?;
-            match method {
-                "tag.delete" => library.delete_tag(&id)?,
-                "collection.delete" => library.delete_collection(&id)?,
-                _ => library.delete_smart_collection(&id)?,
-            };
+            if method == "collection.delete" {
+                library.delete_collection(&id)?;
+            } else {
+                library.delete_smart_collection(&id)?;
+            }
             Ok(json!({"deleted":id}))
         }
         "smart.create" => {

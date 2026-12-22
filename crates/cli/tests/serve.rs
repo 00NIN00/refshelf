@@ -669,3 +669,162 @@ fn tail_pages_reverse_every_sort_without_missing_ties_or_reusing_stale_cursors()
     );
     assert_eq!(stale["error"]["code"], "stale_page");
 }
+
+#[cfg(windows)]
+#[test]
+fn explicit_tag_delete_requires_current_smart_snapshots_and_preserves_originals() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let asset = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif");
+    let source = area.path().join("source.gif");
+    let original = std::fs::read(asset).unwrap();
+    std::fs::write(&source, &original).unwrap();
+    let mut session = Session::start(&root);
+    let tag = session.request("target", "tag.create", json!({"name":"Remove me"}))["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let keep = session.request("keep", "tag.create", json!({"name":"Retain me"}))["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let imported = session.request(
+        "import",
+        "item.import",
+        json!({
+            "sources":[{"path":source}],"tags":[tag,keep]
+        }),
+    );
+    let card = imported["result"]["added"][0]["id"].as_str().unwrap();
+    let preview = session.request("preview", "item.preview", json!({"id":card}));
+    let owned = Path::new(preview["result"]["path"].as_str().unwrap());
+
+    // Cover both include/exclude, both match modes, legacy and signed queries,
+    // a final predicate, and a collection with no dependency.
+    let mut expected = Vec::new();
+    for (name, query) in [
+        (
+            "Legacy all",
+            json!({"include":[tag],"exclude":[keep],"match":"AND","types":["image"]}),
+        ),
+        (
+            "Legacy any",
+            json!({"include":[keep],"exclude":[tag],"match":"OR"}),
+        ),
+        (
+            "Signed all",
+            json!({"include":[keep],"exclude":[tag],"match":"AND","tag_logic":"signed","text":"source"}),
+        ),
+        (
+            "Signed any",
+            json!({"include":[tag],"exclude":[keep],"match":"OR","tag_logic":"signed"}),
+        ),
+        (
+            "Final predicate",
+            json!({"exclude":[tag],"match":"OR","tag_logic":"signed"}),
+        ),
+        ("Unrelated", json!({"include":[keep],"favorite":true})),
+    ] {
+        let created = session.request("make", "smart.create", json!({"name":name,"query":query}));
+        assert!(created.get("result").is_some(), "{created:#}");
+        expected.push(created["result"].clone());
+    }
+    let delete = |session: &mut Session, params| session.request("delete", "tag.delete", params);
+    assert_eq!(
+        delete(&mut session, json!({"id":tag}))["error"]["code"],
+        "dependency_conflict"
+    );
+
+    // A changed query invalidates the consent even when all dependency IDs match.
+    let stale = expected[..5].to_vec();
+    let row = &mut expected[2];
+    row["query"]["text"] = json!("edited outside the dialog");
+    let updated = session.request("edit", "smart.update", row.clone());
+    assert_eq!(updated["result"], *row);
+    let revision =
+        session.request("revision", "library.info", json!({}))["result"]["catalog_revision"]
+            .clone();
+    assert_eq!(
+        delete(&mut session, json!({"id":tag,"update_dependents":stale}))["error"]["code"],
+        "dependency_conflict"
+    );
+    assert_eq!(
+        delete(
+            &mut session,
+            json!({"id":tag,"update_dependents":&expected[..4]})
+        )["error"]["code"],
+        "dependency_conflict"
+    );
+    let duplicate = [
+        &expected[0],
+        &expected[0],
+        &expected[1],
+        &expected[2],
+        &expected[3],
+        &expected[4],
+    ];
+    assert_eq!(
+        delete(
+            &mut session,
+            json!({"id":tag,"update_dependents":duplicate})
+        )["error"]["code"],
+        "dependency_conflict"
+    );
+    let live = session.request("unchanged", "smart.list", json!({}));
+    for row in &expected {
+        assert!(live["result"].as_array().unwrap().contains(row));
+    }
+    let current = session.request("assigned", "item.info", json!({"id":card}));
+    assert!(
+        current["result"]["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(tag))
+    );
+    assert_eq!(
+        session.request("revision", "library.info", json!({}))["result"]["catalog_revision"],
+        revision
+    );
+
+    let confirmed = expected[..5].iter().rev().collect::<Vec<_>>();
+    assert_eq!(
+        delete(
+            &mut session,
+            json!({"id":tag,"update_dependents":confirmed})
+        )["result"],
+        json!({"deleted":tag})
+    );
+    assert_eq!(
+        session.request("revision", "library.info", json!({}))["result"]["catalog_revision"]
+            .as_i64(),
+        Some(revision.as_i64().unwrap() + 1)
+    );
+    let live = session.request("rewritten", "smart.list", json!({}));
+    for row in &mut expected {
+        for rule in ["include", "exclude"] {
+            row["query"][rule]
+                .as_array_mut()
+                .unwrap()
+                .retain(|id| id != &json!(tag));
+        }
+        assert!(live["result"].as_array().unwrap().contains(row), "{live:#}");
+    }
+    assert_eq!(live["result"].as_array().unwrap().len(), expected.len());
+    let last = session.request(
+        "empty-query",
+        "smart.search",
+        json!({"id":expected[4]["id"]}),
+    );
+    assert_eq!(last["result"]["total"], 1); // No remaining rule; the existing card now matches.
+    assert_eq!(
+        session.request("assigned", "item.info", json!({"id":card}))["result"]["tags"],
+        json!([keep])
+    );
+    assert_eq!(
+        session.request("tags", "tag.list", json!({}))["result"][0]["id"],
+        keep
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert_eq!(std::fs::read(owned).unwrap(), original);
+}

@@ -28,3 +28,15 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+      - name: Install pinned browser-test dependency
+        working-directory: .
+        run: npm ci --ignore-scripts
+      - name: Focused UI regression checks
+        working-directory: .
+        run: |
+          node tools/test-renderer-favorites.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-thumbnails.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/test-renderer-import-report.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

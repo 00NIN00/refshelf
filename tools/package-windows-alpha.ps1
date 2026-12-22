@@ -147,6 +147,9 @@ try {
 } finally { $zip.Dispose() }
 Verify-Manifest $extract (Inventory $extract)
 
+$identity = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $extract 'RefShelf.exe'))
+if ($identity.ProductName -cne 'RefShelf' -or $identity.FileDescription -cne 'RefShelf' -or $identity.InternalName -cne 'RefShelf' -or $identity.OriginalFilename -cne 'RefShelf.exe' -or $identity.ProductVersion -cne $version) { throw 'Incorrect extracted Windows app identity.' }
+if ((Digest (Join-Path $extract 'resources/app/assets/refshelf.png')) -ne (Digest (Repo 'apps/desktop/assets/refshelf.png'))) { throw 'Incorrect extracted window icon.' }
 $cli = Join-Path $extract 'resources/refshelf.exe'
 $help = Invoke-CLI $cli @('--help')
 $reported = Invoke-CLI $cli @('--version','--json') | ConvertFrom-Json

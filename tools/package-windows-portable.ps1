@@ -111,6 +111,7 @@ foreach ($entry in Get-ChildItem -LiteralPath $electron -Force) {
     Copy-Item -LiteralPath $entry.FullName -Destination $stage -Recurse
 }
 Copy-CheckedFile (Join-Path $electron 'electron.exe') (Join-Path $stage 'RefShelf.exe')
+& (Join-Path $PSScriptRoot 'set-windows-app-identity.ps1') -StagingDirectory $stage -Version $pkg.version
 $resources = Join-Path $stage 'resources'
 $app = Join-Path $resources 'app'
 $null = New-Item -ItemType Directory -Path (Join-Path $app 'src\main'), (Join-Path $app 'src\preload')
@@ -132,7 +133,9 @@ foreach ($part in @('main','preload')) {
     if (!(Test-Path -LiteralPath (Join-Path $app "src\$part\index.cjs") -PathType Leaf)) { throw "Missing runtime entry: $part" }
 }
 
-$runtime = [ordered]@{name=$pkg.name;version=$pkg.version;main=$pkg.main;private=$true;license=$pkg.license}
+$null = New-Item -ItemType Directory -Path (Join-Path $app 'assets')
+Copy-CheckedFile (Join-Path $desktop 'assets/refshelf.png') (Join-Path $app 'assets/refshelf.png')
+$runtime = [ordered]@{name=$pkg.name;productName=$pkg.productName;version=$pkg.version;main=$pkg.main;private=$true;license=$pkg.license}
 [IO.File]::WriteAllText((Join-Path $app 'package.json'), ($runtime | ConvertTo-Json), $utf8)
 Copy-CheckedFile (Join-Path $root 'LICENSE') (Join-Path $stage 'REFSHELF-LICENSE.txt')
 Copy-CheckedFile (Join-Path $root 'THIRD_PARTY_NOTICES.md') (Join-Path $stage 'THIRD_PARTY_NOTICES.md')

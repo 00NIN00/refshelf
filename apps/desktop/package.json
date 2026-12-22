@@ -1,5 +1,6 @@
 {
   "name": "refshelf-desktop",
+  "productName": "RefShelf",
   "version": "0.1.0-alpha.1",
   "private": true,
   "license": "MIT",
@@ -8,7 +9,7 @@
   "scripts": {
     "build": "vite build",
     "start": "electron .",
-    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs src/main/exchange.test.cjs src/main/child.test.cjs src/main/thumbnails.test.cjs",
+    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs src/main/exchange.test.cjs src/main/child.test.cjs src/main/thumbnails.test.cjs src/renderer/tagDeletion.test.cjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

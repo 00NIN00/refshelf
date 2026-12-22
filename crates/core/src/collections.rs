@@ -5,7 +5,7 @@ use crate::{
     Error, ErrorCode, Library, NamedEntity, Page, QuerySpec, SearchResult, catalog, query,
 };
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SmartCollection {
     pub id: String,
@@ -40,11 +40,11 @@ fn smart(connection: &Connection, id: &str) -> Result<SmartCollection, Error> {
     })
 }
 
-pub(crate) fn require_no_dependents(
+pub(crate) fn dependents(
     connection: &Connection,
     id: &str,
     tag: bool,
-) -> Result<(), Error> {
+) -> Result<Vec<SmartCollection>, Error> {
     let mut dependencies = Vec::new();
     for entity in catalog::list(connection, "smart_collections")? {
         let saved = smart(connection, &entity.id)?;
@@ -53,15 +53,28 @@ pub(crate) fn require_no_dependents(
                 || saved.query.exclude.iter().any(|value| value == id)))
             || (!tag && saved.query.collection.as_deref() == Some(id))
         {
-            dependencies.push(format!("{} ({})", saved.name, saved.id));
+            dependencies.push(saved);
         }
     }
+    Ok(dependencies)
+}
+
+pub(crate) fn require_no_dependents(
+    connection: &Connection,
+    id: &str,
+    tag: bool,
+) -> Result<(), Error> {
+    let dependencies = dependents(connection, id, tag)?;
     if !dependencies.is_empty() {
         return Err(Error::new(
             ErrorCode::DependencyConflict,
             format!(
                 "Change or delete these smart collections first: {}",
-                dependencies.join(", ")
+                dependencies
+                    .into_iter()
+                    .map(|saved| format!("{} ({})", saved.name, saved.id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         ));
     }

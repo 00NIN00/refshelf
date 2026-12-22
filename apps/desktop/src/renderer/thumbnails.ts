@@ -4,6 +4,7 @@ import {call,type Card} from './model';
 export type ThumbnailSize=128|256|512;
 type Thumb={url:string;media_type:'image'};
 type Watch=(thumb:Thumb|null)=>void;
+type Reply={asset:string;request:string;size:ThumbnailSize;data:Thumb|null};
 type Task={key:string;id:string;size:ThumbnailSize;watchers:Set<Watch>};
 const MAX_REQUESTS=4,MAX_CACHE=192;
 export function thumbnailSize(width:number):ThumbnailSize {
@@ -35,6 +36,7 @@ export class ThumbnailQueue {
   };
  }
 
+ forget(key:string){this.cache.delete(key)}
  resume(){this.closed=false}
 
  close(){
@@ -76,17 +78,37 @@ function observe(element:Element,watch:(near:boolean)=>void){
 }
 
 export function useThumbnail(item:Card|undefined,revision:number,size:ThumbnailSize) {
- const queue=useContext(ThumbnailContext),marker=useRef<HTMLSpanElement>(null);
- const [near,setNear]=useState(false),[reply,setReply]=useState<{key:string;data:Thumb|null}|null>(null);
- const id=item?.state==='available'?item.id:undefined;
- const key=id?JSON.stringify([revision,id,size]):'';
+ const queue=useContext(ThumbnailContext),marker=useRef<HTMLSpanElement>(null),painted=useRef<Reply|null>(null);
+ const [near,setNear]=useState(false),[reply,setReply]=useState<Reply|null>(null),[retry,retryOnce]=useState(0);
+ const available=item?.state==='available'?item:undefined,id=available?.id;
+ const stable=!!available?.fingerprint;
+ // This key remains in the renderer; no path or fingerprint is sent to the bridge.
+ const asset=available?JSON.stringify([id,available.fingerprint??null,available.media_type,available.byte_size,available.own_path??available.external_path??null]):'';
+ const key=asset?JSON.stringify([revision,asset,size]):'';
  useEffect(()=>{
   if(!id)return;
   const parent=marker.current?.parentElement;
   return parent?observe(parent,setNear):undefined;
  },[!!id]);
  useEffect(()=>{
-  if(queue&&id&&near)return queue.watch(key,id,size,data=>setReply({key,data}));
- },[queue,key,id,near,size]);
- return {marker,data:near&&key&&reply?.key===key?reply.data:null};
+  if(!near||!id){painted.current=null;setReply(null);return}
+  // Already decoded pixels are safe to keep displaying. New GETs still require a
+  // current opaque grant, and a changed/unknown source follows normal revalidation.
+  if(stable&&painted.current?.asset===asset&&painted.current.size===size)return;
+  painted.current=null;
+  if(queue)return queue.watch(key,id,size,data=>setReply({asset,request:key,size,data}));
+ },[queue,key,id,near,asset,size,stable,retry]);
+ const data=near&&asset&&reply?.asset===asset?reply.data:null;
+ return {marker,data,
+  loaded:(url:string)=>{if(data?.url===url&&reply)painted.current=reply;},
+  failed:(url:string)=>{
+   if(data?.url!==url||!reply)return;
+   if(painted.current===reply)painted.current=null;
+   queue?.forget(reply.request);
+   setReply(old=>old===reply?null:old);
+   // A retained grant may have been revoked since painting. Recover with the
+   // current revision once, not an automatic loop for a broken source.
+   if(reply.request!==key)retryOnce(n=>n+1);
+  },
+ };
 }

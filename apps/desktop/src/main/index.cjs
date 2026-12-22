@@ -13,6 +13,14 @@ const {Core,CoreError,publicIssue,safeStartupError,safeCatalogError}=require('./
 const {Exchange}=require('./exchange.cjs');
 const {Thumbnails,decodeByHelper}=require('./thumbnails.cjs');
 protocol.registerSchemesAsPrivileged(['refshelf','rs-media'].map(scheme=>({scheme,privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}})));
+if(process.platform==='win32'){
+ app.setAppUserModelId('org.refshelf.RefShelf');
+ // Keep profiles created under the old package name; honor explicit test/portable profiles.
+ if(!app.commandLine.hasSwitch('user-data-dir')){
+  const legacy=path.join(app.getPath('appData'),'refshelf-desktop');
+  if(require('node:fs').existsSync(legacy))app.setPath('userData',legacy);
+ }
+}
 const entry='refshelf://app/index.html';
 const dist=path.resolve(__dirname,'../../dist');
 const preload=path.resolve(__dirname,'../preload/index.cjs');
@@ -240,7 +248,7 @@ async function request(method,params){
  }finally{if(importing)files.unlock(importing);if(write)mutating--;}
 }
 function openWindow(){
- const owner=win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
+ const owner=win=new BrowserWindow({width:1320,height:850,minWidth:720,minHeight:520,autoHideMenuBar:true,backgroundColor:'#17191c',title:'RefShelf',icon:path.resolve(__dirname,'../../assets/refshelf.png'),webPreferences:{preload,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
  owner.removeMenu();owner.webContents.setWindowOpenHandler(()=>({action:'deny'}));owner.webContents.on('will-navigate',e=>e.preventDefault());owner.webContents.on('will-attach-webview',e=>e.preventDefault());
  owner.on('closed',()=>{
   if(win!==owner)return;

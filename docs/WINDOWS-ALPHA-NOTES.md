@@ -24,6 +24,8 @@ RefShelf помогает собирать изображения, GIF и вид
 
 The target is **Windows x64**. A tested package on a development PC or with a fresh app profile is not proof of clean Windows compatibility. This portable candidate has no RefShelf Authenticode release signature; Windows may warn or block it. Do not bypass protections. Do not infer platform or codec support from the HTML prototype, a previous private package, or the mere file extension.
 
+**Superseded private build — do not publish.** The owner identified UI problems in the initial manual acceptance (D-22). The following measurements apply to the original archive only; the fixed release candidate needs fresh verification.
+
 ## Exact artifact · Данные кандидата
 
 The following identifies the exact **private**, unsigned release candidate, not an available public download. Later edits to this document do not change the source commit or archive.
