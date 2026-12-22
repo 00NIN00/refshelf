@@ -91,7 +91,7 @@ The exact extracted package passed CLI help/version/capabilities/init/check, man
 ## Fifth private candidate — superseded before delivery
 
 Source `9aab5755e07204ce1425ad71bb2a8ae35769189e`, clean; ZIP 164,802,711 bytes, SHA-256 `b99724da6d154147ce5e88bc876b3e6686ab74ed1062f828297cf3f7ef1f97f3`, inner manifest `629FE2EB6F251E1167389B0229284E558F4664FC96FA53795089530319E2533C` (179 payload files). In extracted real Electron and Rust, 138 progress events, 12 attempts, long filename clipped, measured viewport/dialog/panel/bars jitter 0 px throughout observed phases; preview inside clicks and drag remained open, backdrop closed. TypeScript, geometry cases (1 and 512 files), preview, search and report regressions passed. [Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51075999418) and [packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51075999428) passed. Additional owner feedback D-34–D-36 supersedes this archive; no publication or G6 approval.
-## Sixth private candidate — awaiting G6
+## Sixth private candidate — superseded after manual review
 
 | Artifact / evidence | Verified value |
 | --- | --- |
@@ -103,5 +103,18 @@ Source `9aab5755e07204ce1425ad71bb2a8ae35769189e`, clean; ZIP 164,802,711 bytes,
 | CLI / GUI SHA-256 | `B89F26F1AE1F3C637BD5836605B1AEFD8B540352228CB80458FEE705AEB830E1` / `86B546B4FEA6990A7376BD1E424F59567C3F5D80A8F993424A3CA6C4E14734D8` |
 | Preload SHA-256 | `8942B92523564A13D2326E32C92EDBC12FCECD08ECE0125FF4405E5179B75212` |
 
-Exact extracted package: manifest, CLI help/version/capabilities/init/check and PE identity verified; unsigned. Separate test profile confirmed search reset/clear and outside dismissal, mixed plus affects only selected cards and preserves unrelated memberships, ordinary smart-save backdrop and actual explicit save, persistent partial import report and preview dismissal. The fifth geometry fix is unchanged. Local TypeScript and focused UI checks passed. [Packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51077554564) passed; [initial Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51077548697) failed one immediate focus/blur assertion; all other observed cases passed. A test-only change now waits for the UI to settle before asserting hidden and aria-expanded, with explicit step labels; unchanged bundle reproduced deferred removal in eight throttled trials and eventually closed in all. This is not a new binary or approval. G6 still pending.
+Exact extracted package: manifest, CLI help/version/capabilities/init/check and PE identity verified; unsigned. Separate test profile confirmed search reset/clear and outside dismissal, mixed plus affects only selected cards and preserves unrelated memberships, ordinary smart-save backdrop and actual explicit save, persistent partial import report and preview dismissal. The fifth geometry fix is unchanged. Local TypeScript and focused UI checks passed. [Packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51077554564) passed; [initial Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51077548697) failed one immediate focus/blur assertion; all other observed cases passed. A test-only change now waits for the UI to settle before asserting hidden and aria-expanded, with explicit step labels; unchanged bundle reproduced deferred removal in eight throttled trials and eventually closed in all. This is not a new binary or approval. [Repeat Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51078569392) and [packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51078569427) passed at test-only commit `91b456e`. D-37 supersedes this archive. G6 still pending.
+## Seventh private candidate — awaiting G6
+
+| Artifact / evidence | Verified value |
+| --- | --- |
+| App / CLI / target | `0.1.0-alpha.1` · Windows x64 |
+| Source commit | `8ca52e8f2ee3d731dac0ef0223b669bc1bfeec40` (clean) |
+| Candidate ZIP | `RefShelf-0.1.0-alpha.1-windows-x64.zip` · 164,825,655 bytes |
+| ZIP SHA-256 | `819a9197fefa1268fbe1db67fb1a7f0e3c3a53858560df1490cbb4c452759fa5` |
+| Inner SHA256SUMS digest | `E2AA5426A000DF3E92F63775E3AD5137D3A64EC9564B3B0244F303B8E3BCF0A8`; 179 payload files |
+| CLI / GUI SHA-256 | `484B2C3CECCD577B72E111384AC555F4B3C304081CB2FE167E9DF5C4D79C0899` / `86B546B4FEA6990A7376BD1E424F59567C3F5D80A8F993424A3CA6C4E14734D8` |
+| Preload SHA-256 | `8942B92523564A13D2326E32C92EDBC12FCECD08ECE0125FF4405E5179B75212` |
+
+The exact extracted CLI and GUI passed hidden smoke on isolated synthetic media. The selection aggregate reported two selected cards, one favorite and mixed notes. Guarded CLI batch edited once; stale revision refused all writes. GUI toggled both selected favorites from mixed to all to none; consent alone did not write notes; explicit Save after consent applied both notes in one revision, third card and source/owned hashes unchanged. Rust fmt/Clippy/workspace (11 serve tests), TypeScript, 29 Node tests and four new focused bulk scenarios plus existing favorite/assignment/inspector passed. [Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51080300448) and [Windows packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51080300475) passed for the exact source SHA. New CLI commands are documented with feature detection in the portable [Skill](../skills/refshelf/SKILL.md) and [guide](CLI-AGENT-GUIDE.md). The unsigned ZIP was provided privately to the owner; public release, tag and G6 remain unapproved. No clean retail Windows or SmartScreen claim.
 [Build and publication gates](RELEASES.md) · [Safe usage and recovery](QUICKSTART.md) · [Security reports](../SECURITY.md).
