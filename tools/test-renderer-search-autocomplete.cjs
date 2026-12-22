@@ -41,75 +41,78 @@ const out=path.resolve(process.argv[2]||'apps/desktop/dist');
   async function open(page){
    await mainSearch(page).click();await suggestions(page).waitFor();
   }
-  async function closed(page){
-   assert.equal(await suggestions(page).count(),0,'search suggestions remained open');
-   assert.equal(await mainSearch(page).getAttribute('aria-expanded'),'false');
+  async function closed(page,step){
+   // A blur without a related target defers dismissal to a microtask and a React commit.
+   // Observe the committed UI rather than counting a potentially pre-commit DOM snapshot.
+   try{await suggestions(page).waitFor({state:'hidden'})}
+   catch(error){throw new Error(step+': search suggestions remained visible\n'+error.message,{cause:error})}
+   assert.equal(await mainSearch(page).getAttribute('aria-expanded'),'false',step+': search remains expanded');
   }
   await run('reset never opens autocomplete on empty search, including when first visible',async page=>{
    const reset=page.getByRole('button',{name:'Сбросить',exact:true});
-   const include=async()=>{await open(page);await suggestions(page).getByRole('option',{name:'Включить тег 1',exact:true}).click();await closed(page)};
-   await include();await reset.click();await closed(page);
+   const include=async()=>{await open(page);await suggestions(page).getByRole('option',{name:'Включить тег 1',exact:true}).click();await closed(page,'include a tag before Reset')};
+   await include();await reset.click();await closed(page,'Reset with autocomplete closed');
    assert.equal(await mainSearch(page).inputValue(),'');
    // The popup overlays this chip-bar control at this viewport. Exercise its action while open
    // directly, without dismissing it beforehand through the separate outside-focus guard.
-   await include();await open(page);await reset.evaluate(el=>el.click());await closed(page);
-   await mainSearch(page).focus();await closed(page);
+   await include();await open(page);await reset.evaluate(el=>el.click());await closed(page,'Reset with autocomplete visible');
+   await mainSearch(page).focus();await closed(page,'programmatic focus after Reset');
    await open(page);assert.equal(await suggestions(page).getByRole('option').count(),3);
   });
   await run('search field X clears text without reopening suggestions',async page=>{
    const search=mainSearch(page),clear=page.getByRole('button',{name:'Очистить поиск',exact:true});
    await search.fill('Fixture');await suggestions(page).waitFor();
-   await clear.click();await closed(page);
+   await clear.click();await closed(page,'clear X with autocomplete open');
    assert.equal(await search.inputValue(),'');
    assert.equal(await search.evaluate(el=>el===document.activeElement),true);
    await search.fill('Fixture');await search.press('Escape');
-   await clear.click();await closed(page);await open(page);
+   await clear.click();await closed(page,'clear X after Escape');await open(page);
   });
   await run('empty search dismisses on gallery/sidebar/note pointer, including retained focus',async page=>{
    const card=page.locator('[data-item-id=other9]');
-   await open(page);await card.click();await closed(page);
+   await open(page);await card.click();await closed(page,'gallery card pointer');
    assert.equal(await card.getAttribute('aria-selected'),'true');
    // A gallery pointer can preserve the input focus (for example if its mousedown default is cancelled).
    await open(page);
    await card.evaluate(el=>el.addEventListener('mousedown',e=>e.preventDefault(),{once:true}));
-   await card.click();assert.equal(await mainSearch(page).evaluate(el=>el===document.activeElement),true);await closed(page);
+   await card.click();assert.equal(await mainSearch(page).evaluate(el=>el===document.activeElement),true);await closed(page,'gallery pointer with input focus retained');
    await open(page);
    const note=page.getByRole('textbox',{name:'Заметка',exact:true});
-   await note.click();await closed(page);await note.fill('private synthetic note');
+   await note.click();await closed(page,'focus inspector note');await note.fill('private synthetic note');
    assert.equal(await note.evaluate(el=>el===document.activeElement),true);
-   await closed(page);
-   await open(page);await page.getByRole('button',{name:'Управление тегами',exact:true}).click();await closed(page);
+   await closed(page,'type in inspector note');
+   await open(page);await page.getByRole('button',{name:'Управление тегами',exact:true}).click();await closed(page,'sidebar tag manager pointer');
    await page.keyboard.press('Escape');
   });
   await run('suggestions remain inside the composite, Escape and focus leaving dismiss',async page=>{
    await open(page);
-   await page.keyboard.press('Tab');assert.equal(await suggestions(page).count(),1);
-   await page.keyboard.press('Escape');await closed(page);
+   await page.keyboard.press('Tab');assert.equal(await suggestions(page).count(),1,'Tab to an internal control should keep suggestions visible');
+   await page.keyboard.press('Escape');await closed(page,'Escape from focused composite control');
    await open(page);
    let inside=true;
    for(let i=0;i<8;i++){
     await page.keyboard.press('Tab');
     inside=await page.evaluate(()=>!!document.activeElement?.closest('.search'));
     if(!inside)break;
-    assert.equal(await suggestions(page).count(),1);
+    assert.equal(await suggestions(page).count(),1,'Tab within composite should keep suggestions visible');
    }
-   assert.equal(inside,false);await closed(page);
-   await open(page);await mainSearch(page).blur();await closed(page);
+   assert.equal(inside,false,'Tab should leave the search composite');await closed(page,'Tab out of composite');
+   await open(page);await mainSearch(page).blur();await closed(page,'programmatic input blur without related target');
   });
   await run('explicit click and keyboard selections, query text and operator still work',async page=>{
    await open(page);
-   await suggestions(page).getByRole('option',{name:'Включить тег 2',exact:true}).click();await closed(page);
+   await suggestions(page).getByRole('option',{name:'Включить тег 2',exact:true}).click();await closed(page,'click a suggestion');
    await page.waitForFunction(()=>window.fixture.queries.at(-1)?.include.includes('2'));
    const search=mainSearch(page);
    // Arrow navigation opens closed suggestions without forcing a mouse click.
    await search.press('ArrowDown');await suggestions(page).waitFor();
-   await search.press('Shift+Enter');await closed(page);
+   await search.press('Shift+Enter');await closed(page,'exclude via Shift+Enter');
    await page.waitForFunction(()=>window.fixture.queries.at(-1)?.exclude.includes('1'));
-   await search.press('ArrowDown');await search.press('Enter');await closed(page);
+   await search.press('ArrowDown');await search.press('Enter');await closed(page,'include via Enter');
    await page.waitForFunction(()=>window.fixture.queries.at(-1)?.include.includes('1')&&!window.fixture.queries.at(-1)?.exclude.includes('1'));
    await search.press('Control+Alt+o');
    await page.waitForFunction(()=>window.fixture.queries.at(-1)?.match==='OR');
-   await search.fill('Fixture');await suggestions(page).waitFor();await page.locator('[data-item-id=one]').click();await closed(page);
+   await search.fill('Fixture');await suggestions(page).waitFor();await page.locator('[data-item-id=one]').click();await closed(page,'outside pointer with search text');
    assert.equal(await search.inputValue(),'Fixture');
    await page.waitForFunction(()=>window.fixture.queries.at(-1)?.text==='Fixture');
   });
@@ -121,10 +124,10 @@ const out=path.resolve(process.argv[2]||'apps/desktop/dist');
    // the independent Tags search stays mounted and lets us verify focus ownership.
    await page.locator('#tags-filter-button').click();
    const other=page.getByRole('combobox',{name:'Найти тег',exact:true});await other.waitFor();
-   await closed(page);await page.evaluate(()=>window.fixture.finishCreate());
+   await closed(page,'switch to Tags input during async create');await page.evaluate(()=>window.fixture.finishCreate());
    await page.waitForFunction(()=>window.fixture.queries.at(-1)?.include.includes('newly-created'));
    assert.equal(await other.evaluate(el=>el===document.activeElement),true);
-   await closed(page);
+   await closed(page,'async tag creation completion');
   });
   if(failures.length)throw Error(failures.length+' search-composite case(s) failed');
  }finally{await browser?.close();await new Promise(r=>server.close(r))}
