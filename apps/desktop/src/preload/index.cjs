@@ -1,6 +1,7 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
-let pendingDrop,pasteUntil=0,copyUntil=0,dragPointer,preparedToken;
+let pendingDrop,pasteUntil=0,copyUntil=0,dragPermit,preparedToken;
+const dragResults=new Map();
 const clock=()=>performance.now();
 window.addEventListener('drop',ev=>{
  if(ev.isTrusted)pendingDrop={files:Array.from(ev.dataTransfer?.files??[]),until:clock()+1000};
@@ -11,21 +12,16 @@ function editableEvent(ev){
 }
 function grip(ev){return ev.composedPath?.().find(node=>node?.hasAttribute?.('data-rs-export-grip'));}
 window.addEventListener('paste',ev=>{if(ev.isTrusted&&!editableEvent(ev))pasteUntil=clock()+1000;},true);
-window.addEventListener('pointerdown',ev=>{
- const target=grip(ev);
- if(ev.isTrusted&&ev.pointerType==='mouse'&&ev.button===0&&target)
-  dragPointer={target,id:ev.pointerId,x:ev.clientX,y:ev.clientY,until:0,used:false};
+window.addEventListener('dragstart',ev=>{
+ // A trusted HTML drag gesture on the external grip is the only route
+ // to the already prepared, one-use native drag ticket.
+ if(ev.isTrusted)dragPermit=grip(ev)&&preparedToken?{token:preparedToken,until:clock()+250}:undefined;
 },true);
-window.addEventListener('pointermove',ev=>{
- const p=dragPointer;
- if(ev.isTrusted&&p&&!p.used&&ev.pointerType==='mouse'&&ev.pointerId===p.id&&(ev.buttons&1)&&grip(ev)===p.target&&
-    Math.hypot(ev.clientX-p.x,ev.clientY-p.y)>=4)p.until=clock()+1000;
-},true);
-for(const event of ['pointerup','pointercancel'])
- window.addEventListener(event,ev=>{if(ev.isTrusted&&ev.pointerId===dragPointer?.id)dragPointer=null;},true);
-// Moving focus onto a grip blurs the previously focused element during
-// pointerdown; only loss of window focus should cancel the pending drag.
-window.addEventListener('blur',ev=>{if(ev.isTrusted&&ev.target===window)dragPointer=null;});
+window.addEventListener('blur',ev=>{if(ev.isTrusted&&ev.target===window)dragPermit=undefined;});
+ipcRenderer.on('rs:drag-result',(_event,token,result)=>{
+ const pending=dragResults.get(token);if(!pending)return;
+ dragResults.delete(token);pending(result);
+});
 window.addEventListener('keydown',ev=>{
  if(!ev.isTrusted||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.repeat)return;
  const target=ev.target;
@@ -74,10 +70,15 @@ contextBridge.exposeInMainWorld('refshelf',Object.freeze({
  },
  prepareMediaDrag:async params=>{const result=await ipcRenderer.invoke('rs:prepare-media-drag',params);preparedToken=result.token??undefined;return result;},
  startMediaDrag:(params)=>{
-  const p=dragPointer;
-  if(!p||p.used||p.until<=clock()||typeof params?.token!=='string'||params.token!==preparedToken)
-   return Promise.reject(Error('Drag requires a held left pointer on the prepared grip'));
-  p.used=true;preparedToken=undefined;return ipcRenderer.invoke('rs:start-media-drag',{token:params.token});
+  const p=dragPermit,token=params?.token;
+  if(!p||p.until<=clock()||typeof token!=='string'||token!==p.token||token!==preparedToken)
+   return Promise.reject(Error('Drag requires a trusted gesture on the prepared grip'));
+  dragPermit=undefined;preparedToken=undefined;
+  return new Promise((resolve,reject)=>{
+   dragResults.set(token,resolve);
+   try{ipcRenderer.send('rs:start-media-drag',token);}
+   catch(error){dragResults.delete(token);reject(error);}
+  });
  },
  onCatalogChanged:(fn)=>{if(typeof fn!=='function')throw Error('Callback required');const listener=(_event,data)=>fn(data);ipcRenderer.on('rs:changed',listener);return ()=>ipcRenderer.removeListener('rs:changed',listener);}
 }));

@@ -82,16 +82,20 @@ test('native clipboard report exposes only opaque grants and labels pixel-only f
   await fs.unlink(original);await fs.rmdir(external);
  }
 });
-test('trusted paste and held pointer each grant only one scoped preload action',async()=>{
+test('trusted paste and HTML drag each grant only one scoped preload action',async()=>{
  const vm=require('node:vm'),path=require('node:path');
  const source=await fs.readFile(path.join(__dirname,'../preload/index.cjs'),'utf8');
- const listeners=new Map(),calls=[];
+ const listeners=new Map(),ipcListeners=new Map(),calls=[];
  let api,now=1;
  const windowStub={getSelection:()=>null,addEventListener:(event,fn)=>listeners.set(event,fn)};
  vm.runInNewContext(source,{
   require(name){assert.equal(name,'electron');return {
    contextBridge:{exposeInMainWorld(_name,value){api=value;}},
-   ipcRenderer:{invoke(channel,params){calls.push([channel,params]);return Promise.resolve(channel==='rs:prepare-media-drag'?{token:'known'}:{});}},
+      ipcRenderer:{
+    on(channel,callback){ipcListeners.set(channel,callback);},
+    invoke(channel,params){calls.push([channel,params]);return Promise.resolve(channel==='rs:prepare-media-drag'?{token:'known'}:{});},
+    send(channel,token){calls.push([channel,token]);ipcListeners.get('rs:drag-result')({},token,{started:true,failed:[]});},
+   },
   };},
   performance:{now:()=>now},
   window:windowStub,
@@ -109,39 +113,40 @@ test('trusted paste and held pointer each grant only one scoped preload action',
  assert.equal(calls.filter(([ch])=>ch==='rs:paste-media').length,3);
  assert.deepEqual(calls.filter(([ch])=>ch==='rs:copy-media').map(([,payload])=>payload.mode),['files','active-pixels']);
  const marker={hasAttribute:key=>key==='data-rs-export-grip'};
- const pointer={pointerType:'mouse',button:0,buttons:1,pointerId:10,composedPath:()=>[marker],clientX:0,clientY:0};
  await api.prepareMediaDrag({ids:['fixture']});
- await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
- fire('pointerdown',pointer);
- fire('blur',{target:windowStub});
- fire('pointermove',{...pointer,clientX:9});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
- fire('pointerdown',pointer);
- fire('blur',{target:editor});
- fire('pointermove',{...pointer,clientX:9,isTrusted:false});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
- fire('pointermove',{...pointer,clientX:9,buttons:0});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
- fire('pointermove',{...pointer,clientX:3});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
- fire('pointermove',{...pointer,clientX:9});await assert.rejects(api.startMediaDrag({token:'wrong'}),/pointer/);
- await api.startMediaDrag({token:'known'});
- await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[marker],isTrusted:false});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[]});await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
+ fire('dragstart',{composedPath:()=>[marker]});await assert.rejects(api.startMediaDrag({token:'wrong'}),/gesture/);
+ const result=api.startMediaDrag({token:'known'});
+ assert.equal(calls.at(-1)[0],'rs:start-media-drag'); // Send occurs before awaiting the result.
+ assert.equal((await result).started,true);
+ await assert.rejects(api.startMediaDrag({token:'known'}),/gesture/);
  assert.equal(calls.filter(([ch])=>ch==='rs:start-media-drag').length,1);
 });
 
-test('native drag reentry is ignored and every settled helper drops its lease',async()=>{
+test('native drag validates one-use selection, ignores reentry and releases after the native call',async()=>{
  const path=require('node:path');
- const calls=[];
- const client={request:async(method,params)=>{calls.push([method,params]);if(method==='exchange.resolve')return {files:[{id:'one',path:path.resolve('one.png')}],lease:'keep',failed:[]};}};
- let settle;
- const exchange=new Exchange('mock',new ImportGrants(),()=>client,(_exe,mode)=>{
-  assert.equal(mode,'drag-files');return new Promise(resolve=>{settle=resolve;});
+ const calls=[],icon={known:true},original=path.resolve('one.png');
+ const client={request:async(method,params)=>{calls.push([method,params]);if(method==='exchange.resolve')return {files:[{id:'one',path:original}],lease:'keep',failed:[]};}};
+ const exchange=new Exchange('mock',new ImportGrants(),()=>client,undefined,async file=>{assert.equal(file,original);return icon;});
+ const prepared=await exchange.prepare(client,{ids:['one']});
+ assert.equal((await exchange.drag(client,{token:'bad'},()=>assert.fail())).started,false);
+ let nested;
+ const result=await exchange.drag(client,prepared,data=>{
+  assert.deepEqual(data,{files:[original],icon});
+  assert.equal(exchange.dragging,true);
+  assert.equal(calls.at(-1)[0],'exchange.resolve');
+  nested=exchange.prepare(client,{ids:['one']});
  });
- for(const [effect,expected] of [['not-started','failure'],['none','cancelled'],['copy','copy']]){
-  const p=await exchange.prepare(client,{ids:['one']});
-  const running=exchange.drag(client,p);
-  assert.deepEqual(await exchange.prepare(client,{ids:['one']}),{token:null,failed:[],busy:true});
-  settle({effect});const r=await running;
-  if(expected==='failure'){assert.equal(r.started,false);assert.equal(r.failed[0].code,'drag_button_released');}
-  else {assert.equal(r.started,true);assert.equal(!!r.cancelled,expected==='cancelled');}
-  assert.equal(exchange.dragging,false);
-  assert.deepEqual(calls.at(-1),['exchange.release',{lease:'keep'}]);
- }
+ assert.deepEqual(await nested,{token:null,failed:[],busy:true});
+ assert.equal(result.started,true);
+ assert.equal(exchange.dragging,false);
+ assert.deepEqual(calls.at(-1),['exchange.release',{lease:'keep'}]);
+ assert.equal((await exchange.drag(client,prepared,()=>assert.fail())).started,false);
+ const second=await exchange.prepare(client,{ids:['one']});
+ const failed=await exchange.drag(client,second,()=>{throw Error('Stub OLE error');});
+ assert.equal(failed.started,false);
+ assert.equal(failed.failed[0].code,'drag_failed');
+ assert.deepEqual(calls.at(-1),['exchange.release',{lease:'keep'}]);
 });

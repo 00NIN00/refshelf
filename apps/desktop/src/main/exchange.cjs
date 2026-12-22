@@ -17,12 +17,6 @@ function idsOf(input,activeOnly=false){
  return [...new Set(input.ids)];
 }
 function failed(code,message,name){return {code,message,...(name?{name:path.basename(name).slice(0,240)}:{})};}
-function dragReport(effect){
- if(effect==='copy')return {started:true,failed:[]};
- if(effect==='none')return {started:true,cancelled:true,failed:[]};
- if(effect==='not-started')return {started:false,failed:[failed('drag_button_released','Удерживайте левую кнопку мыши и потяните за значок, чтобы перетащить файл.')]};
- return {started:false,failed:[failed('drag_failed','Windows file drag could not start')]};
-}
 function native(exe,mode,input,signal){
  return new Promise((resolve,reject)=>{
   if(signal?.aborted)return reject(Error('Native exchange cancelled'));
@@ -32,7 +26,7 @@ function native(exe,mode,input,signal){
   const done=(e,result)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);e?reject(e):resolve(result);};
   const stop=(message)=>{stopReason??=Error(message);child.kill();};
   const cancel=()=>stop('Native exchange cancelled');
-  const timer=setTimeout(()=>stop('Native exchange timed out'),mode==='drag-files'?45000:60000);
+  const timer=setTimeout(()=>stop('Native exchange timed out'),60000);
   signal?.addEventListener('abort',cancel,{once:true});
   child.stdout.on('data',b=>{if(stopReason)return;size+=b.length;if(size>1024*1024){stop('Native response too large');return;}chunks.push(b);});
   child.on('error',()=>done(Error('Native exchange unavailable')));
@@ -47,7 +41,7 @@ async function cleanDir(dir){
  await fs.rmdir(dir).catch(()=>{});
 }
 class Exchange {
- constructor(exe,files,active,invoke=native){this.exe=exe;this.files=files;this.active=active;this.invoke=invoke;this.operations=new Set();this.blobs=new Map();this.bytes=0;this.prepared=null;this.dragging=false;this.sequence=0;}
+ constructor(exe,files,active,invoke=native,makeIcon=()=>null){this.exe=exe;this.files=files;this.active=active;this.invoke=invoke;this.makeIcon=makeIcon;this.operations=new Set();this.blobs=new Map();this.bytes=0;this.prepared=null;this.dragging=false;this.sequence=0;}
  async runNative(mode,params) {
   const operation=new AbortController();this.operations.add(operation);
   try{return await this.invoke(this.exe,mode,params,operation.signal);}
@@ -153,18 +147,23 @@ class Exchange {
   const result=await client.request('exchange.resolve',{ids});
   const p={client,lease:result.lease,paths:result.files?.map(x=>x.path)??[],token:randomUUID()};
   let current;try{current=this.active();}catch{}
-  if(generation!==this.sequence||client!==current||!p.lease||!p.paths.length||p.paths.length!==ids.length||p.paths.some(x=>typeof x!=='string'||!path.isAbsolute(x))||result.failed?.length){
+  if(generation!==this.sequence||client!==current||!p.lease||!p.paths.length||p.paths.length!==ids.length||result.files.some((file,index)=>file.id!==ids[index])||p.paths.some(x=>typeof x!=='string'||!path.isAbsolute(x))||result.failed?.length){
    await this.release(p);return {token:null,failed:result.failed?.length?result.failed:[failed('drag_unavailable','Selected files could not be prepared')]};
   }
+  try{p.icon=await this.makeIcon(p.paths[0]);}catch{await this.release(p);return {token:null,failed:[failed('drag_icon_failed','The drag preview could not be prepared')]};}
+  try{current=this.active();}catch{current=null;}
+  if(generation!==this.sequence||client!==current||this.dragging){await this.release(p);return {token:null,failed:[failed('drag_unavailable','Selected files could not be prepared')]};}
   this.prepared=p;
   p.timer=setTimeout(()=>{if(this.prepared===p){this.prepared=null;void this.release(p);}},10000);p.timer.unref();
   return {token:p.token,failed:[]};
  }
- async drag(client,input){
+ async drag(client,input,startDrag){
   const p=this.prepared;
   if(this.dragging||!p||p.client!==client||p.token!==input?.token)return {started:false,failed:[failed('drag_not_prepared','Drag not prepared; try again')]};
   this.prepared=null;clearTimeout(p.timer);this.dragging=true;
-  try{return dragReport((await this.runNative('drag-files',{paths:p.paths})).effect);}
+  // On Windows startDrag enters the native OLE drag loop synchronously.
+  // Retain original-file leases until it unwinds, without interpreting a drop result.
+  try{startDrag({files:p.paths,icon:p.icon});return {started:true,failed:[]};}
   catch{return {started:false,failed:[failed('drag_failed','Windows file drag could not start')]};}
   finally{this.dragging=false;await this.release(p);}
  }

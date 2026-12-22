@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,dialog,ipcMain,protocol,session}=require('electron');
+const {app,BrowserWindow,dialog,ipcMain,nativeImage,protocol,session}=require('electron');
 const {randomUUID}=require('node:crypto');
 const path=require('node:path');
 const fs=require('node:fs/promises');
@@ -19,7 +19,34 @@ const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inlin
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 let win,core,selecting=false,mutating=0,dialogOpen=false,timer,polling=false;
 const files=new ImportGrants(),previews=new Map(),byItem=new Map();
-const exchange=new Exchange(exe,files,active);
+let fallbackDragIcon;
+function dragFileIcon(){
+ if(fallbackDragIcon)return fallbackDragIcon;
+ const width=32,height=32,bitmap=Buffer.alloc(width*height*4);
+ for(let y=4;y<28;y++)for(let x=6;x<26;x++){
+  if(y<10&&x>19+y-4)continue;
+  const i=(y*width+x)*4,edge=x===6||x===25||y===4||y===27,mark=y>=15&&y<=22&&x>=10&&x<22&&(y-15)%3===0;
+  bitmap[i]=edge?175:mark?130:239;bitmap[i+1]=edge?134:mark?109:243;
+  bitmap[i+2]=edge?92:mark?89:249;bitmap[i+3]=255;
+ }
+ fallbackDragIcon=nativeImage.createFromBitmap(bitmap,{width,height});return fallbackDragIcon;
+}
+async function dragIcon(file){
+ const fallback=dragFileIcon();
+ if(!/\.(?:jpe?g|jfif|png|gif|webp|hei[cf])$/iu.test(file))return fallback;
+ let timer;
+ try{
+  const conventional=file.replace(/^\\\\\?\\/u,'');
+  const image=await Promise.race([
+   nativeImage.createThumbnailFromPath(conventional,{width:64,height:64}),
+   new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300);})
+  ]);
+  if(!image||image.isEmpty())return fallback;
+  const {width,height}=image.getSize(),scale=Math.min(1,64/width,64/height);
+  return scale<1?image.resize({width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))}):image;
+ }catch{return fallback;}finally{clearTimeout(timer);}
+}
+const exchange=new Exchange(exe,files,active,undefined,dragIcon);
 function assertFrame(ev){if(!win||win.isDestroyed()||ev.sender!==win.webContents||!ev.senderFrame||ev.senderFrame!==win.webContents.mainFrame||ev.senderFrame.url!==entry)throw Error('Untrusted window');}
 function clipboardClient(){if(!win?.isFocused())throw Error('Clipboard requires the active window');return active();}
 function active(){if(!core||core.closed||selecting)throw Error('Сначала откройте библиотеку.');return core;}
@@ -121,8 +148,20 @@ app.whenReady().then(()=>{
   'rs:drop-abort':token=>exchange.abort(token),
   'rs:paste-media':()=>exchange.paste(clipboardClient()),
   'rs:copy-media':params=>exchange.copy(clipboardClient(),params),
-  'rs:prepare-media-drag':params=>exchange.prepare(active(),params),
-  'rs:start-media-drag':params=>exchange.drag(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{assertFrame(ev);return fn(...args)});
+  'rs:prepare-media-drag':params=>exchange.prepare(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{assertFrame(ev);return fn(...args)});
+ ipcMain.on('rs:start-media-drag',async(ev,token)=>{
+  if(typeof token!=='string'||!/^[\da-f-]{36}$/iu.test(token))return;
+  let result;
+  try{
+   assertFrame(ev);
+   result=await exchange.drag(active(),{token},({files,icon})=>{
+    if(!icon||icon.isEmpty())throw Error('Missing native drag preview');
+    const originals=files.map(p=>p.replace(/^\\\\\?\\/u,''));
+    ev.sender.startDrag({files:originals,icon});
+   });
+  }catch{result={started:false,failed:[{code:'drag_unavailable',message:'Не удалось начать перетаскивание.'}]};}
+  if(!ev.sender.isDestroyed()&&ev.senderFrame===ev.sender.mainFrame)ev.reply('rs:drag-result',token,result);
+ });
  openWindow();
  timer=setInterval(async()=>{if(polling||!core||core.closed||selecting||core.pending.size)return;polling=true;try{await core.request('library.info')}catch{}finally{polling=false;}},1500);timer.unref();
 });

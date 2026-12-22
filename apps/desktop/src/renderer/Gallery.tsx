@@ -5,36 +5,20 @@ export function IconButton({name,label,onClick,pressed,extra=''}:{name:string;la
  return <button type="button" className={'icon-btn '+extra} title={label} aria-label={label} aria-pressed={pressed} onClick={onClick}><Icon name={name}/></button>
 }
 export function ExportGrip({id,onPrepare,onStart,onHint,extra=''}:{id:string;onPrepare:(id:string)=>void;onStart:(id:string)=>void;onHint:()=>void;extra?:string}){
- const held=useRef<{pointerId:number;x:number;y:number}|null>(null);
+ const dragged=useRef(false);
  const title='Зажмите кнопку мыши и перетащите в другую программу';
- const release=(e:React.PointerEvent<HTMLButtonElement>)=>{
-  if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
- };
- return <button type="button" data-rs-export-grip className={'icon-btn rs-export-grip '+extra} title={title} aria-label="Перетащить в другую программу" draggable={false}
+ return <button type="button" data-rs-export-grip className={'icon-btn rs-export-grip '+extra} title={title} aria-label="Перетащить в другую программу" draggable
   onFocus={()=>onPrepare(id)} onPointerEnter={()=>onPrepare(id)}
-  onPointerDown={e=>{
-   e.stopPropagation();
-   if(!e.isTrusted||e.button!==0||e.pointerType!=='mouse')return;
-   e.preventDefault();e.currentTarget.focus({preventScroll:true});
-   held.current={pointerId:e.pointerId,x:e.clientX,y:e.clientY};
-   try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
-   onPrepare(id);
-  }}
-  onPointerMove={e=>{
-   const start=held.current;
-   if(!start||start.pointerId!==e.pointerId||!e.isTrusted||e.pointerType!=='mouse')return;
-   e.stopPropagation();
-   if(!(e.buttons&1)){held.current=null;release(e);return}
-   if(Math.hypot(e.clientX-start.x,e.clientY-start.y)<5)return;
-   held.current=null;release(e);
-   // Native drag starts inside the trusted pointer event, while the left button is still held.
+  onPointerDown={e=>{e.stopPropagation();if(e.isTrusted&&e.pointerType==='mouse'&&e.button===0){dragged.current=false;onPrepare(id)}}}
+  onDragStart={e=>{
+   e.preventDefault();e.stopPropagation();if(!e.isTrusted)return;
+   dragged.current=true;
+   // Call the Electron bridge during the real HTML dragstart; it supplies the native drag image.
    onStart(id);
   }}
-  onPointerUp={e=>{if(held.current?.pointerId!==e.pointerId)return;held.current=null;e.stopPropagation();release(e);onHint()}}
-  onPointerCancel={e=>{held.current=null;release(e)}}
-  onLostPointerCapture={()=>{held.current=null}}
-  onClick={e=>{e.stopPropagation();if(e.detail===0)onHint()}} onDoubleClick={e=>e.stopPropagation()}
-  onDragStart={e=>{e.preventDefault();e.stopPropagation()}}><svg className="icon small" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" strokeWidth="3" strokeLinecap="round"/></svg></button>
+  onClick={e=>{e.stopPropagation();if(e.detail===0||!dragged.current)onHint()}} onDoubleClick={e=>e.stopPropagation()}>
+  <svg className="icon small" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" strokeWidth="3" strokeLinecap="round"/></svg>
+ </button>
 }
 export function Media({item,revision,controls=false,onRatio}:{item:Card;revision:number;controls?:boolean;onRatio?:(ratio:number)=>void}) {
  const data=usePreview(item,revision);const [failed,setFailed]=useState(false);
@@ -71,7 +55,7 @@ export function Gallery({items,selection,active,revision,cellSize,layout,onSelec
  return <div ref={ref} className="gallery-scroll" onPointerDownCapture={e=>{gripPointer.current=e.target instanceof Element&&!!e.target.closest('[data-rs-export-grip]')}} onScroll={ev=>{const top=ev.currentTarget.scrollTop;setView(v=>({...v,top}))}}>
   <div className="gallery rs-virtual" role="listbox" aria-label="Сетка медиафайлов" aria-multiselectable="true" style={{height:Math.max(0,total)}}>
    {shown.map(({item,index,top,left,height})=><div key={item.id} data-item-id={item.id} role="option" aria-selected={selection.has(item.id)} aria-label={item.name} tabIndex={active===item.id||(!active&&index===0)?0:-1}
-     className={'media-card rs-positioned'+(selection.has(item.id)?' selected':'')} style={{top,left,width:colWidth,height}} onClick={e=>onSelect(item.id,e.ctrlKey||e.metaKey,e.shiftKey)} onDoubleClick={()=>onOpen(item)} onKeyDown={e=>{if(e.target===e.currentTarget)move(e,index)}} onContextMenu={e=>onMenu(e,item)}
+     className={'media-card rs-positioned'+(selection.has(item.id)?' selected':'')} style={{top,left,width:colWidth,height}} onClick={e=>{if(!gripPointer.current)onSelect(item.id,e.ctrlKey||e.metaKey,e.shiftKey)}} onDoubleClick={()=>onOpen(item)} onKeyDown={e=>{if(e.target===e.currentTarget)move(e,index)}} onContextMenu={e=>onMenu(e,item)}
      draggable onDragStart={e=>{if(gripPointer.current){e.preventDefault();return}e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('application/x-refshelf-card',item.id)}}>
      <div className="thumb"><Media item={item} revision={revision} onRatio={ratio=>learn(item.id,ratio)}/>{(domainKind(item.media_type)==='gif'||domainKind(item.media_type)==='video')&&<span className="format-badge">{formatKind(item.media_type)}</span>}{item.favorite&&<span className="star-mark"><Icon name="star"/></span>}</div>
      {(selection.has(item.id)||active===item.id)&&<ExportGrip id={item.id} extra="rs-card-export-grip" onPrepare={onPrepareExport} onStart={onStartExport} onHint={onExportHint}/>}

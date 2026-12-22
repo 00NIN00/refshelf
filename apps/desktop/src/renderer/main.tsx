@@ -234,10 +234,10 @@ function App(){
   if(ticket.failed.length){setError(failureLines(ticket.failed).join(' · '));return}
   if(!ticket.token){setError('Нет доступных оригиналов для перетаскивания.');return}
   exportInFlight.current=true;
-  // Timed by the trusted held pointermove, never after an awaited preparation.
+  // Electron must start its native drag during the trusted HTML dragstart, with no await before this call.
   void api.startMediaDrag({token:ticket.token}).then(r=>{
    if(r.failed.length)setError(failureLines(r.failed).join(' · '));
-   else if(r.cancelled)noteNotice('Файлы не перенесены.');
+   else if(r.cancelled)noteNotice('Перетаскивание отменено.');
    else if(!r.started)setError('Не удалось начать перетаскивание.');
   }).catch(e=>setError(unknownError(e))).finally(()=>{exportInFlight.current=false});
  };
