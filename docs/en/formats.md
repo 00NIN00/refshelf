@@ -11,6 +11,8 @@ These limits apply to the [published Windows x64 alpha 0.1.0-alpha.1](https://gi
 | HEIC/HEIF | Import requires compatible, trusted `heif.dll`, `libde265.dll` and their dependencies. The desktop full preview does not support HEIC/HEIF; thumbnails and copying pixels depend on Windows codecs and are not guaranteed. |
 | AVIF, SVG, BMP, TIFF | Outside this alpha's supported formats. |
 
+In development builds with the image preview fix, a cataloged JPEG, PNG, GIF or WebP can preview correctly under another supported image extension: for example, a PNG named .jpg. RefShelf checks the actual file signature and does not rename, move or re-encode the original. Unsupported extensions and incorrect or unknown signatures are still rejected. This fix is not in the published ZIP.
+
 The archive includes neither standalone FFmpeg nor a HEIF decoder bundle. Do not place unknown executables or DLLs beside RefShelf. Tests with sample files and fresh profiles do not establish compatibility on every clean Windows installation. For clipboard and drag-and-drop, both apps must support the transferred format; compatibility is not claimed for PureRef, Figma or Miro.
 
 Inside the archive, `BUILD-INFO.json` identifies the source and build inputs, `SHA256SUMS` covers the payload, and `RUNTIME-NOTICES.json` and `licenses/` describe third-party components. For the archive checksum and first run, see [getting started](getting-started.md).

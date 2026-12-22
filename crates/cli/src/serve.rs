@@ -286,7 +286,7 @@ fn plain_path(path: &Path) -> bool {
 }
 
 fn preview(root: &Path, library: &Library, id: &str) -> Result<Value, Failure> {
-    let card = library.item_info(id)?;
+    let card = library.item_preview_info(id)?;
     if card.state != "available" {
         return Err(unavailable());
     }
@@ -316,8 +316,16 @@ fn preview(root: &Path, library: &Library, id: &str) -> Result<Value, Failure> {
         .map(str::to_ascii_lowercase)
         .ok_or_else(unavailable)?;
     let kind = match (format, extension.as_str()) {
-        ("jpeg", "jpg" | "jpeg" | "jfif") | ("png", "png") | ("webp", "webp") => "image",
-        ("gif", "gif") => "gif",
+        // The catalog records the decoded image format, not a filename guess.
+        // Keep the extension allowlist; Electron also checks the actual bytes
+        // before sending the precisely typed response.
+        ("jpeg" | "png" | "webp" | "gif", "jpg" | "jpeg" | "jfif" | "png" | "webp" | "gif") => {
+            if format == "gif" {
+                "gif"
+            } else {
+                "image"
+            }
+        }
         ("mp4", "mp4") | ("webm", "webm") => "video",
         _ => return Err(unavailable()),
     };
@@ -348,7 +356,7 @@ fn preview(root: &Path, library: &Library, id: &str) -> Result<Value, Failure> {
     if !allowed {
         return Err(unavailable());
     }
-    Ok(json!({"path":resolved,"media_type":kind}))
+    Ok(json!({"path":resolved,"media_type":kind,"format":format}))
 }
 
 #[derive(Deserialize)]

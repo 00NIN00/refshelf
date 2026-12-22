@@ -38,7 +38,7 @@ pub use import::{
     ImportFailure, ImportInput, ImportPhase, ImportProgress, ImportReport, ImportRequest, Imported,
     VideoValidation,
 };
-pub use item::ItemInfo;
+pub use item::{ItemInfo, ItemPreviewInfo};
 pub use library::{API_VERSION, FORMAT_VERSION, Library, LibraryInfo};
 pub use notifications::Notification;
 pub use query::{

@@ -22,6 +22,17 @@ pub struct ItemInfo {
     pub collections: Vec<String>,
 }
 
+/// Catalog fields required to resolve an item's preview. This is only metadata;
+/// callers must still validate availability, paths, and media before use.
+#[derive(Debug)]
+pub struct ItemPreviewInfo {
+    pub state: String,
+    pub media_type: Option<String>,
+    pub own_path: Option<String>,
+    pub external_path: Option<String>,
+    pub byte_size: Option<i64>,
+}
+
 impl Library {
     #[cfg(not(windows))]
     pub fn rename(&self, _id: &str, _new_name: &str) -> Result<ItemInfo, Error> {
@@ -33,6 +44,26 @@ impl Library {
 
     pub fn item_info(&self, id: &str) -> Result<ItemInfo, Error> {
         self.catalog_read(|tx| read(tx, id))
+    }
+
+    pub fn item_preview_info(&self, id: &str) -> Result<ItemPreviewInfo, Error> {
+        self.catalog_read(|tx| {
+            tx.query_row(
+                "SELECT state, media_type, own_path, external_path, byte_size FROM cards WHERE id=?1",
+                [id],
+                |row| {
+                    Ok(ItemPreviewInfo {
+                        state: row.get(0)?,
+                        media_type: row.get(1)?,
+                        own_path: row.get(2)?,
+                        external_path: row.get(3)?,
+                        byte_size: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| Error::new(ErrorCode::ItemNotFound, "Item was not found"))
+        })
     }
 }
 
@@ -82,4 +113,44 @@ pub(crate) fn read(connection: &Connection, id: &str) -> Result<ItemInfo, Error>
         "SELECT collection_id FROM collection_cards WHERE card_id=?1 ORDER BY collection_id",
     )?;
     Ok(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_projection_matches_existing_item_fields_without_writes() {
+        let area = tempfile::tempdir().unwrap();
+        let library = Library::init(area.path()).unwrap();
+        let db = Connection::open(area.path().join("catalog.sqlite")).unwrap();
+        db.execute_batch(
+            "INSERT INTO tags VALUES ('fixture-tag','Fixture','fixture');
+             INSERT INTO manual_collections VALUES ('fixture-collection','Fixture');
+             INSERT INTO cards(id,name,note,favorite,media_type,state,own_path,byte_size) VALUES
+                ('owned','Owned','Note not needed by preview',1,'jpeg','available','media/sample/demo.jpg',123);
+             INSERT INTO cards(id,name,media_type,state,external_path,byte_size) VALUES
+                ('external','External','gif','available','external/demo.gif',456),
+                ('offline','Offline',NULL,'source_unavailable','external/missing.gif',NULL);
+             INSERT INTO card_tags VALUES ('owned','fixture-tag');
+             INSERT INTO collection_cards VALUES ('fixture-collection','external');",
+        )
+        .unwrap();
+        drop(db);
+        let revision = library.info().unwrap().catalog_revision;
+        for id in ["owned", "external", "offline"] {
+            let full = library.item_info(id).unwrap();
+            let projected = library.item_preview_info(id).unwrap();
+            assert_eq!(projected.state, full.state);
+            assert_eq!(projected.media_type, full.media_type);
+            assert_eq!(projected.own_path, full.own_path);
+            assert_eq!(projected.external_path, full.external_path);
+            assert_eq!(projected.byte_size, full.byte_size);
+        }
+        let missing = library.item_preview_info("not-an-item").unwrap_err();
+        let original = library.item_info("not-an-item").unwrap_err();
+        assert_eq!(missing.code(), original.code());
+        assert_eq!(missing.to_string(), original.to_string());
+        assert_eq!(library.info().unwrap().catalog_revision, revision);
+    }
 }

@@ -21,7 +21,7 @@ function statKey(stat){
  return [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
 }
 async function approvedSource({client,id},signal){
- const {path:file,media_type}=await client.request('item.preview',{id});
+ const {path:file,media_type,format}=await client.request('item.preview',{id});
  if(signal.aborted||typeof file!=='string'||!path.isAbsolute(file)||!['image','gif','video'].includes(media_type))return null;
  const version=statKey(await fs.lstat(file,{bigint:true}));
  if(!version||signal.aborted)return null;
@@ -29,7 +29,7 @@ async function approvedSource({client,id},signal){
  try{
   if(version!==statKey(await handle.stat({bigint:true})))return null;
   const header=Buffer.alloc(16),{bytesRead}=await handle.read(header,0,header.length,0);
-  if(!previewMime(file,header.subarray(0,bytesRead)))return null;
+  if(!previewMime(file,header.subarray(0,bytesRead),format))return null;
  }finally{await handle.close();}
  return {path:file,version,unchanged:async()=>version===statKey(await fs.lstat(file,{bigint:true}))};
 }

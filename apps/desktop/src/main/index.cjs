@@ -156,12 +156,13 @@ async function preview(req){
   }
   const picked=files.get(token);
   if(!id&&!picked)return new Response(null,{status:404});
-  const filePath=picked||(await client.request('item.preview',{id})).path;
+  const source=picked?null:await client.request('item.preview',{id});
+  const filePath=picked||source?.path;
   if(client!==core||!path.isAbsolute(filePath))return new Response(null,{status:404});
   file=picked?await files.openPreview(token):await fs.open(filePath,'r');
   const stat=await file.stat();if(!stat.isFile()||stat.size<1)throw Error();
   const buf=Buffer.alloc(16);const {bytesRead}=await file.read(buf,0,16,0);
-  const mime=previewMime(filePath,buf.subarray(0,bytesRead));
+  const mime=previewMime(filePath,buf.subarray(0,bytesRead),source?.format);
   if(!mime||client!==core||(picked&&!files.has(token)))return new Response(null,{status:415});
   const slice=range(req.headers.get('range'),stat.size);
   if(slice===false)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+stat.size}});

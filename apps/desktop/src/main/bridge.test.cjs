@@ -18,3 +18,14 @@ test('preview requires both an approved extension and signature',()=>{
 test('ranges are inclusive and bounded',()=>{
  assert.deepEqual(range('bytes=2-5',8),[2,5]); assert.deepEqual(range('bytes=-2',8),[6,7]); assert.equal(range('bytes=9-',8),false);
 });
+
+test('trusted catalog image format supersedes a supported image suffix, never the byte signature',()=>{
+ const png=Buffer.from('89504e470d0a1a0a','hex'), gif=Buffer.from('GIF89a');
+ assert.equal(previewMime('fixture.jpg',png,'png'),'image/png');
+ assert.equal(previewMime('fixture.webp',gif,'gif'),'image/gif');
+ assert.equal(previewMime('fixture.jpg',png,'jpeg'),null);
+ assert.equal(previewMime('fixture.jpg',Buffer.from('<html>'),'png'),null);
+ assert.equal(previewMime('fixture.exe',png,'png'),null);
+ assert.equal(previewMime('fixture.mp4',png,'png'),null);
+ assert.equal(previewMime('fixture.jpg',png),null,'without trusted catalog format keep the strict import preview');
+});

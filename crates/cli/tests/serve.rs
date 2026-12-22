@@ -1237,3 +1237,45 @@ fn bulk_notification_snapshot_marks_850_without_taking_new_rows_or_history() {
     assert_eq!(unread[0]["id"], "new");
     assert_eq!(session.changes, [revision + 1]);
 }
+
+#[cfg(windows)]
+#[test]
+fn preview_uses_catalog_image_format_when_a_supported_suffix_is_mislabeled() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let source = area.path().join("folder");
+    std::fs::create_dir(&source).unwrap();
+    let original = source.join("fixture.jpg");
+    let png = include_bytes!("../../../apps/desktop/assets/refshelf.png");
+    std::fs::write(&original, png).unwrap();
+    std::fs::write(source.join("wrong.exe"), png).unwrap();
+    std::fs::write(
+        source.join("not-an-image.jpg"),
+        b"<html>not an image</html>",
+    )
+    .unwrap();
+    cli(&["library", "init", root.to_str().unwrap(), "--json"]);
+    let mut session = Session::start(&root);
+    let add = session.request("source", "source.add", json!({"path":source}));
+    let scan = session.request("scan", "source.scan", json!({"id":add["result"]["id"]}));
+    assert_eq!(scan["result"]["added"], 1);
+    assert_eq!(scan["result"]["failures"].as_array().unwrap().len(), 1);
+    let found = session.request("search", "catalog.search", json!({}));
+    let cards = found["result"]["items"].as_array().unwrap();
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!(card["name"], "fixture.jpg");
+    assert_eq!(card["media_type"], "png");
+    let result = session.request("preview", "item.preview", json!({"id":card["id"]}));
+    assert_eq!(result["result"]["media_type"], "image");
+    assert_eq!(result["result"]["format"], "png");
+    let resolved = Path::new(result["result"]["path"].as_str().unwrap());
+    assert_eq!(resolved, original.canonicalize().unwrap());
+    assert_eq!(std::fs::read(resolved).unwrap(), png);
+    assert!(
+        std::fs::read_dir(root.join("media"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
