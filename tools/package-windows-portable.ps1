@@ -74,12 +74,14 @@ try {
         Invoke-Checked 'node.exe' @('node_modules/electron/install.js')
     }
     $pkg = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $desktop 'package.json') | ConvertFrom-Json
-    $lock = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $desktop 'package-lock.json') | ConvertFrom-Json
+    $pinsJson = & node.exe -e "const f=JSON.parse(require('node:fs').readFileSync('package-lock.json','utf8'));const names=['electron','vite','react','react-dom'];const pins=Object.fromEntries(names.map(n=>[n,f.packages?.['node_modules/'+n]?.version]));if(names.some(n=>typeof pins[n]!=='string'))process.exit(1);process.stdout.write(JSON.stringify(pins));"
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to read four pinned desktop dependency versions.' }
+    $pins = $pinsJson | ConvertFrom-Json
     $modules = Scoped (Join-Path $desktop 'node_modules')
     $electron = Scoped (Join-Path $modules 'electron\dist')
     if (!(Test-Path -LiteralPath (Join-Path $electron 'electron.exe') -PathType Leaf)) { throw 'Pinned Electron runtime not present. Prepare locked dependencies or use -InstallDependencies in a clean checkout.' }
     foreach ($dep in @('electron','vite','react','react-dom')) {
-        $pin = $lock.packages.PSObject.Properties["node_modules/$dep"].Value.version
+        $pin = $pins.PSObject.Properties[$dep].Value
         $depPath = Scoped (Join-Path $modules "$dep\package.json")
         $local = (Get-Content -Raw -Encoding utf8 -LiteralPath $depPath | ConvertFrom-Json).version
         if (!$pin -or $local -ne $pin) { throw "Version mismatch for $dep (locked $pin, installed $local)." }
