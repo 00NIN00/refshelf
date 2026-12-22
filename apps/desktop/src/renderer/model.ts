@@ -56,6 +56,7 @@ export type SourceProgress={
 export type SourceScanIssue={source_id:string;path:string;code:string;message:string};
 export type SourceScanReport={scanned:number;added:number;updated:number;failures:SourceScanIssue[];warnings:SourceScanIssue[]};
 type RefShelf = {
+ updateThumbnailDemand?(input:{url:string;priority:0|1|2;sequence:number}):void;
  listSources():Promise<ConnectedSource[]>;
  connectSource():Promise<ConnectedSource|null>;
  scanSources(input?:{id?:string}):Promise<SourceScanReport>;

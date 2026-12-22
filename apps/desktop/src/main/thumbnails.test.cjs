@@ -123,3 +123,43 @@ test('two persistent bounded workers reuse split frames, recycle, and restart on
  assert.equal(workers.length,5);reply(workers[4],png());assert.ok(await after);
  pool.reset();assert.equal(workers[1].killed,1);assert.equal(workers[4].killed,1);
 });
+
+test('latest visible work runs ahead of speculation; cancelled transfers cannot reappear or churn a running worker',async()=>{
+ const starts=[],resolve=new Map();
+ const f=fixture({limits:{concurrency:1,maxQueued:4},decode:(file,_size,signal)=>new Promise(done=>{
+  const id=file.split('/').at(-1);starts.push({id,signal});resolve.set(id,done);
+ })});
+ const thumbs=f.thumbs;
+ const owner={};thumbs.current=client=>client===owner;
+ const grant=(id,priority)=>thumbs.grant(owner,{id,size:128,priority}).url;
+ const get=url=>thumbs.get(token({url}));
+ const update=(url,priority,sequence=1)=>thumbs.updateDemand(owner,{url,priority,sequence});
+ const old=grant('same',2),oldRun=get(old);
+ await until(()=>starts.length===1);
+ const passed=grant('passed',2),passedRun=get(passed);
+ const speculative=grant('ahead',1),speculativeRun=get(speculative);
+ assert.equal(update(speculative,1,2),true);
+ assert.equal(update(speculative,2,1),false,'late update cannot usurp visible priority');
+ const fresh=grant('same',2),freshRun=get(fresh);
+ assert.notEqual(old,fresh,'each managed request has a new opaque URL');
+ assert.equal(thumbs.updateDemand({}, {url:passed,priority:0,sequence:1}),false);
+ for(const input of [{url:passed,priority:'0'},{url:passed,priority:0,path:'bad'},{url:'rs-media://local/not-thumb',priority:0}]){
+  assert.equal(thumbs.updateDemand(owner,input),false);
+ }
+ assert.equal(update(old,0),true);
+ assert.equal(await oldRun,null);
+ assert.equal(starts[0].signal.aborted,false,'finish at most the current short native decode');
+ assert.equal(update(passed,0),true);
+ assert.equal(await passedRun,null);
+ assert.equal(update(passed,2),false,'revoked request cannot be resurrected');
+ assert.equal(await get(passed),null);
+ resolve.get('same')(png());await until(()=>starts.length===2);
+ assert.equal(starts[1].id,'same','latest visible outranks queued lookahead');
+ resolve.get('same')(png());assert.ok(await freshRun);
+ await until(()=>starts.length===3);
+ assert.equal(starts[2].id,'ahead','speculation resumes when no visible task remains');
+ resolve.get('ahead')(png());assert.ok(await speculativeRun);
+ thumbs.invalidate();
+ assert.equal(update(fresh,2),false,'catalog invalidation revokes prior demand');
+ const consumed=grant('consumed',2);thumbs.retire(token({url:consumed}));assert.equal(await get(consumed),null);
+});

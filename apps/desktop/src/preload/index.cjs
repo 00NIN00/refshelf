@@ -135,6 +135,7 @@ async function stageDroppedFiles(){
 }
 contextBridge.exposeInMainWorld('refshelf',Object.freeze({
  request,
+ updateThumbnailDemand:input=>ipcRenderer.send('rs:thumbnail-demand',input),
  onImportProgress:(fn)=>{
   if(typeof fn!=='function')throw Error('Callback required');
   importListeners.add(fn);return ()=>importListeners.delete(fn);

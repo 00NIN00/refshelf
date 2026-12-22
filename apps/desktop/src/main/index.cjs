@@ -142,8 +142,12 @@ async function preview(req){
    if(u.protocol!=='rs-media:'||u.username||u.password||u.search||u.hash||
       !/^thumb\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u.test(token)||
       (origin!==null&&origin!==APP_ORIGIN))return new Response(null,{status:404});
-   const ticket=token.slice(6),bytes=await thumbnails.get(ticket,req.signal);
-   if(!bytes||client!==core||!thumbnails.has(ticket))return new Response(null,{status:404});
+   const ticket=token.slice(6);
+   if(!thumbnails.has(ticket)||req.method==='HEAD'&&thumbnails.managed(ticket))return new Response(null,{status:404});
+   const bytes=await thumbnails.get(ticket,req.signal);
+   const current=client===core&&thumbnails.has(ticket);
+   if(req.method==='GET')thumbnails.retire(ticket);
+   if(!bytes||!current)return new Response(null,{status:404});
    return new Response(req.method==='HEAD'?null:bytes,{headers:{
     'Content-Type':'image/png','Content-Length':String(bytes.length),'X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'none'; sandbox",'Cache-Control':'no-store',
@@ -444,6 +448,9 @@ void app.whenReady().then(async()=>{
   'rs:prepare-media-drag':params=>exchange.prepare(active(),params)}))ipcMain.handle(ch,(ev,...args)=>{
    assertFrame(ev);
    return ['rs:request','rs:library','rs:restore-library','rs:leave-library','rs:open-original','rs:list-sources','rs:connect-source','rs:scan-sources','rs:disconnect-source'].includes(ch)?outcome(()=>fn(...args)):fn(...args);
+ });
+ ipcMain.on('rs:thumbnail-demand',(ev,input)=>{
+  try{assertFrame(ev);thumbnails.updateDemand(active(),input);}catch{}
  });
  ipcMain.on('rs:start-media-drag',async(ev,token)=>{
   if(typeof token!=='string'||!/^[\da-f-]{36}$/iu.test(token))return;

@@ -6,6 +6,7 @@ const fs=require('node:fs/promises');
 const {previewMime,record}=require('./policy.cjs');
 
 const SIZES=new Set([128,256,512]);
+const THUMB_URL=/^rs-media:\/\/local\/thumb\/([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/u;
 const PNG_SIGNATURE=Buffer.from('89504e470d0a1a0a','hex');
 const MAX_PNG=Math.ceil(1.1*1024*1024);
 
@@ -115,15 +116,16 @@ class Thumbnails {
   this.cache=new Map();this.bytes=0;this.running=0;
  }
  grant(client,input){
-  if(!record(input)||Object.keys(input).some(k=>k!=='id'&&k!=='size')||
-     typeof input.id!=='string'||!input.id||input.id.length>128||!SIZES.has(input.size)||!this.current(client))
+  if(!record(input)||Object.keys(input).some(k=>k!=='id'&&k!=='size'&&k!=='priority')||
+     typeof input.id!=='string'||!input.id||input.id.length>128||!SIZES.has(input.size)||!this.current(client)||
+     Object.hasOwn(input,'priority')&&input.priority!==1&&input.priority!==2)
    throw Error('Invalid thumbnail request');
-  const {id,size}=input,key=JSON.stringify([id,size]);
-  let value=this.byItem.get(key);
+  const {id,size,priority}=input,key=priority===undefined?JSON.stringify([id,size]):null;
+  let value=key===null?null:this.byItem.get(key);
   if(value?.client!==client){
    if(value)this.revoke(value);
-   value={key,client,id,size,token:randomUUID()};
-   this.byItem.set(key,value);
+   value={key,client,id,size,token:randomUUID(),priority:priority??2,sequence:0,managed:key===null};
+   if(key!==null)this.byItem.set(key,value);
   }
   this.grants.delete(value.token);this.grants.set(value.token,value);
   while(this.grants.size>this.maxGrants)this.revoke(this.grants.values().next().value);
@@ -131,11 +133,32 @@ class Thumbnails {
  }
  live(value){return this.grants.get(value.token)===value&&this.current(value.client);}
  has(token){const value=this.grants.get(token);return !!value&&this.live(value);}
- revoke(value){
+ updateDemand(client,input){
+  if(!record(input)||Object.keys(input).length!==3||
+     Object.keys(input).some(k=>k!=='url'&&k!=='priority'&&k!=='sequence')||
+     typeof input.url!=='string'||input.url.length>80||
+     (input.priority!==0&&input.priority!==1&&input.priority!==2)||
+     !Number.isSafeInteger(input.sequence)||input.sequence<=0)return false;
+  const token=THUMB_URL.exec(input.url)?.[1],value=token&&this.grants.get(token);
+  if(!value?.managed||value.client!==client||!this.live(value)||value.sequence>=input.sequence)return false;
+  value.sequence=input.sequence;
+  if(input.priority===0)this.revoke(value,true);
+  else {value.priority=input.priority;this.pump();}
+  return true;
+ }
+ managed(token){return this.grants.get(token)?.managed===true;}
+ retire(token){
+  const value=this.grants.get(token);
+  if(value?.managed)this.revoke(value,true);
+ }
+ revoke(value,soft=false){
   this.grants.delete(value.token);
   if(this.byItem.get(value.key)===value)this.byItem.delete(value.key);
   const job=this.jobs.get(value.token);
-  if(job)for(const finish of job.waiters)finish(null);
+  if(job){
+   if(!soft)job.controller.abort();
+   for(const finish of job.waiters)finish(null);
+  }
  }
  invalidate(){for(const value of this.grants.values())this.revoke(value);}
  reset(){this.invalidate();this.cache.clear();this.bytes=0;}
@@ -164,11 +187,14 @@ class Thumbnails {
    const index=this.waiting.indexOf(job);if(index>=0)this.waiting.splice(index,1);
    if(this.jobs.get(job.value.token)===job)this.jobs.delete(job.value.token);
   }
-  if(!job.done)job.controller.abort();
+  // Scrolled-past managed work can finish its current tiny decode, without
+  // recycling an isolated worker or ever delivering an obsolete response.
+  if(!job.done&&(!job.started||!job.value.managed))job.controller.abort();
  }
  pump(){
   while(this.running<this.concurrency&&this.waiting.length){
-   const job=this.waiting.shift();
+   const visible=this.waiting.findIndex(candidate=>candidate.value.priority===2);
+   const [job]=this.waiting.splice(Math.max(0,visible),1);
    if(!job.waiters.size||job.controller.signal.aborted)continue;
    job.started=true;this.running++;
    void this.run(job).catch(()=>null).then(buffer=>{

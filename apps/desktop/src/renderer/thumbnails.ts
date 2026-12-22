@@ -1,5 +1,5 @@
 import {createContext,useContext,useEffect,useRef,useState} from 'react';
-import {call,type Card} from './model';
+import {api,call,type Card} from './model';
 
 export type ThumbnailSize=128|256|512;
 /** 0=outside the prefetch band, 1=lookahead, 2=visible. */
@@ -9,7 +9,7 @@ type Thumb={url:string;media_type:'image'};
 type Cached={data:Thumb|null;owned:boolean;bytes:number;expires:number};
 type Watch=(thumb:Thumb|null)=>void;
 type Reply={asset:string;request:string;revision:number;size:ThumbnailSize;data:Thumb|null};
-type Task={key:string;id:string;size:ThumbnailSize;watchers:Map<Watch,Priority>;request?:AbortController};
+type Task={key:string;id:string;size:ThumbnailSize;watchers:Map<Watch,Priority>;request?:AbortController;url?:string;sent?:Priority;sequence:number};
 const MAX_REQUESTS=3,MAX_CACHE=896,MAX_BYTES=32*1024*1024,MAX_THUMB=Math.ceil(1.1*1024*1024);
 const isBrowserFixture=()=>window.location.protocol==='http:'&&['127.0.0.1','localhost'].includes(window.location.hostname);
 export function thumbnailSize(width:number):ThumbnailSize {
@@ -51,6 +51,7 @@ async function thumbnailBytes(raw:string,signal:AbortSignal):Promise<Cached|null
 /** Bounded compressed thumbnail cache and actual transfer queue, scoped to a single library. */
 export class ThumbnailQueue {
  private active=0;
+ private flushQueued=false;
  private revision=-1;
  private bytes=0;
  private readonly tasks=new Map<string,Task>();
@@ -67,15 +68,16 @@ export class ThumbnailQueue {
    this.forget(key);
   }
   let task=this.tasks.get(key);
-  if(!task){task={key,id,size,watchers:new Map()};this.tasks.set(key,task);this.waiting.set(key,task)}
+  if(!task){task={key,id,size,watchers:new Map(),sequence:0};this.tasks.set(key,task);this.waiting.set(key,task)}
   const work=task;
-  work.watchers.set(watcher,priority);this.pump();
+  work.watchers.set(watcher,priority);this.schedule();
   return {
-   priority:(p:Priority)=>{if(this.tasks.get(key)===work&&work.watchers.has(watcher)){work.watchers.set(watcher,p);this.pump()}},
+   priority:(p:Priority)=>{if(this.tasks.get(key)===work&&work.watchers.get(watcher)!==p&&work.watchers.has(watcher)){work.watchers.set(watcher,p);this.schedule()}},
    dispose:()=>{
     work.watchers.delete(watcher);
-    if(work.watchers.size||this.tasks.get(key)!==work)return;
-    this.tasks.delete(key);this.waiting.delete(key);work.request?.abort();this.pump();
+    if(this.tasks.get(key)!==work)return;
+    if(!work.watchers.size){this.tasks.delete(key);this.waiting.delete(key);this.cancel(work)}
+    this.schedule();
    },
   };
  }
@@ -86,18 +88,44 @@ export class ThumbnailQueue {
   this.cache.delete(key);this.bytes-=value.bytes;this.revoke(value);
  }
  private clear(){
-  this.tasks.forEach(task=>task.request?.abort());this.waiting.clear();this.tasks.clear();
+  this.tasks.forEach(task=>this.cancel(task));this.waiting.clear();this.tasks.clear();
   this.cache.forEach(value=>this.revoke(value));this.cache.clear();this.bytes=0;
  }
  advance(revision:number){if(revision>this.revision){this.clear();this.revision=revision}}
  resume(){this.closed=false}
  close(){this.closed=true;this.clear()}
 
+ private priority(work:Task):Priority {
+  for(const p of work.watchers.values())if(p===2)return 2;
+  return 1;
+ }
+ private sendDemand(work:Task,url:string,priority:ThumbnailDemand){
+  // Only a token obtained for this specific item.thumbnail call is ever sent.
+  api?.updateThumbnailDemand?.({url,priority,sequence:++work.sequence});
+ }
+ private cancel(work:Task){
+  if(work.url){this.sendDemand(work,work.url,0);work.url=undefined}
+  work.request?.abort();
+ }
+ private schedule(){
+  if(this.flushQueued)return;
+  this.flushQueued=true;
+  // A scroll frame commits many subscriptions together. Use the final demand
+  // snapshot, not an intermediate combination of old and new viewport cards.
+  queueMicrotask(()=>{
+   this.flushQueued=false;if(this.closed)return;
+   for(const work of this.tasks.values()){
+    const priority=this.priority(work);
+    if(work.url&&work.sent!==priority){work.sent=priority;this.sendDemand(work,work.url,priority)}
+   }
+   this.pump();
+  });
+ }
  private pump(){
   while(!this.closed&&this.active<MAX_REQUESTS&&this.waiting.size){
    let visible:Task|undefined,ahead:Task|undefined;
    for(const work of this.waiting.values()){
-    if([...work.watchers.values()].includes(2)){visible=work;break}
+    if(this.priority(work)===2){visible=work;break}
     ahead??=work;
    }
    // Only one speculative transfer in absence of visible work. Leave capacity
@@ -105,15 +133,24 @@ export class ThumbnailQueue {
    const work=visible??(!this.active?ahead:undefined);if(!work)return;
    this.waiting.delete(work.key);this.active++;
    const request=new AbortController();work.request=request;
-   void call<Thumb>('item.thumbnail',{id:work.id,size:work.size})
-    .then(grant=>request.signal.aborted?null:thumbnailBytes(grant.url,request.signal))
+   const priority=this.priority(work);work.sent=priority;
+   void call<Thumb>('item.thumbnail',{id:work.id,size:work.size,priority})
+    .then(grant=>{
+     if(request.signal.aborted||this.closed||this.tasks.get(work.key)!==work){this.sendDemand(work,grant.url,0);return null}
+     work.url=grant.url;
+     const latest=this.priority(work);
+     if(latest!==work.sent){work.sent=latest;this.sendDemand(work,grant.url,latest)}
+     return thumbnailBytes(grant.url,request.signal);
+    })
     .then(value=>this.finish(work,value),()=>this.finish(work,null));
   }
  }
 
  private finish(work:Task,value:Cached|null){
   this.active--;
-  if(this.closed||this.tasks.get(work.key)!==work){if(value)this.revoke(value);this.pump();return}
+  if(this.closed||this.tasks.get(work.key)!==work){if(value)this.revoke(value);this.schedule();return}
+  // A failed/invalid response may not have reached the main protocol handler.
+  if(!value&&work.url)this.sendDemand(work,work.url,0);
   this.tasks.delete(work.key);
   if(work.watchers.size){
    const entry=value??{data:null,bytes:0,owned:false,expires:Date.now()+5_000};
@@ -121,7 +158,7 @@ export class ThumbnailQueue {
    while(this.cache.size>MAX_CACHE||this.bytes>MAX_BYTES)this.forget(this.cache.keys().next().value!);
    work.watchers.forEach((_,watcher)=>watcher(entry.data));
   }else if(value)this.revoke(value);
-  this.pump();
+  this.schedule();
  }
 }
 export const ThumbnailContext=createContext<ThumbnailQueue|null>(null);
