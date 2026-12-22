@@ -1,18 +1,18 @@
-## Результат
+## What changed and why / Что изменилось и зачем
 
-Что изменилось и какая задача/этап закрывается:
+<!-- Describe the user-visible change. Link an issue if there is one. / Опишите изменение для пользователя. Если есть issue, приложите ссылку. -->
 
-## Проверка
+## How you checked it / Как проверили
 
-- Команды и фактический результат:
-- Что не проверено / ограничения:
+<!-- List the commands or manual steps you actually ran, their results, and anything you did not check. For Windows-specific changes, include the OS/build if relevant. /
+Укажите запущенные команды или ручные шаги, результат и то, что не проверяли. Для изменений под Windows при необходимости укажите версию ОС или сборки. -->
 
-## Проверка владельца
+## Data and compatibility / Данные и совместимость
 
-- Этап и gate из [плана](../docs/superpowers/plans/2026-11-30-refshelf.md):
-- Нужна ли ручная проверка и где остановиться:
-- [ ] Нет личных медиа, базы библиотеки, токенов и машинных путей.
-- [ ] Согласованные функции и чужие незавершённые изменения сохранены.
-- [ ] Деструктивные операции проверены только на тестовых файлах.
+<!-- If files, catalog data, imports, updates, or recovery are affected, explain what happens and how you checked it on a disposable library. /
+Если меняется работа с файлами, каталогом, импортом, обновлением или восстановлением, объясните, что меняется и как это проверено на тестовой библиотеке. -->
 
-Не отмечайте проверки, которые не запускались. Не публикуйте релиз и не проходите ручной gate автоматически.
+- [ ] No personal media, private paths, library databases, or secrets are included. / Личных медиа, приватных путей, баз библиотек и секретов нет.
+- [ ] Any file-changing or destructive test used only disposable files. / Если тесты меняли или удаляли файлы, использовались только тестовые копии.
+
+For vulnerabilities, follow the [private reporting guidance](https://github.com/00NIN00/refshelf/blob/main/SECURITY.md) instead of opening a public PR. / Об уязвимостях сообщайте [приватно](https://github.com/00NIN00/refshelf/blob/main/SECURITY.md), не через публичный PR.

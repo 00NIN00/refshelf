@@ -1,6 +1,8 @@
-# RefShelf 0.1.0-alpha.1 · Windows draft release notes
+# RefShelf 0.1.0-alpha.1 · Windows release notes
 
-**Preparation only / Черновик.** This is not a published release. The exact build, final notes and archive must be accepted at G6 before publication.
+[English compatibility guide](en/formats.md) · [Форматы и совместимость на русском](ru/formats.md)
+
+**[Published Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1).** G6 approved the seventh candidate, source 8ca52e8. [Exact download and SHA-256](STATUS.md). Earlier build records below are historical and must not be used to verify this download.
 
 ## What it does · Что работает в приложении
 
@@ -116,5 +118,5 @@ Exact extracted package: manifest, CLI help/version/capabilities/init/check and 
 | CLI / GUI SHA-256 | `484B2C3CECCD577B72E111384AC555F4B3C304081CB2FE167E9DF5C4D79C0899` / `86B546B4FEA6990A7376BD1E424F59567C3F5D80A8F993424A3CA6C4E14734D8` |
 | Preload SHA-256 | `8942B92523564A13D2326E32C92EDBC12FCECD08ECE0125FF4405E5179B75212` |
 
-The exact extracted CLI and GUI passed hidden smoke on isolated synthetic media. The selection aggregate reported two selected cards, one favorite and mixed notes. Guarded CLI batch edited once; stale revision refused all writes. GUI toggled both selected favorites from mixed to all to none; consent alone did not write notes; explicit Save after consent applied both notes in one revision, third card and source/owned hashes unchanged. Rust fmt/Clippy/workspace (11 serve tests), TypeScript, 29 Node tests and four new focused bulk scenarios plus existing favorite/assignment/inspector passed. [Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51080300448) and [Windows packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51080300475) passed for the exact source SHA. New CLI commands are documented with feature detection in the portable [Skill](../skills/refshelf/SKILL.md) and [guide](CLI-AGENT-GUIDE.md). The unsigned ZIP was tested by the owner and explicitly approved for public release on 22 December 2026 (G6, D-38). Publication is pending; only this exact ZIP is authorized. No clean retail Windows or SmartScreen claim.
+The exact extracted CLI and GUI passed hidden smoke on isolated synthetic media. The selection aggregate reported two selected cards, one favorite and mixed notes. Guarded CLI batch edited once; stale revision refused all writes. GUI toggled both selected favorites from mixed to all to none; consent alone did not write notes; explicit Save after consent applied both notes in one revision, third card and source/owned hashes unchanged. Rust fmt/Clippy/workspace (11 serve tests), TypeScript, 29 Node tests and four new focused bulk scenarios plus existing favorite/assignment/inspector passed. [Desktop CI](https://github.com/00NIN00/refshelf/actions/runs/51080300448) and [Windows packaging CI](https://github.com/00NIN00/refshelf/actions/runs/51080300475) passed for the exact source SHA. New CLI commands are documented with feature detection in the portable [Skill](../skills/refshelf/SKILL.md) and [guide](CLI-AGENT-GUIDE.md). The unsigned ZIP was tested by the owner and explicitly approved for public release on 22 December 2026 (G6, D-38). This exact ZIP is now published; the downloaded checksum was verified. No clean retail Windows or SmartScreen claim.
 [Build and publication gates](RELEASES.md) · [Safe usage and recovery](QUICKSTART.md) · [Security reports](../SECURITY.md).

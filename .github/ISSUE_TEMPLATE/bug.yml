@@ -1,27 +1,51 @@
-name: Bug report
-description: Ошибка с воспроизводимыми шагами
-title: "bug: "
+name: "Bug report / Сообщить об ошибке"
+description: "Something isn't working as expected / Что-то работает не так, как ожидалось"
 labels: ["type:bug"]
 body:
   - type: markdown
     attributes:
-      value: "Используйте тестовые файлы. Не прикладывайте токены, личные медиа, базу библиотеки и полные личные пути. Возможную уязвимость отправляйте через Security → Report a vulnerability."
+      value: |
+        Thanks for reporting this! English and Russian are both welcome. / Спасибо за отчёт! Пишите по-русски или по-английски.
+
+        This issue is public. Reproduce in a disposable library with sample files. Remove personal media, library databases, private paths, and secrets from any attachments or logs. For security concerns, use [private reporting guidance](https://github.com/00NIN00/refshelf/blob/main/SECURITY.md).
+
+        Отчёт публичный. Используйте тестовую библиотеку и файлы. Уберите из вложений и логов личные медиа, базы, полные личные пути и секреты. Об уязвимостях сообщайте [приватно](https://github.com/00NIN00/refshelf/blob/main/SECURITY.md).
   - type: input
     id: version
     attributes:
-      label: Версия или commit
+      label: "RefShelf version or commit / Версия или коммит RefShelf"
+      placeholder: "e.g. 0.1.0-alpha.1 (desktop ZIP) / например, 0.1.0-alpha.1 (архив)"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "OS and architecture / ОС и архитектура"
+      placeholder: "e.g. Windows 11 24H2 (x64) / например, Windows 11 24H2 (x64)"
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Шаги воспроизведения
-      description: ОС, способ импорта/экспорта, тип медиа и минимальные шаги.
+      label: "Steps to reproduce / Шаги воспроизведения"
+      description: "What did you open, click or run? If relevant, include the format or receiving app. / Что открыли, нажали или запустили? При необходимости укажите формат или приложение-получатель."
     validations:
       required: true
   - type: textarea
-    id: behavior
+    id: expected
     attributes:
-      label: Ожидаемый и фактический результат
+      label: "Expected result / Ожидаемый результат"
     validations:
       required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual result / Фактический результат"
+      description: "Include the exact error and how often it happens, if known. / Если известно, укажите точный текст ошибки и как часто она возникает."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Optional evidence / Дополнительно"
+      description: "Redacted log excerpt or screenshot from a test library. / Обезличенный фрагмент лога или скриншот тестовой библиотеки."

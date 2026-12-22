@@ -1,8 +1,9 @@
+# Generated release notes group merged pull requests by their own labels.
 changelog:
   categories:
-    - title: Features
+    - title: Features and improvements
       labels: ["type:feature"]
-    - title: Fixes
+    - title: Bug fixes
       labels: ["type:bug"]
     - title: Other changes
       labels: ["*"]

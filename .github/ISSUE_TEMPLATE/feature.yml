@@ -1,16 +1,30 @@
-name: Feature or UX request
-description: Предложение сценария или улучшения UX
-title: "feature: "
+name: "Feature or UX idea / Предложить улучшение"
+description: "Suggest a new workflow or a simpler way to do something / Предложите новую возможность или способ упростить работу"
 labels: ["type:feature"]
 body:
-  - type: textarea
-    id: scenario
+  - type: markdown
     attributes:
-      label: Какую задачу хотите решить?
-      description: Действие пользователя и ожидаемый результат.
+      value: |
+        Thanks for the idea! English and Russian are both welcome. / Спасибо за идею! Пишите по-русски или по-английски.
+
+        This issue is public. Use sample files in examples; don't share private media, paths, or secrets. Report security issues [privately](https://github.com/00NIN00/refshelf/blob/main/SECURITY.md).
+
+        Отчёт публичный. Используйте тестовые файлы, не прикладывайте личные медиа, пути и секреты. Об уязвимостях сообщайте [приватно](https://github.com/00NIN00/refshelf/blob/main/SECURITY.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What are you trying to do? / Какую задачу хотите решить?"
+      description: "Describe your workflow and what gets in the way today. / Опишите, как вы работаете и что сейчас мешает."
     validations:
       required: true
   - type: textarea
-    id: example
+    id: outcome
     attributes:
-      label: Пример и критерий готовности
+      label: "What would a good result look like? / Какой результат был бы полезен?"
+      description: "An example or a short before/after is enough. An implementation plan is not needed. / Хватит примера или короткого описания «до» и «после». План реализации не нужен."
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: "Version and OS, if relevant / Версия и ОС, если важны"

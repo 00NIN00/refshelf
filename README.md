@@ -1,28 +1,41 @@
 # RefShelf
 
-**Local media library for Windows.** Import reference images, GIFs and videos, add tags, and find them again with search, filters and collections. The desktop app and standalone CLI use the same local catalog. The current interface is in Russian.
+**English** · [Русский](README.ru.md)
 
-**Windows x64 alpha is in preparation, not published.** A development checkout and private test packages are not public downloads. Published builds, when available, will appear under [GitHub Releases](https://github.com/00NIN00/refshelf/releases). The standalone HTML prototype is a design preview, not the desktop app.
+A local, open-source reference library for Windows. Keep images, GIFs and videos organized in one place, find them by tags, and take your references into the apps you already use.
 
-[Quick start · Быстрый старт](docs/QUICKSTART.md) · [Contributing · Участие](CONTRIBUTING.md) · [Release preparation](docs/RELEASES.md) · [Status](docs/STATUS.md)
+## Download
 
-## По-русски
+**[Download RefShelf 0.1.0-alpha.1 for Windows x64](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.1/RefShelf-0.1.0-alpha.1-windows-x64.zip)**
 
-RefShelf хранит медиатеку на вашем компьютере. В настольном приложении можно импортировать файлы, назначать теги, искать, создавать ручные и умные коллекции и переносить оригиналы в другие приложения Windows. **Публичная Windows x64 alpha ещё не опубликована.** Начните с [краткой инструкции](docs/QUICKSTART.md) и отдельной тестовой папки.
+[Release notes and checksum](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1)
 
-## Build from source · Сборка из исходников
+Extract the entire ZIP and run `RefShelf.exe`. No installer is needed. This is an unsigned alpha; try it with copies in a separate library first.
 
-On Windows, use a checkout containing `apps/desktop`. Follow the [desktop build and test steps](CONTRIBUTING.md#windows-desktop); they require Node.js 24, Rustup, MSVC Build Tools and Windows SDK. To try the standalone CLI or manage connected sources and recovery, see the [CLI guide and media checks](docs/API.md).
+![RefShelf gallery, collections and selected-item inspector](docs/media/refshelf-alpha-gallery.png)
 
-To open only the design prototype:
+## Features
 
-```powershell
-npm run build
-npm start
-```
+- **Organize:** add tags, notes, favorites and manual collections. Save searches as smart collections.
+- **Find:** search by filename or tag, combine AND/OR conditions and exclude tags.
+- **Preview and share:** open media previews, copy or drag references into compatible Windows apps.
+- **Automate:** use the standalone CLI and agent skill with the same local catalog. Connected folders can be indexed in place through the CLI; GUI source management is [planned](https://github.com/00NIN00/refshelf/issues/34).
 
-Open `http://127.0.0.1:4173/`. This browser demo does not save a desktop media library. Its prototype bundle and the Windows package are built separately.
+[See tag filtering in action](docs/media/refshelf-alpha-search.png)
 
-## Help and license · Обратная связь и лицензия
+The current interface is in Russian. Video playback depends on codecs; some formats and external-app integrations have limits. [Compatibility and format details](docs/en/formats.md).
 
-Use [GitHub Issues](https://github.com/00NIN00/refshelf/issues) for bugs and suggestions; use [private disclosure](SECURITY.md) for security issues. The code and documentation are [MIT](LICENSE). Sample media and packaged dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md) and the notices inside the relevant package.
+## Documentation
+
+| If you want to… | Read |
+| --- | --- |
+| Start using the app | [Quick start](docs/en/getting-started.md) |
+| Use RefShelf from a terminal or agent | [CLI guide for agents](docs/en/cli.md) · [RefShelf skill](docs/en/agent-skill.md) |
+| Build or contribute to the application | [Contributing](docs/en/contributing.md) |
+| Explore the technical details | [Documentation index](docs/en/index.md) |
+
+## Contributing
+
+Bug reports and feature suggestions are welcome in [Issues](https://github.com/00NIN00/refshelf/issues). For security issues, use [private disclosure](docs/en/security.md).
+
+RefShelf is open source under MIT. [License and third-party notices](docs/en/licenses.md).

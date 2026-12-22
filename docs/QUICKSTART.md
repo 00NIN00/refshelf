@@ -1,8 +1,10 @@
 # Quick start · Быстрый старт
 
-The Windows x64 alpha is being prepared; there is no public binary yet. To try the app now, [build a desktop checkout](../CONTRIBUTING.md#windows-desktop). Once a build is published, use the ZIP from [GitHub Releases](https://github.com/00NIN00/refshelf/releases), verify the archive’s SHA-256 against its release notes, extract the **whole** archive and run `RefShelf.exe` from the extracted folder. Do not copy the executable out on its own. Use `Get-FileHash -Algorithm SHA256 -LiteralPath 'path-to-downloaded.zip'` in PowerShell to check the archive. If Windows blocks the app, stop and check the provenance of the exact file; don't disable system protections.
+[English version](en/getting-started.md) · [Русская версия](ru/getting-started.md)
 
-Публичной сборки пока нет. Для сборки из исходников см. [инструкцию для Windows](../CONTRIBUTING.md#windows-desktop). После публикации скачайте ZIP со страницы Releases, сверьте SHA-256, распакуйте архив целиком и запустите `RefShelf.exe` из распакованной папки. Если Windows заблокировала запуск, сначала проверьте происхождение файла, не отключая защиту.
+Download the [Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1), verify the ZIP checksum, extract the **whole** archive and run `RefShelf.exe`. Check with `Get-FileHash -Algorithm SHA256 -LiteralPath path-to-downloaded.zip` in PowerShell. This build is unsigned; do not disable Windows protections.
+
+Скачайте архив со страницы релиза, сверьте SHA-256, распакуйте целиком и запустите RefShelf.exe. Начните с тестовой библиотеки.
 
 ## First library · Первая библиотека
 

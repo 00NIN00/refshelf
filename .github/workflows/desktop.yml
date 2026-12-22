@@ -1,7 +1,14 @@
 name: Desktop checks
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'tools/test-renderer-*.cjs'
+      - package.json
+      - package-lock.json
+      - .node-version
+      - .github/workflows/desktop.yml
   pull_request:
     branches: [main, 'codex/**']
 permissions:

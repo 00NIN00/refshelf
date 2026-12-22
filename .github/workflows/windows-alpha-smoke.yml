@@ -1,7 +1,45 @@
 name: Windows alpha packaging smoke
 on:
   push:
-    branches: [codex/p10-windows-alpha]
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'crates/**'
+      - '.cargo/**'
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .node-version
+      - tools/package-windows-alpha.ps1
+      - tools/package-windows-portable.ps1
+      - tools/set-windows-app-identity.ps1
+      - tools/windows-alpha-licenses.cjs
+      - tools/windows-app-resources.cs
+      - docs/P07-WINDOWS-PORTABLE.md
+      - docs/P10-QUICKSTART.md
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md
+      - .github/workflows/windows-alpha-smoke.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'crates/**'
+      - '.cargo/**'
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .node-version
+      - tools/package-windows-alpha.ps1
+      - tools/package-windows-portable.ps1
+      - tools/set-windows-app-identity.ps1
+      - tools/windows-alpha-licenses.cjs
+      - tools/windows-app-resources.cs
+      - docs/P07-WINDOWS-PORTABLE.md
+      - docs/P10-QUICKSTART.md
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md
+      - .github/workflows/windows-alpha-smoke.yml
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,6 +1,6 @@
-# Release preparation · Публикация RefShelf
+# Releases · Публикация RefShelf
 
-**G6 accepted, publication pending.** On 22 December 2026 the owner approved the exact seventh Windows x64 alpha candidate (source 8ca52e8; D-38). The approval does not cover subsequent builds or P11. See [draft release notes](WINDOWS-ALPHA-NOTES.md) and [status](STATUS.md).
+The [public Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) is the unsigned archive approved at G6, source 8ca52e8. The downloaded digest was verified; see [artifact details](STATUS.md). The checklist below is the process for any **future** release, not approval to publish one.
 
 ## Windows x64 alpha candidate · Подготовка
 

@@ -1,12 +1,20 @@
 name: Windows native probe
 on:
-  pull_request:
-    branches: [main]
   push:
+    branches: [main]
+    paths:
+      - 'experiments/windows-native/**'
+      - 'experiments/windows-drag/**'
+      - '.cargo/**'
+      - .github/workflows/native-probe.yml
+  pull_request:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   native-probe:
     runs-on: windows-latest
