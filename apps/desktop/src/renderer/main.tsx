@@ -4,7 +4,7 @@ import {FocusTarget,Gallery,Icon,IconButton,Media} from './Gallery';
 import {api,call as request,Card,CatalogNotice,connectionProblem,ConnectionProblem,describeProblem,emptyQuery,endsConnection,ExchangeFailure,formatKind,Lib,LibraryMode,Page,Patch,Pick,Query,Search,SelectionCard,SelectionPage,size,Smart,Sort,StagedExchange,Tag} from './model';
 import {InspectorTags,tagKey} from './InspectorTags';
 import {TagFilterPopup,tagMatchShortcut} from './TagFilterPopup';
-import {ImportProgressPanel,type ImportRun} from './ImportProgressPanel';
+import {ImportProgressPanel,makeImportRun,type ImportRun} from './ImportProgressPanel';
 import {InspectorNote,type NoteDrafts} from './InspectorNote';
 import {tagDeletionPlan} from './tagDeletion';
 import {ThumbnailContext,ThumbnailQueue,thumbnailSize} from './thumbnails';
@@ -625,12 +625,11 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
    const pending=importReport?importReport.failed.map(f=>files[f.index]).filter(Boolean):files;
    if(!pending.length)return close();
    const outcome:{report?:ImportReport}={};
-   importRunning.current=true;setImportRun({names:pending.map(file=>file.name),progress:null});
+   const run=makeImportRun(pending.map(file=>file.name));
+   importRunning.current=true;setImportRun(run);
    let stop:(()=>void)|undefined,ok=false;
    try{
-    stop=api?.onImportProgress?.(progress=>{
-     if(importRunning.current&&progress.total_files===pending.length)setImportRun(old=>old?{...old,progress}:old);
-    });
+    stop=api?.onImportProgress?.(run.push);
     ok=await mutate(async()=>{
     let ids=draftTags.slice();let collectionId=draftCollection;
     // Preparation never writes. Creation starts only after the user confirms.
@@ -644,7 +643,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     outcome.report={added:(importReport?.added??0)+r.added.length,promoted:(importReport?.promoted??0)+r.promoted.length,duplicate:[...(importReport?.duplicate??[]),...duplicates],failed};
     });
    }catch(e){setError(unknownError(e))}
-   finally{importRunning.current=false;stop?.();setImportRun(null)}
+   finally{importRunning.current=false;run.close();try{stop?.()}finally{setImportRun(null)}}
    const report=outcome.report;
    if(ok&&report){
     const imported=report.added+report.promoted;
@@ -754,7 +753,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
     const allowed=backdropPressed.current&&pointerOnBackdrop(e);
     backdropPressed.current=false;
     if(allowed&&!busy&&!connecting&&!staging&&
-      (modal.kind==='manager'||modal.kind==='notifications'&&!readingNotices.current.size||modal.kind==='collectionAdd'&&!pickerBusy))close();
+      (modal.kind==='preview'||modal.kind==='manager'||modal.kind==='notifications'&&!readingNotices.current.size||modal.kind==='collectionAdd'&&!pickerBusy))close();
    }} onCancel={e=>{e.preventDefault();if(!busy)close()}} onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();void confirmModal()}if(modal.kind==='preview'&&['ArrowLeft','ArrowRight'].includes(e.key)&&!['VIDEO','BUTTON'].includes((e.target as HTMLElement).tagName)){e.preventDefault();void goPreview(e.key==='ArrowLeft'?-1:1)}}}>
    <div className="dialog-header"><h2>{modal.title}</h2>{!busy&&<IconButton name="x" label="Закрыть" onClick={close}/>}</div>
    <form className="dialog-body rs-form" onSubmit={e=>{e.preventDefault();void confirmModal()}}>
