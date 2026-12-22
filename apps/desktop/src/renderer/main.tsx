@@ -35,7 +35,7 @@ function App(){
  const [importTagFocus,setImportTagFocus]=useState(-1),[importReport,setImportReport]=useState<null|{duplicate:Array<{id:string;index:number}>;failed:Array<{index:number;message:string;handle?:string}>;added:number;promoted:number}>(null);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');const [inlineTag,setInlineTag]=useState('');
  const searchRef=useRef<HTMLInputElement>(null),dialogRef=useRef<HTMLDialogElement>(null),rootRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
- const modalCurrent=useRef<Modal|null>(null),dragDepth=useRef(0),exchangeGate=useRef(false),dragTicket=useRef<{key:string;token:string|null;expires:number;pending:boolean;failed:ExchangeFailure[]}|null>(null);
+ const modalCurrent=useRef<Modal|null>(null),dragDepth=useRef(0),exchangeGate=useRef(false),lastShortcutPaste=useRef(-Infinity),exportInFlight=useRef(false),dragTicket=useRef<{key:string;token:string|null;expires:number;pending:boolean;failed:ExchangeFailure[]}|null>(null);
  const anchor=useRef<string|null>(null),queryEpoch=useRef(0),bulkEpoch=useRef(0),previewPage=useRef(false),pendingFocus=useRef<string|null>(null),beforeModal=useRef<HTMLElement|null>(null),pageBusy=useRef(false),refRev=useRef(0);
  const resolvedQuery={...query,collection:collections.some(c=>c.id===scope)?scope:query.collection,favorite:scope==='favorites'||query.favorite,untagged:scope==='untagged'||query.untagged};
  const queryKey=JSON.stringify(resolvedQuery);
@@ -145,8 +145,9 @@ function App(){
  const chooseMoreFiles=chooseFiles;
  const pasteIntoPrep=()=>{const bridge=api;return bridge?acceptMedia(()=>bridge.pasteMedia(),'В буфере обмена нет поддерживаемых медиафайлов.'):Promise.resolve()};
  const onPaste=(e:React.ClipboardEvent)=>{
-  if(editableTarget(e.target)||e.defaultPrevented||!canStage())return;
-  e.preventDefault();void pasteIntoPrep();
+  if(editableTarget(e.target)||e.defaultPrevented)return;
+  if(performance.now()-lastShortcutPaste.current<=250){e.preventDefault();return}
+  if(!canStage())return;e.preventDefault();void pasteIntoPrep();
  };
  const onExternalEnter=(e:React.DragEvent)=>{
   if(!externalFileDrag(e.dataTransfer))return;
@@ -214,17 +215,17 @@ function App(){
  const exportIds=(id:string)=>selection.has(id)?Array.from(selection):[id];
  const ticketKey=(id:string)=>JSON.stringify([library?.id,revision,exportIds(id)]);
  const prepareExport=(id:string)=>{
-  if(!api||!library||busy)return;
+  if(!api||!library||busy||exportInFlight.current)return;
   const key=ticketKey(id),now=Date.now(),current=dragTicket.current;
   if(current?.key===key&&(current.pending||current.expires>now))return;
   const ticket={key,token:null as string|null,expires:0,pending:true,failed:[] as ExchangeFailure[]};
   dragTicket.current=ticket;
   void api.prepareMediaDrag({ids:exportIds(id)}).then(r=>{
-   if(dragTicket.current===ticket){ticket.token=r.token;ticket.failed=r.failed;ticket.expires=Date.now()+4500;ticket.pending=false}
-  }).catch(e=>{if(dragTicket.current===ticket){ticket.failed=[{code:'drag_prepare',message:unknownError(e)}];ticket.expires=Date.now()+4500;ticket.pending=false}});
+   if(dragTicket.current===ticket){if(r.busy){dragTicket.current=null;return}ticket.token=r.token;ticket.failed=r.failed;ticket.expires=Date.now()+4500;ticket.pending=false}
+  }).catch(e=>{if(dragTicket.current===ticket){const message=unknownError(e);if(/drag already active/i.test(message)){dragTicket.current=null;return}ticket.failed=[{code:'drag_prepare',message}];ticket.expires=Date.now()+4500;ticket.pending=false}});
  };
  const startExport=(id:string)=>{
-  if(!api||!library)return;
+  if(!api||!library||exportInFlight.current)return;
   const ticket=dragTicket.current,now=Date.now();
   if(!ticket||ticket.key!==ticketKey(id)||ticket.pending||ticket.expires<=now){
    prepareExport(id);noteNotice('Готовим оригиналы. Попробуйте перетащить ещё раз.');return;
@@ -232,15 +233,17 @@ function App(){
   dragTicket.current=null;
   if(ticket.failed.length){setError(failureLines(ticket.failed).join(' · '));return}
   if(!ticket.token){setError('Нет доступных оригиналов для перетаскивания.');return}
-  // Invoke immediately on the real dragstart, with no asynchronous renderer preflight.
+  exportInFlight.current=true;
+  // Timed by the trusted held pointermove, never after an awaited preparation.
   void api.startMediaDrag({token:ticket.token}).then(r=>{
    if(r.failed.length)setError(failureLines(r.failed).join(' · '));
+   else if(r.cancelled)noteNotice('Файлы не перенесены.');
    else if(!r.started)setError('Не удалось начать перетаскивание.');
-  }).catch(e=>setError(unknownError(e)));
+  }).catch(e=>setError(unknownError(e))).finally(()=>{exportInFlight.current=false});
  };
  const onKeyboard=(e:React.KeyboardEvent)=>{const target=e.target as HTMLElement;const editing=editableTarget(target);if(e.isDefaultPrevented())return;
   const key=e.key.toLowerCase();
-  if(!editing&&e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&key==='v'&&canStage()){e.preventDefault();void pasteIntoPrep();return;}
+  if(!editing&&e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey&&key==='v'&&canStage()){e.preventDefault();if(!e.repeat){lastShortcutPaste.current=performance.now();void pasteIntoPrep()}return;}
   if(!editing&&(!modal||modal.kind==='preview')&&e.ctrlKey&&!e.altKey&&!e.metaKey&&key==='c'&&library&&!(window.getSelection()?.toString())){
    const mode=e.shiftKey?'active-pixels':'files';
    if(mode==='active-pixels'?active!==null:selection.size>0){e.preventDefault();void copySelected(mode);return;}
@@ -348,10 +351,10 @@ function App(){
      {button('Сбросить',filterReset,'btn tiny')}<span className="spacer"/>{smartCollection&&queryKey!==JSON.stringify(smartCollection.query)&&button('Обновить коллекцию',()=>void mutate(()=>call('smart.update',{id:smartCollection.id,name:smartCollection.name,query:resolvedQuery}),'Поиск сохранён'),'btn tiny')}
     </div>}
     {!modal&&mainError}
-    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)} onPrepareExport={prepareExport} onStartExport={startExport}/>}
+    {!cards.length?(<div className="gallery-scroll"><div className="empty-state"><Icon name={collection?'folder':'search'}/><h2>{loading?'Загрузка…':collection?'В коллекции пока нет файлов':'Ничего не найдено'}</h2><p>{loading?'Читаем данные библиотеки':collection?'Добавьте файлы из медиатеки или импортируйте новые.':'Попробуйте убрать часть условий или импортировать файлы.'}</p>{!loading&&<div className="row">{collection?button('Добавить из медиатеки',openMoreCollection,'btn primary'):button('Сбросить фильтры',filterReset,'btn outline')}{button('Импортировать',()=>void chooseFiles())}</div>}</div></div>):<Gallery items={cards} selection={selection} active={active} revision={revision} cellSize={cellSize} layout={layout} onSelect={toggle} onOpen={openItem} onMenu={itemMenu} onMore={()=>void loadMore()} hasMore={!!result?.next_page} loadingMore={more} unreadIds={unreadIds} onEnd={extend=>void endGrid(extend)} onPrepareExport={prepareExport} onStartExport={startExport} onExportHint={()=>noteNotice('Удерживай кнопку мыши и перетащи в другое окно.')}/>}
    </main>
    {inspector&&<aside className="inspector" aria-label="Свойства выбранного файла">
-    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><ExportGrip id={activeCard.id} onPrepare={prepareExport} onStart={startExport}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
+    <div className="inspector-header"><span>Свойства файла</span><span className="spacer"/>{activeCard&&<><IconButton name="star" label={activeCard.favorite?'Убрать из избранного':'В избранное'} pressed={activeCard.favorite} onClick={()=>void mutate(()=>call('item.edit',{id:activeCard.id,favorite:!activeCard.favorite}))}/><ExportGrip id={activeCard.id} onPrepare={prepareExport} onStart={startExport} onHint={()=>noteNotice('Удерживай кнопку мыши и перетащи в другое окно.')}/><IconButton name="more" label="Действия с выбранным файлом" onClick={e=>itemMenu(e,activeCard)}/></>}<IconButton name="x" label="Закрыть свойства" onClick={()=>setInspector(false)}/></div>
     {!activeCard?<div className="inspector-empty"><Icon name="image"/><p>Выберите файл в сетке,<br/>чтобы посмотреть его свойства</p></div>:<>
      <button type="button" className="inspector-preview rs-preview-button" aria-label="Открыть предпросмотр" onClick={()=>openItem(activeCard)}><Media item={activeCard} revision={revision}/></button>
      <div className="inspector-body"><div className="row"><h2 className="file-title">{activeCard.name}</h2><IconButton name="edit" label="Переименовать файл" onClick={()=>renameItem(activeCard)}/></div>

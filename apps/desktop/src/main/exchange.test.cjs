@@ -82,3 +82,56 @@ test('native clipboard report exposes only opaque grants and labels pixel-only f
   await fs.unlink(original);await fs.rmdir(external);
  }
 });
+test('trusted paste and held pointer each grant only one scoped preload action',async()=>{
+ const vm=require('node:vm'),path=require('node:path');
+ const source=await fs.readFile(path.join(__dirname,'../preload/index.cjs'),'utf8');
+ const listeners=new Map(),calls=[];
+ let api,now=1;
+ vm.runInNewContext(source,{
+  require(name){assert.equal(name,'electron');return {
+   contextBridge:{exposeInMainWorld(_name,value){api=value;}},
+   ipcRenderer:{invoke(channel,params){calls.push([channel,params]);return Promise.resolve(channel==='rs:prepare-media-drag'?{token:'known'}:{});}},
+  };},
+  performance:{now:()=>now},
+  window:{getSelection:()=>null,addEventListener:(event,fn)=>listeners.set(event,fn)},
+ });
+ const fire=(event,params={})=>listeners.get(event)({isTrusted:true,...params});
+ const editor={matches:()=>true};
+ fire('paste',{isTrusted:false});await assert.rejects(api.pasteMedia(),/gesture/);
+ fire('paste',{composedPath:()=>[editor]});await assert.rejects(api.pasteMedia(),/gesture/);
+ fire('paste');await api.pasteMedia();await assert.rejects(api.pasteMedia(),/gesture/);
+ fire('keydown',{ctrlKey:true,key:'v'});await api.pasteMedia();await assert.rejects(api.pasteMedia(),/gesture/);
+ assert.equal(calls.filter(([ch])=>ch==='rs:paste-media').length,2);
+ const marker={hasAttribute:key=>key==='data-rs-export-grip'};
+ const pointer={pointerType:'mouse',button:0,buttons:1,pointerId:10,composedPath:()=>[marker],clientX:0,clientY:0};
+ await api.prepareMediaDrag({ids:['fixture']});
+ await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ fire('pointerdown',pointer);
+ fire('pointermove',{...pointer,clientX:9,isTrusted:false});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ fire('pointermove',{...pointer,clientX:9,buttons:0});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ fire('pointermove',{...pointer,clientX:3});await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ fire('pointermove',{...pointer,clientX:9});await assert.rejects(api.startMediaDrag({token:'wrong'}),/pointer/);
+ await api.startMediaDrag({token:'known'});
+ await assert.rejects(api.startMediaDrag({token:'known'}),/pointer/);
+ assert.equal(calls.filter(([ch])=>ch==='rs:start-media-drag').length,1);
+});
+
+test('native drag reentry is ignored and every settled helper drops its lease',async()=>{
+ const path=require('node:path');
+ const calls=[];
+ const client={request:async(method,params)=>{calls.push([method,params]);if(method==='exchange.resolve')return {files:[{id:'one',path:path.resolve('one.png')}],lease:'keep',failed:[]};}};
+ let settle;
+ const exchange=new Exchange('mock',new ImportGrants(),()=>client,(_exe,mode)=>{
+  assert.equal(mode,'drag-files');return new Promise(resolve=>{settle=resolve;});
+ });
+ for(const [effect,expected] of [['not-started','failure'],['none','cancelled'],['copy','copy']]){
+  const p=await exchange.prepare(client,{ids:['one']});
+  const running=exchange.drag(client,p);
+  assert.deepEqual(await exchange.prepare(client,{ids:['one']}),{token:null,failed:[],busy:true});
+  settle({effect});const r=await running;
+  if(expected==='failure'){assert.equal(r.started,false);assert.equal(r.failed[0].code,'drag_button_released');}
+  else {assert.equal(r.started,true);assert.equal(!!r.cancelled,expected==='cancelled');}
+  assert.equal(exchange.dragging,false);
+  assert.deepEqual(calls.at(-1),['exchange.release',{lease:'keep'}]);
+ }
+});

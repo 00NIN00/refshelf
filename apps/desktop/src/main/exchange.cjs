@@ -17,6 +17,12 @@ function idsOf(input,activeOnly=false){
  return [...new Set(input.ids)];
 }
 function failed(code,message,name){return {code,message,...(name?{name:path.basename(name).slice(0,240)}:{})};}
+function dragReport(effect){
+ if(effect==='copy')return {started:true,failed:[]};
+ if(effect==='none')return {started:true,cancelled:true,failed:[]};
+ if(effect==='not-started')return {started:false,failed:[failed('drag_button_released','Удерживайте левую кнопку мыши и потяните за значок, чтобы перетащить файл.')]};
+ return {started:false,failed:[failed('drag_failed','Windows file drag could not start')]};
+}
 function native(exe,mode,input,signal){
  return new Promise((resolve,reject)=>{
   if(signal?.aborted)return reject(Error('Native exchange cancelled'));
@@ -26,7 +32,7 @@ function native(exe,mode,input,signal){
   const done=(e,result)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);e?reject(e):resolve(result);};
   const stop=(message)=>{stopReason??=Error(message);child.kill();};
   const cancel=()=>stop('Native exchange cancelled');
-  const timer=setTimeout(()=>stop('Native exchange timed out'),mode==='drag-files'?120000:60000);
+  const timer=setTimeout(()=>stop('Native exchange timed out'),mode==='drag-files'?45000:60000);
   signal?.addEventListener('abort',cancel,{once:true});
   child.stdout.on('data',b=>{if(stopReason)return;size+=b.length;if(size>1024*1024){stop('Native response too large');return;}chunks.push(b);});
   child.on('error',()=>done(Error('Native exchange unavailable')));
@@ -141,7 +147,7 @@ class Exchange {
   await this.release(p);
  }
  async prepare(client,input){
-  if(this.dragging)throw Error('Drag already active');
+  if(this.dragging)return {token:null,failed:[],busy:true};
   const ids=idsOf(input),generation=++this.sequence,previous=this.prepared;this.prepared=null;
   await this.release(previous);
   const result=await client.request('exchange.resolve',{ids});
@@ -158,7 +164,7 @@ class Exchange {
   const p=this.prepared;
   if(this.dragging||!p||p.client!==client||p.token!==input?.token)return {started:false,failed:[failed('drag_not_prepared','Drag not prepared; try again')]};
   this.prepared=null;clearTimeout(p.timer);this.dragging=true;
-  try{const r=await this.runNative('drag-files',{paths:p.paths});return {started:['copy','none'].includes(r.effect),failed:[]};}
+  try{return dragReport((await this.runNative('drag-files',{paths:p.paths})).effect);}
   catch{return {started:false,failed:[failed('drag_failed','Windows file drag could not start')]};}
   finally{this.dragging=false;await this.release(p);}
  }

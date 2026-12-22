@@ -374,6 +374,14 @@ fn paste(dir: &Path) -> R<Value> {
     }
     pixels::paste(&o, dir)
 }
+fn drag_outcome(left_down: bool, start: impl FnOnce() -> R<DROPEFFECT>) -> R<Value> {
+    if !left_down {
+        return Ok(json!({"effect":"not-started"}));
+    }
+    let effect = start()?;
+    Ok(json!({"effect":if effect==DROPEFFECT_COPY{"copy"}else{"none"}}))
+}
+
 fn run_inner(op: &str, req: &Value) -> R<Value> {
     unsafe { OleInitialize(None)? };
     struct Apt;
@@ -408,11 +416,10 @@ fn run_inner(op: &str, req: &Value) -> R<Value> {
         _ => return Err("Unknown exchange operation".into()),
     };
     if op == "drag-files" {
-        if unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } >= 0 {
-            return Ok(json!({"effect":"none"}));
-        }
-        let effect = unsafe { SHDoDragDrop(None, &o, None, DROPEFFECT_COPY)? };
-        return Ok(json!({"effect":if effect==DROPEFFECT_COPY{"copy"}else{"none"}}));
+        let left_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+        return drag_outcome(left_down, || {
+            Ok(unsafe { SHDoDragDrop(None, &o, None, DROPEFFECT_COPY)? })
+        });
     }
     unsafe {
         OleSetClipboard(&o)?;
@@ -427,6 +434,22 @@ pub fn run(op: &str, input: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drag_not_started_is_distinct_from_cancel_and_copy() -> R<()> {
+        assert_eq!(
+            drag_outcome(false, || panic!("no OLE call without held button"))?["effect"],
+            "not-started"
+        );
+        assert_eq!(
+            drag_outcome(true, || Ok(DROPEFFECT_NONE))?["effect"],
+            "none"
+        );
+        assert_eq!(
+            drag_outcome(true, || Ok(DROPEFFECT_COPY))?["effect"],
+            "copy"
+        );
+        Ok(())
+    }
     #[test]
     fn in_memory_shell_data_object_preserves_originals_and_virtual_bytes() -> R<()> {
         unsafe {

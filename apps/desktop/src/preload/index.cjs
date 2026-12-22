@@ -1,11 +1,28 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
-let pendingDrop,pasteUntil=0,copyUntil=0,dragUntil=0;
+let pendingDrop,pasteUntil=0,copyUntil=0,dragPointer,preparedToken;
 const clock=()=>performance.now();
 window.addEventListener('drop',ev=>{
  if(ev.isTrusted)pendingDrop={files:Array.from(ev.dataTransfer?.files??[]),until:clock()+1000};
 },true);
-window.addEventListener('dragstart',ev=>{if(ev.isTrusted)dragUntil=clock()+1000;},true);
+function editableEvent(ev){
+ return (ev.composedPath?.()??[ev.target]).some(node=>node?.isContentEditable||
+  node?.matches?.('input,textarea,select,[role="textbox"]'));
+}
+function grip(ev){return ev.composedPath?.().find(node=>node?.hasAttribute?.('data-rs-export-grip'));}
+window.addEventListener('paste',ev=>{if(ev.isTrusted&&!editableEvent(ev))pasteUntil=clock()+1000;},true);
+window.addEventListener('pointerdown',ev=>{
+ const target=grip(ev);
+ if(ev.isTrusted&&ev.pointerType==='mouse'&&ev.button===0&&target)
+  dragPointer={target,id:ev.pointerId,x:ev.clientX,y:ev.clientY,until:0,used:false};
+},true);
+window.addEventListener('pointermove',ev=>{
+ const p=dragPointer;
+ if(ev.isTrusted&&p&&!p.used&&ev.pointerType==='mouse'&&ev.pointerId===p.id&&(ev.buttons&1)&&grip(ev)===p.target&&
+    Math.hypot(ev.clientX-p.x,ev.clientY-p.y)>=4)p.until=clock()+1000;
+},true);
+for(const event of ['pointerup','pointercancel','blur'])
+ window.addEventListener(event,ev=>{if(ev.isTrusted&&(event==='blur'||ev.pointerId===dragPointer?.id))dragPointer=null;},true);
 window.addEventListener('keydown',ev=>{
  if(!ev.isTrusted||!(ev.ctrlKey||ev.metaKey)||ev.altKey||ev.repeat)return;
  const target=ev.target;
@@ -52,7 +69,12 @@ contextBridge.exposeInMainWorld('refshelf',Object.freeze({
   if(copyUntil<=clock())return Promise.reject(Error('Copy requires a keyboard gesture'));
   copyUntil=0;return ipcRenderer.invoke('rs:copy-media',params);
  },
- prepareMediaDrag:(params)=>ipcRenderer.invoke('rs:prepare-media-drag',params),
- startMediaDrag:(params)=>{if(dragUntil<=clock())return Promise.reject(Error('Drag requires a gesture'));dragUntil=0;return ipcRenderer.invoke('rs:start-media-drag',params);},
+ prepareMediaDrag:async params=>{const result=await ipcRenderer.invoke('rs:prepare-media-drag',params);preparedToken=result.token??undefined;return result;},
+ startMediaDrag:(params)=>{
+  const p=dragPointer;
+  if(!p||p.used||p.until<=clock()||typeof params?.token!=='string'||params.token!==preparedToken)
+   return Promise.reject(Error('Drag requires a held left pointer on the prepared grip'));
+  p.used=true;preparedToken=undefined;return ipcRenderer.invoke('rs:start-media-drag',{token:params.token});
+ },
  onCatalogChanged:(fn)=>{if(typeof fn!=='function')throw Error('Callback required');const listener=(_event,data)=>fn(data);ipcRenderer.on('rs:changed',listener);return ()=>ipcRenderer.removeListener('rs:changed',listener);}
 }));
