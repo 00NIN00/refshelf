@@ -596,3 +596,114 @@ fn v5_unknown_historical_own_fingerprint_is_not_inferred() {
         .unwrap();
     assert!(stored.is_none());
 }
+
+#[test]
+fn owned_return_preserves_changed_external_card_in_same_scan() {
+    let area = tempfile::tempdir().unwrap();
+    let lib = Library::init(&area.path().join("library")).unwrap();
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets");
+    let original = assets.join("orbit.gif");
+    let changed = assets.join("pulse.gif");
+    let imported = lib.import(crate::ImportRequest {
+        sources: vec![original.clone().into()],
+        ..Default::default()
+    });
+    let id = imported.added[0].id.clone();
+    let relative = imported.added[0].own_path.clone();
+    let tag = lib.create_tag("keep").unwrap();
+    let collection = lib.create_collection("preserve").unwrap();
+    lib.update_assignments(
+        std::slice::from_ref(&id),
+        &crate::AssignmentPatch {
+            add_tags: vec![tag.id.clone()],
+            add_collections: vec![collection.id.clone()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    lib.edit_item(&id, Some("keep note"), Some(true)).unwrap();
+
+    let original_card = lib.item_info(&id).unwrap();
+    let original_hash = original_card.fingerprint.unwrap();
+    let owned = lib.root.join(&relative);
+    let intent = Intent::Trash(TrashIntent {
+        id: id.clone(),
+        owned: true,
+        original: relative.clone(),
+        fingerprint: original_hash.clone(),
+        size: original_card.byte_size.unwrap() as u64,
+        file_id: [0; 3],
+        observed_receipt: None,
+        receipt: Some("mock-receipt".into()),
+    });
+    record(&lib, &intent).unwrap();
+    let lib = Library::open(&lib.root).unwrap();
+    fs::remove_file(&owned).unwrap();
+
+    let external = area.path().join("external");
+    fs::create_dir(&external).unwrap();
+    let external_file = external.join("a.gif");
+    fs::copy(&original, &external_file).unwrap();
+    lib.add_source(&external).unwrap();
+    lib.update(crate::UpdateRequest::default()).unwrap();
+    let rediscovered = lib.item_info(&id).unwrap();
+    assert!(rediscovered.own_path.is_none());
+    assert!(rediscovered.external_path.is_some());
+    assert_eq!(
+        rediscovered.fingerprint.as_deref(),
+        Some(original_hash.as_str())
+    );
+
+    // Both changes are visible to one update; the catalog still has the old
+    // external fingerprint when it first sees the returned owned file.
+    fs::copy(&changed, &external_file).unwrap();
+    fs::copy(&original, &owned).unwrap();
+    let report = lib.update(crate::UpdateRequest::default()).unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "owned_restore_diverged"),
+        "{:?}",
+        report.warnings
+    );
+
+    let retained = lib.item_info(&id).unwrap();
+    let (changed_hash, _) = identity::stream(
+        &mut identity::open(&changed).unwrap(),
+        io::sink(),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(retained.fingerprint.as_deref(), Some(changed_hash.as_str()));
+    assert_eq!(retained.external_path, rediscovered.external_path);
+    assert!(retained.own_path.is_none());
+    assert_eq!(retained.note, "keep note");
+    assert!(retained.favorite);
+    assert_eq!(retained.tags, vec![tag.id]);
+    assert_eq!(retained.collections, vec![collection.id]);
+    assert_eq!(fs::read(&owned).unwrap(), fs::read(&original).unwrap());
+    assert_eq!(
+        lib.search(&Default::default(), &Default::default())
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    let db = db::read(&lib.root).unwrap();
+    let history: (String, String) = db
+        .query_row(
+            "SELECT last_own_path,last_own_fingerprint FROM cards WHERE id=?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(history, (relative, original_hash));
+    assert!(
+        !lib.notifications()
+            .unwrap()
+            .iter()
+            .any(|notice| notice.kind == "own_restored")
+    );
+}

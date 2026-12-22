@@ -5,7 +5,8 @@ use crate::{
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::{
     collections::HashSet,
-    fs, io,
+    fs::{self, File},
+    io,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
@@ -118,6 +119,62 @@ fn walk(
     complete
 }
 
+// Keep the verified primary and its ancestors open until the transaction
+// commits, so a matching external file cannot change while it is detached.
+fn pin_external_primary(
+    tx: &rusqlite::Connection,
+    card_id: &str,
+    external: &str,
+    fingerprint: &str,
+    request: &UpdateRequest<'_>,
+) -> Result<(Vec<File>, File), Error> {
+    let root: Option<String> = tx.query_row(
+        "SELECT s.path FROM source_files f JOIN sources s ON s.id=f.source_id WHERE f.card_id=?1 AND f.path=?2 AND s.enabled=1 ORDER BY s.id LIMIT 1",
+        params![card_id, external], |row| row.get(0),
+    ).optional()?;
+    let root = root.ok_or_else(|| {
+        Error::new(
+            ErrorCode::SourceUnavailable,
+            "Primary has no enabled source",
+        )
+    })?;
+    let path = operations::external_path(external)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new(ErrorCode::InvalidDestination, "Primary has no parent"))?;
+    if !path.starts_with(&root) {
+        return Err(Error::new(
+            ErrorCode::InvalidDestination,
+            "Primary is outside its source",
+        ));
+    }
+    let directories = identity::directories(parent)?;
+    if sources::regular_directory_chain(Path::new(&root))? != Path::new(&root)
+        || sources::regular_directory_chain(parent)? != parent
+    {
+        return Err(Error::new(
+            ErrorCode::SourceChanged,
+            "Primary directory changed",
+        ));
+    }
+    let mut file = identity::open(&path)?;
+    let stamp = identity::stamp(&file)?;
+    let (actual, _) = identity::stream(&mut file, io::sink(), || {
+        if cancelled(request) {
+            Err(Error::new(ErrorCode::Cancelled, "Update cancelled"))
+        } else {
+            Ok(())
+        }
+    })?;
+    identity::unchanged(&path, &file, &stamp)?;
+    if actual != fingerprint {
+        return Err(Error::new(
+            ErrorCode::Conflict,
+            "External primary content has changed",
+        ));
+    }
+    Ok((directories, file))
+}
 pub(crate) fn switch_available(tx: &rusqlite::Connection) -> Result<(), Error> {
     // A stored alternate is only selected after re-opening and hashing its current bytes.
     let missing: Vec<(String, String, i64)> = {
@@ -185,6 +242,7 @@ impl Library {
         }
         let mut report = UpdateReport::default();
         let before = tx.total_changes();
+        let mut pinned_external: Vec<(Vec<File>, File)> = Vec::new();
         // Restoring an owned file uses only its recorded path, never a scan of
         // the library's service directories.
         let owned_returns: Vec<OwnedReturn> = {
@@ -256,6 +314,29 @@ impl Library {
                 report.warnings.push(UpdateFailure {source_id:String::new(),path:path.to_string_lossy().into_owned(),code:"owned_restore_diverged",message:format!("Card {id} now has different content at {}; its historical own file was not merged",external_path.as_deref().unwrap_or("an unavailable path"))});
                 continue;
             }
+            let external_guard = if let Some(external) = external_path.as_deref() {
+                match pin_external_primary(&tx, &id, external, &fingerprint, &request) {
+                    Ok(guard) => Some(guard),
+                    Err(error) => {
+                        if error.code() == ErrorCode::Cancelled {
+                            failure(&mut report, "", &path, error);
+                            break;
+                        }
+                        let code = if error.code() == ErrorCode::Conflict {
+                            "owned_restore_diverged"
+                        } else {
+                            "owned_restore_unverified"
+                        };
+                        report.warnings.push(UpdateFailure {
+                            source_id: String::new(), path: path.to_string_lossy().into_owned(), code,
+                            message: format!("Card {id}: cannot safely detach external primary {external}: {error}"),
+                        });
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             let media = match media::validate(
                 &path,
                 &ImportRequest {
@@ -280,6 +361,9 @@ impl Library {
                 params![notice, id, path.to_string_lossy()],
             )?;
             report.updated += 1;
+            if let Some(guard) = external_guard {
+                pinned_external.push(guard);
+            }
         }
         for (source, root, generation) in roots {
             let root = PathBuf::from(root);
@@ -564,6 +648,7 @@ impl Library {
             )?;
         }
         tx.commit()?;
+        drop(pinned_external);
         Ok(report)
     }
 }
