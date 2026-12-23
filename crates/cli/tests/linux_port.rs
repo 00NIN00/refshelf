@@ -104,7 +104,57 @@ fn truncated_and_symlink_files_are_rejected_without_catalog_changes() {
 }
 
 #[test]
-fn linux_preview_rejects_owned_moves_even_after_path_swap() {
+fn safe_owned_rename_and_recycle_preserve_exact_bytes_and_receipt() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let lib = Library::init(&root).unwrap();
+    let source = area.path().join("source.gif");
+    fs::copy(fixture(), &source).unwrap();
+    let bytes = fs::read(&source).unwrap();
+    let r = lib.import(ImportRequest {
+        sources: vec![source.clone().into()],
+        ..Default::default()
+    });
+    let id = r.added[0].id.clone();
+    let old = root.join(lib.item_info(&id).unwrap().own_path.unwrap());
+    let renamed = lib.rename(&id, "Новая сова").unwrap();
+    let original = root.join(renamed.own_path.unwrap());
+    assert!(original.ends_with("Новая сова.gif"));
+    assert!(!old.exists());
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+    let xdg = area.path().join("xdg-data");
+    let output = Command::new(env!("CARGO_BIN_EXE_refshelf"))
+        .env("XDG_DATA_HOME", &xdg)
+        .arg("item")
+        .arg("trash")
+        .arg(&root)
+        .arg(&id)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let entries: Vec<_> = fs::read_dir(xdg.join("Trash/files")).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let target = entries[0].as_ref().unwrap().path();
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    assert!(!original.exists());
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    let info = xdg.join("Trash/info").join(format!(
+        "{}.trashinfo",
+        target.file_name().unwrap().to_string_lossy()
+    ));
+    let text = fs::read_to_string(info).unwrap();
+    assert!(text.starts_with("[Trash Info]\nPath=/"));
+    assert!(text.contains("DeletionDate="));
+    assert_eq!(lib.item_info(&id).unwrap().state, "archived");
+}
+
+#[test]
+fn linux_owned_moves_reject_changed_bytes_before_staging() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path().join("library");
     let lib = Library::init(&root).unwrap();
@@ -126,7 +176,7 @@ fn linux_preview_rejects_owned_moves_even_after_path_swap() {
     let revision = lib.info().unwrap().catalog_revision;
     assert_eq!(
         lib.rename(&id, "unsafe move").unwrap_err().code().as_str(),
-        "unsupported_platform"
+        "conflict"
     );
     let xdg = area.path().join("xdg-data");
     let out = Command::new(env!("CARGO_BIN_EXE_refshelf"))
@@ -140,7 +190,7 @@ fn linux_preview_rejects_owned_moves_even_after_path_swap() {
         .unwrap();
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["failed"][0]["code"], "unsupported_platform");
+    assert_eq!(report["failed"][0]["code"], "conflict");
     assert!(!xdg.exists());
     assert_eq!(fs::read(&source).unwrap(), bytes);
     assert_eq!(fs::read(&moved).unwrap(), bytes);
@@ -347,15 +397,66 @@ fn import_parent_swap_never_writes_to_redirected_directory() {
 }
 
 #[test]
-fn linux_snapshot_restore_is_disabled_without_writing_any_destination() {
+fn linux_snapshot_restore_creates_a_fresh_checked_library() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path().join("library");
     let lib = Library::init(&root).unwrap();
     let snapshot = lib.create_backup().unwrap();
     let manifest = fs::read(root.join("library.json")).unwrap();
     let dest = area.path().join("dest");
-    let err = Library::restore_backup(&root, &snapshot.name, &dest).unwrap_err();
-    assert_eq!(err.code().as_str(), "unsupported_platform");
-    assert!(!dest.exists());
+    let report = cli(
+        &[
+            "backup".as_ref(),
+            "restore".as_ref(),
+            root.as_os_str(),
+            snapshot.name.as_ref(),
+            dest.as_os_str(),
+            "--json".as_ref(),
+        ],
+        0,
+    );
+    assert_eq!(
+        report["library"]["library_id"],
+        lib.info().unwrap().library_id
+    );
+    assert!(dest.exists());
+    assert_eq!(
+        Library::open_read_only(&dest)
+            .unwrap()
+            .check()
+            .unwrap()
+            .library_id,
+        report["library"]["library_id"].as_str().unwrap()
+    );
     assert_eq!(fs::read(root.join("library.json")).unwrap(), manifest);
+}
+
+#[test]
+fn linux_backup_list_reports_paused_automatic_daily_slots() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let lib = Library::init(&root).unwrap();
+    let id = lib.info().unwrap().library_id;
+    for i in 1..=10 {
+        fs::write(
+            root.join("backups")
+                .join(format!("daily-{id}-{i}-{i}.sqlite")),
+            b"unrelated invalid snapshot bytes",
+        )
+        .unwrap();
+    }
+    let list = cli(
+        &[
+            "backup".as_ref(),
+            "list".as_ref(),
+            root.as_os_str(),
+            "--json".as_ref(),
+        ],
+        0,
+    );
+    assert_eq!(list["automatic_daily"]["limit"], 10);
+    assert_eq!(list["automatic_daily"]["retained"], 10);
+    assert_eq!(list["automatic_daily"]["paused"], true);
+    assert_eq!(list["backups"].as_array().unwrap().len(), 0);
+    assert_eq!(fs::read_dir(root.join("backups")).unwrap().count(), 10);
 }

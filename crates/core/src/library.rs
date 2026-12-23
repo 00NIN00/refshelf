@@ -177,13 +177,19 @@ impl Library {
                 ));
             }
         }
-        let manifest: Manifest = serde_json::from_reader(BufReader::new(File::open(path)?))
-            .map_err(|error| {
-                Error::new(
-                    ErrorCode::InvalidCatalog,
-                    format!("Invalid library manifest: {error}"),
-                )
-            })?;
+        Self::from_manifest_reader(root, BufReader::new(File::open(path)?))
+    }
+
+    pub(crate) fn from_manifest_reader(
+        root: PathBuf,
+        reader: impl std::io::Read,
+    ) -> Result<Self, Error> {
+        let manifest: Manifest = serde_json::from_reader(reader).map_err(|error| {
+            Error::new(
+                ErrorCode::InvalidCatalog,
+                format!("Invalid library manifest: {error}"),
+            )
+        })?;
         if manifest.format_version != FORMAT_VERSION {
             return Err(Error::new(
                 ErrorCode::IncompatibleFormat,

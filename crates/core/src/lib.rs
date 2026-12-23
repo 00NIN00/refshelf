@@ -25,12 +25,17 @@ mod identity;
 mod import;
 mod item;
 mod library;
+#[cfg(target_os = "linux")]
+#[path = "move-linux.rs"]
+mod linux_move;
 #[cfg(any(windows, target_os = "linux"))]
 mod media;
 mod notifications;
 #[cfg(any(windows, target_os = "linux"))]
 mod operations;
 mod query;
+#[cfg(target_os = "linux")]
+mod snapshot_linux;
 mod snapshot_restore;
 mod sources;
 mod sync;
@@ -40,6 +45,8 @@ mod trash;
 pub const CATALOG_SCHEMA_VERSION: i64 = db::SCHEMA_VERSION;
 
 pub use availability::CleanupResult;
+#[cfg(target_os = "linux")]
+pub use backup::BackupDailyRetention;
 pub use backup::{BackupInfo, BackupKind};
 pub use catalog::{
     AssignmentPatch, ItemMetadataEdit, ItemMetadataSummary, ItemNoteSummary, NamedEntity,

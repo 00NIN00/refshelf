@@ -74,6 +74,8 @@ pub(crate) enum Intent {
     Trash(TrashIntent),
     #[cfg(target_os = "linux")]
     LinuxTrash(crate::trash::linux::LinuxTrashIntent),
+    #[cfg(target_os = "linux")]
+    LinuxMove(crate::linux_move::MoveIntent),
 }
 
 #[cfg(windows)]
@@ -253,6 +255,30 @@ pub(crate) fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn advance_linux_move(
+    library: &Library,
+    expected: &crate::linux_move::MoveIntent,
+    updated: &crate::linux_move::MoveIntent,
+) -> Result<(), Error> {
+    let mut connection = db::write(&library.root, &library.id)?;
+    let transaction = write_transaction(&mut connection, &library.id)?;
+    let Some(Intent::LinuxMove(saved)) = read_intent(&transaction)? else {
+        return Err(pending("Linux move journal missing"));
+    };
+    if saved != *expected {
+        return Err(pending("Linux move journal changed"));
+    }
+    let json = serde_json::to_string(&Intent::LinuxMove(updated.clone()))
+        .map_err(|error| pending(error.to_string()))?;
+    transaction.execute(
+        "UPDATE pending_file_operation SET intent=?1 WHERE singleton=1",
+        [json],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
 #[cfg(windows)]
 pub(crate) fn observe_trash(
     library: &Library,
@@ -412,7 +438,9 @@ fn paths(library: &Library, intent: &Intent) -> Result<(PathBuf, PathBuf), Error
         }
         Intent::Trash(_) => Err(pending("Trash does not have a publish destination")),
         #[cfg(target_os = "linux")]
-        Intent::LinuxTrash(_) => Err(pending("Linux trash does not use import publication")),
+        Intent::LinuxTrash(_) | Intent::LinuxMove(_) => Err(pending(
+            "Linux physical move does not use import publication",
+        )),
     }
 }
 
@@ -472,6 +500,26 @@ pub(crate) fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(),
                 return Err(pending("Card changed while recycle was pending"));
             }
         }
+        #[cfg(target_os = "linux")]
+        Some(Intent::LinuxMove(change)) => {
+            if change.phase != crate::linux_move::Phase::Published {
+                return Err(pending("Linux move lacks durable published phase"));
+            }
+            use crate::linux_move::Destination;
+            let updated = match &change.destination {
+                Destination::Rename { target, name } => transaction.execute(
+                    "UPDATE cards SET own_path=?2,name=?3,modified_at=CURRENT_TIMESTAMP WHERE id=?1 AND own_path=?4 AND fingerprint=?5 AND state='available'",
+                    params![change.id,target,name,change.original,change.fingerprint],
+                )?,
+                Destination::Trash { .. } => transaction.execute(
+                    "UPDATE cards SET last_own_path=own_path,last_own_fingerprint=?3,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3 AND state='available'",
+                    params![change.id,change.original,change.fingerprint],
+                )?,
+            };
+            if updated != 1 {
+                return Err(pending("Card changed during Linux move"));
+            }
+        }
         None => {}
     }
     if intent.is_some() {
@@ -517,6 +565,14 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return crate::trash::linux::reconcile(library, change);
     }
     #[cfg(target_os = "linux")]
+    if let Intent::LinuxMove(change) = &intent {
+        return crate::linux_move::reconcile(library, change).map_err(|error| {
+            pending(format!(
+                "Linux move recovery pending; preserve the journal and files: {error}"
+            ))
+        });
+    }
+    #[cfg(target_os = "linux")]
     if !matches!(intent, Intent::Import(_)) {
         return Err(pending(
             "Finish the pending rename or recycle operation on its original platform",
@@ -542,7 +598,9 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         Intent::Rename(change) => (&change.fingerprint, change.size),
         Intent::Trash(_) => unreachable!("trash was reconciled above"),
         #[cfg(target_os = "linux")]
-        Intent::LinuxTrash(_) => unreachable!("Linux trash was reconciled above"),
+        Intent::LinuxTrash(_) | Intent::LinuxMove(_) => {
+            unreachable!("Linux move was reconciled above")
+        }
     };
     match (exact_exists(&old)?, exact_exists(&new)?) {
         (true, false) => {

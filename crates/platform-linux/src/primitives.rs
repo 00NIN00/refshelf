@@ -94,6 +94,19 @@ pub fn create_directory_at(parent: &File, name: &OsStr) -> io::Result<File> {
     open_directory_at(parent, name)
 }
 
+/// Check a leaf using its held parent, including symlinks and special files.
+pub fn entry_exists_at(parent: &File, name: &OsStr) -> io::Result<bool> {
+    match at(
+        parent,
+        name,
+        libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+    ) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn open_regular_at(parent: &File, name: &OsStr) -> io::Result<File> {
     // O_NONBLOCK prevents opening a replaced FIFO from stalling the caller.
     let file = at(
