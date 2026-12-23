@@ -450,23 +450,13 @@ fn publish_target(
     }
     held.sync_move()?;
     hook(Point::AfterPublish)?;
-    let _target = match held.verify_target(p) {
-        Ok(file) => file,
-        Err(_) => {
-            // Never discard an unexpected published object. Try to take it
-            // back into the private quarantine without replacing anything.
-            if !held.stage_exists()? && held.target_exists()? {
-                let _ = platform::publish_noreplace_at(
-                    &held.target_parent,
-                    leaf(&held.target)?,
-                    &held.stage,
-                    OsStr::new(STAGED_FILE),
-                );
-                held.sync_move()?;
-            }
-            return Err(held.preserve("Destination differs from approved bytes"));
-        }
-    };
+    // The destination is publicly accessible now. A file manager or another
+    // process may have moved the approved file and substituted an unrelated
+    // entry. Never move that pathname again: preserve the observed locations
+    // and journal instead of trying to quarantine someone else's replacement.
+    let _target = held.verify_target(p).map_err(|_| {
+        held.preserve("Published destination differs; no further filesystem move attempted")
+    })?;
     held.check()?;
     if held.original_exists()? || held.stage_exists()? {
         return Err(held.preserve("Another entry appeared at original or quarantine"));
@@ -1217,5 +1207,52 @@ mod tests {
             0
         );
         f.check_original_source();
+    }
+    #[test]
+    fn post_publication_replacement_is_never_moved_or_removed() {
+        for (request, directory) in [
+            (Request::Rename("new"), false),
+            (Request::Rename("new"), true),
+            (Request::Trash, false),
+            (Request::Trash, true),
+        ] {
+            let f = Fixture::new();
+            f.with_trash(|| {
+                let lock = operations::lock(&f.lib).unwrap();
+                let (mut p, h) = f.plan(request);
+                let approved = f.area.path().join("approved-target-moved-aside.gif");
+                let replacement = b"unrelated replacement";
+                let err = run(&f.lib, &mut p, &h, None, |point| {
+                    if point == Point::AfterPublish {
+                        fs::rename(&h.target, &approved)?;
+                        if directory {
+                            fs::create_dir(&h.target)?;
+                            fs::write(h.target.join("keep"), replacement)?;
+                        } else {
+                            fs::write(&h.target, replacement)?;
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+                assert_eq!(err.code(), ErrorCode::FileOperationPending);
+                let unchanged = || {
+                    assert_eq!(fs::read(&approved).unwrap(), f.bytes);
+                    if directory {
+                        assert!(h.target.is_dir());
+                        assert_eq!(fs::read(h.target.join("keep")).unwrap(), replacement);
+                    } else {
+                        assert_eq!(fs::read(&h.target).unwrap(), replacement);
+                    }
+                    assert!(!h.stage_path.join(STAGED_FILE).exists());
+                    assert_eq!(f.pending_count(), 1);
+                    f.check_original_source();
+                };
+                unchanged();
+                drop(lock);
+                assert!(Library::open(&f.lib.root).is_err());
+                unchanged();
+            });
+        }
     }
 }
