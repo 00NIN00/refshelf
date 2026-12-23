@@ -91,11 +91,11 @@ pub(super) fn copy(root: &Path, ids: &[String], mode: CopyMode) -> Result<Clipbo
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn run_native(op: &str, input: &Value) -> Result<Value, String> {
     refshelf_core::exchange_native::run(op, input)
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn run_native(_op: &str, _input: &Value) -> Result<Value, String> {
     Err("Native media exchange requires Windows".into())
 }

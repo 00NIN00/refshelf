@@ -114,10 +114,10 @@ class Exchange {
    for(const row of result.picks){
     const p=row?.path,kind=row?.kind;
     if(typeof p!=='string'||!path.isAbsolute(p)||!safeName(path.basename(p))||!['file','virtual','pixels'].includes(kind)) {errors.push(failed('unsupported_paste','Unsupported clipboard item'));continue;}
-    const resolved=path.resolve(p),key=resolved.toLowerCase();
+    const resolved=path.resolve(p),key=process.platform==='win32'?resolved.toLowerCase():resolved;
     if(seen.has(key))continue;seen.add(key);
     const st=await fs.lstat(resolved).catch(()=>null);
-    if(!st?.isFile()||st.isSymbolicLink()||(kind!=='file'&&(path.dirname(resolved).toLowerCase()!==dir.toLowerCase()||st.size>MAX_FILE||this.bytes+heldBytes+st.size>MAX_STAGE))){
+    if(!st?.isFile()||st.isSymbolicLink()||(kind!=='file'&&((process.platform==='win32'?path.dirname(resolved).toLowerCase()!==dir.toLowerCase():path.dirname(resolved)!==dir)||st.size>MAX_FILE||this.bytes+heldBytes+st.size>MAX_STAGE))){
      errors.push(failed('unsupported_paste','Clipboard item is unavailable or too large',p));continue;
     }
     if(kind!=='file'){count++;heldBytes+=st.size;}
@@ -197,7 +197,7 @@ class Exchange {
   // On Windows startDrag enters the native OLE drag loop synchronously.
   // Retain original-file leases until it unwinds, without interpreting a drop result.
   try{startDrag({files:p.paths,icon:p.icon});return {started:true,failed:[]};}
-  catch{return {started:false,failed:[failed('drag_failed','Windows file drag could not start')]};}
+  catch{return {started:false,failed:[failed('drag_failed','Native file drag could not start')]};}
   finally{this.dragging=false;await this.release(p);}
  }
 }

@@ -7,6 +7,9 @@ mod error;
 #[cfg(windows)]
 pub mod exchange_native;
 #[cfg(target_os = "linux")]
+#[path = "exchange-linux.rs"]
+pub mod exchange_native;
+#[cfg(target_os = "linux")]
 #[path = "thumbnail-linux.rs"]
 mod thumbnail_linux;
 #[cfg(windows)]

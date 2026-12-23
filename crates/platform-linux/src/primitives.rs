@@ -144,3 +144,23 @@ pub fn stream<E: From<io::Error>>(
     }
     Ok((format!("{:x}", sha.finalize()), size))
 }
+
+/// Atomically create a new regular file in a descriptor-opened directory.
+pub fn create_new(path: &Path) -> io::Result<File> {
+    let absolute = std::path::absolute(path)?;
+    let parent = directories(absolute.parent().ok_or_else(invalid)?)?;
+    let name = c_name(absolute.file_name().ok_or_else(invalid)?)?;
+    let fd = unsafe {
+        libc::openat(
+            parent.last().unwrap().as_raw_fd(),
+            name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+}
