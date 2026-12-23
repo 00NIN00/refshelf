@@ -29,6 +29,26 @@ const stress = option === '--stress';
 const checks = [];
 const assets = path.join(__dirname, '../work/assets');
 const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+function localPath(file) {
+  assert.equal(typeof file,'string','Expected a returned file path');
+  // The trusted Windows CLI may return an extended drive pathname. Do not
+  // accept UNC, device paths or relative paths as synthetic fixture originals.
+  const plain=file.startsWith('\\\\?\\')?file.slice(4):file;
+  assert.match(plain,/^[A-Za-z]:[\\/]/u,'Expected local absolute drive path');
+  return path.resolve(plain);
+}
+function inside(root,file) {
+  const rel=path.relative(root,file);
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+function scopedFile(file,roots) {
+  const lexical=localPath(file);
+  assert.ok(roots.some(root=>inside(root,lexical)),'Refuse path outside synthetic fixture');
+  const resolved=localPath(fs.realpathSync.native(lexical));
+  assert.ok(roots.some(root=>inside(localPath(fs.realpathSync.native(root)),resolved)),'Refuse redirected path outside synthetic fixture');
+  assert.ok(fs.statSync(resolved).isFile());
+  return resolved;
+}
 
 function write(file, bytes) {
   fs.mkdirSync(path.dirname(file), {recursive: true});
@@ -134,9 +154,9 @@ function importPaths(session, files) {
 }
 function copyCheck(report) {
   for (const item of [...report.added,...report.promoted,...report.duplicate]) {
-    const dest=path.resolve(library,item.own_path), relative=path.relative(path.join(library,'media'),dest);
-    assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative));
-    assert.equal(digest(dest),digest(item.source),'Imported copy differs from original');
+    const dest=scopedFile(path.resolve(library,item.own_path),[path.join(library,'media')]);
+    const source=scopedFile(item.source,[originals]);
+    assert.equal(digest(dest),digest(source),'Imported copy differs from original');
   }
 }
 function thumb(file) {
@@ -151,10 +171,9 @@ async function previewCards(session,cards) {
   for(const card of cards) {
     const preview=await session.call('item.preview',{id:card.id});
     // Preview only a path returned by this disposable catalog, not any user path.
-    const rel=path.relative(area,fs.realpathSync.native(preview.path));
-    assert.ok(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
-    if(preview.media_type==='video') {assert.ok(fs.readFileSync(preview.path).length>0);videos++;}
-    else {thumb(preview.path);thumbnails++;}
+    const file=scopedFile(preview.path,[importDir, connectedDir, path.join(library,'media')]);
+    if(preview.media_type==='video') {assert.ok(fs.readFileSync(file).length>0);videos++;}
+    else {thumb(file);thumbnails++;}
   }
   return {thumbnails,videos};
 }
@@ -183,7 +202,7 @@ async function run() {
     session=new Session(library);
     assert.equal((await session.call('protocol.info')).version,1);
     const imported=await importPaths(session,[...importFiles,duplicate,wrongExtension,badImport]);
-    assert.equal(imported.added.length,copyCount);assert.ok(imported.duplicate.length>=1);assert.ok(imported.failed.some(f=>f.source===badImport || fs.realpathSync(f.source)===fs.realpathSync(badImport)));
+    assert.equal(imported.added.length,copyCount);assert.ok(imported.duplicate.length>=1);assert.ok(imported.failed.some(f=>scopedFile(f.source,[importDir])===scopedFile(badImport,[importDir])));
     copyCheck(imported);unchanged('import and malformed input',initial);
     const repeated=await importPaths(session,importFiles);
     assert.equal(repeated.added.length,0);assert.equal(repeated.duplicate.length,copyCount);assert.equal(repeated.failed.length,0);
@@ -210,7 +229,7 @@ async function run() {
       } catch(e) {reader.abort();throw e;}
     } else previewStats=await previewCards(session,cards);
     assert.equal(previewStats.thumbnails,copyCount+linkCount+1);assert.equal(previewStats.videos,1);
-    const lease=await session.call('exchange.resolve',{ids:[id]});assert.equal(lease.files.length,1);assert.equal(lease.failed.length,0);assert.ok((await session.call('exchange.release',{lease:lease.lease})).released);
+    const lease=await session.call('exchange.resolve',{ids:[id]});assert.equal(lease.files.length,1);assert.equal(lease.failed.length,0);assert.ok(scopedFile(lease.files[0].path,[connectedDir]));assert.ok((await session.call('exchange.release',{lease:lease.lease})).released);
     unchanged('preview/thumbnail and verified export lease',initial);
     const rescan=await session.call('source.scan',{id:source.id,progress:true});assert.equal(rescan.added,0);unchanged('rescan',initial);
     await session.call('source.remove',{id:source.id});unchanged('disconnect',initial);
