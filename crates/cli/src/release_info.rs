@@ -68,7 +68,7 @@ pub(super) fn capabilities(machine: bool) -> ExitCode {
             "recycle_scope":if cfg!(windows){"native"}else{"disabled"},
             "native_clipboard":cfg!(windows)||cfg!(target_os="linux"),
             "linux_clipboard_tools":{ "wl_clipboard_present":cfg!(target_os="linux")&&Path::new("/usr/bin/wl-copy").is_file()&&Path::new("/usr/bin/wl-paste").is_file(), "xclip_present":cfg!(target_os="linux")&&Path::new("/usr/bin/xclip").is_file() },
-            "snapshot_restore":cfg!(any(windows,target_os="linux")),
+            "snapshot_restore":cfg!(windows),
         },
         "codecs":{
             "probe":"file_presence_only",
