@@ -72,7 +72,7 @@ impl Reporter<'_> {
     fn phase(&mut self, phase: ImportPhase) {
         self.send(phase, None);
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn bytes(&mut self, phase: ImportPhase, total: u64) -> impl FnMut(u64) + '_ {
         use std::time::{Duration, Instant};
         let enabled = self.emit.is_some();
@@ -214,7 +214,7 @@ impl Library {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 enum Outcome {
     Added,
     Promoted,
@@ -224,7 +224,7 @@ enum Outcome {
 
 type ImportedItem = (Outcome, String, String);
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn import_one(
     _: &Library,
     _: &ImportRequest<'_>,
@@ -238,9 +238,9 @@ fn import_one(
     ))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "import-windows.rs"]
 mod windows;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use windows::import_one;

@@ -29,7 +29,8 @@ if(process.platform==='win32'){
 const entry=APP_ORIGIN+'/index.html';
 const dist=path.resolve(__dirname,'../../dist');
 const preload=path.resolve(__dirname,'../preload/index.cjs');
-const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
+const cliName=process.platform==='win32'?'refshelf.exe':'refshelf';
+const exe=app.isPackaged?path.join(process.resourcesPath,cliName):path.resolve(__dirname,'../../../..','target','debug',cliName);
 const CSP=`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data: blob:; media-src rs-media:; font-src 'self'; connect-src 'self' ${THUMB_CONNECT}; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'`;
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 const HANDSHAKE_TIMEOUT=12000, HEALTH_TIMEOUT=12000;
@@ -278,7 +279,7 @@ async function openOriginalItem(input){
  try{
   let pickedExe;
   if(input.action==='custom'){
-   const picked=await dialog.showOpenDialog(owner,{title:'Выберите приложение (EXE)',properties:['openFile'],filters:[{name:'Приложения Windows',extensions:['exe']}]});
+   const picked=await dialog.showOpenDialog(owner,process.platform==='win32'?{title:'Выберите приложение (EXE)',properties:['openFile'],filters:[{name:'Приложения Windows',extensions:['exe']}]}:{title:'Выберите исполняемый файл приложения',properties:['openFile']});
    if(picked.canceled)return {cancelled:true};
    if(picked.filePaths.length!==1)throw new CoreError('invalid_params','Выберите одно приложение.');
    pickedExe=picked.filePaths[0];

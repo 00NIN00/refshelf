@@ -189,7 +189,7 @@ impl FirstPass {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn is_buffered(&self) -> bool {
         matches!(self, Self::Buffered { .. })
     }
@@ -251,6 +251,8 @@ pub(super) fn import_one(
             "The library was opened read-only",
         ));
     }
+    #[cfg(target_os = "linux")]
+    let _source_guard = identity::open(&input.path)?;
     let source = fs::canonicalize(&input.path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             Error::new(
@@ -269,7 +271,7 @@ pub(super) fn import_one(
         .ok_or_else(|| {
             Error::new(
                 ErrorCode::InvalidName,
-                "Source does not have a valid Windows file name",
+                "Source does not have a portable file name",
             )
         })?;
     let mut file = identity::open(&source)?;
@@ -421,7 +423,7 @@ pub(super) fn import_one(
     Ok((status, id, target))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::{

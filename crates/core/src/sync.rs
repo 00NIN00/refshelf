@@ -1,5 +1,5 @@
 use crate::Library;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use crate::{Error, ErrorCode};
 use serde::Serialize;
 use std::{
@@ -56,7 +56,7 @@ pub struct UpdateReport {
 }
 
 impl Library {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub fn update(&self, _: UpdateRequest<'_>) -> Result<UpdateReport, Error> {
         Err(Error::new(
             ErrorCode::UnsupportedPlatform,
@@ -65,6 +65,6 @@ impl Library {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "sync-windows.rs"]
 pub(crate) mod windows;

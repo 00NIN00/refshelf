@@ -7,7 +7,6 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io,
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -92,7 +91,14 @@ fn walk(
                 continue;
             }
         };
-        if metadata.file_attributes() & 0x400 != 0 {
+        #[cfg(windows)]
+        let alias = {
+            use std::os::windows::fs::MetadataExt;
+            metadata.file_attributes() & 0x400 != 0
+        };
+        #[cfg(target_os = "linux")]
+        let alias = identity::is_alias(&metadata);
+        if alias {
             failure(
                 report,
                 source,
@@ -1184,12 +1190,16 @@ mod junction_tests {
             outside.join("private.gif"),
         )
         .unwrap();
+        #[cfg(target_os = "linux")]
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        #[cfg(windows)]
         let status = std::process::Command::new("cmd.exe")
             .args(["/D", "/C", "mklink", "/J"])
             .arg(root.join("link"))
             .arg(&outside)
             .output()
             .unwrap();
+        #[cfg(windows)]
         assert!(
             status.status.success(),
             "{}",
@@ -1204,7 +1214,10 @@ mod junction_tests {
                 .items
                 .is_empty()
         );
+        #[cfg(windows)]
         fs::remove_dir(root.join("link")).unwrap();
+        #[cfg(target_os = "linux")]
+        fs::remove_file(root.join("link")).unwrap();
         assert!(outside.join("private.gif").exists());
     }
 }

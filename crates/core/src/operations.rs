@@ -1,21 +1,29 @@
 use std::{
-    fs::{self, File, OpenOptions, TryLockError},
+    fs::{self, File, TryLockError},
     io,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Component, Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::{
+    fs::OpenOptions,
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::Prefix,
+};
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
-use crate::{Error, ErrorCode, ItemInfo, Library, db, identity, item, library::recovery};
+use crate::{Error, ErrorCode, Library, db, identity, library::recovery};
+#[cfg(windows)]
+use crate::{ItemInfo, item};
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[path = "file-operation-tests.rs"]
 mod tests;
 
@@ -66,6 +74,7 @@ pub(crate) enum Intent {
     Trash(TrashIntent),
 }
 
+#[cfg(windows)]
 pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
     if path.has_root()
         && matches!(path.components().next(), Some(Component::Prefix(prefix))
@@ -76,6 +85,22 @@ pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
         Err(Error::new(
             ErrorCode::InvalidDestination,
             "A local Windows drive path is required",
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
+    if path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorCode::InvalidDestination,
+            "An absolute Linux path is required",
         ))
     }
 }
@@ -134,6 +159,7 @@ pub(crate) fn lock(library: &Library) -> Result<File, Error> {
             "The library was opened read-only",
         ));
     }
+    #[cfg(windows)]
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -142,8 +168,14 @@ pub(crate) fn lock(library: &Library) -> Result<File, Error> {
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(staged(library)?.join("p03.lock"))?;
+    #[cfg(target_os = "linux")]
+    let file = refshelf_platform_linux::open_lock(&staged(library)?.join("p03.lock"))?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    #[cfg(windows)]
+    let alias = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    #[cfg(target_os = "linux")]
+    let alias = identity::is_alias(&metadata);
+    if !metadata.is_file() || alias {
         return Err(pending("Invalid file-operation lock"));
     }
     let started = Instant::now();
@@ -219,6 +251,7 @@ pub(crate) fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(windows)]
 pub(crate) fn observe_trash(
     library: &Library,
     expected: &TrashIntent,
@@ -246,6 +279,7 @@ pub(crate) fn observe_trash(
     transaction.commit()?;
     Ok(())
 }
+#[cfg(windows)]
 pub(crate) fn confirm_trash(
     library: &Library,
     expected: &TrashIntent,
@@ -467,6 +501,12 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return Ok(());
     };
     drop(connection);
+    #[cfg(target_os = "linux")]
+    if !matches!(intent, Intent::Import(_)) {
+        return Err(pending(
+            "Finish the pending rename or recycle operation on its original platform",
+        ));
+    }
     if let Intent::Trash(change) = &intent {
         if change.receipt.as_deref().is_none_or(str::is_empty) {
             let original = if change.owned {
@@ -493,6 +533,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
                 .map_err(|error| pending(format!("Cannot verify unpublished file: {error}")))?;
             finalize(library, None)?;
             drop(original);
+            #[cfg(windows)]
             if matches!(intent, Intent::Import(_)) {
                 fs::remove_file(old)?;
             }
@@ -524,11 +565,13 @@ pub(crate) fn run(
         finalize(library, None).map_err(|cleanup| {
             pending(format!("Move failed ({error}). Journal remains: {cleanup}"))
         })?;
+        #[cfg(windows)]
         if matches!(intent, Intent::Import(_)) {
             fs::remove_file(old)?;
         }
         return Err(error);
     }
+    #[cfg(windows)]
     let verified = identity::open(&new).and_then(|file| {
         if identity::stamp(&file)? == *expected {
             Ok(file)
@@ -536,6 +579,30 @@ pub(crate) fn run(
             Err(pending("The file changed during publication"))
         }
     });
+    #[cfg(target_os = "linux")]
+    let verified = match intent {
+        Intent::Import(change) => identity::verify(&new, &change.fingerprint, change.size)
+            .and_then(|file| {
+                if identity::stamp(&file)?.id == expected.id {
+                    Ok(file)
+                } else {
+                    Err(pending("The file identity changed during publication"))
+                }
+            }),
+        _ => Err(pending("Linux publication requires an import intent")),
+    };
+    #[cfg(target_os = "linux")]
+    for path in [&old, &new] {
+        let guards = identity::directories(
+            path.parent()
+                .ok_or_else(|| pending("Missing publication parent"))?,
+        )?;
+        guards
+            .last()
+            .unwrap()
+            .sync_all()
+            .map_err(|e| pending(format!("Publication needs recovery: {e}")))?;
+    }
     let _published =
         verified.map_err(|error| pending(format!("Cannot confirm published file: {error}")))?;
     finalize(library, Some(intent)).map_err(|error| {
@@ -545,6 +612,7 @@ pub(crate) fn run(
     })
 }
 
+#[cfg(windows)]
 impl Library {
     pub fn rename(&self, id: &str, new_name: &str) -> Result<ItemInfo, Error> {
         if !recovery::valid_destination_name(new_name) {

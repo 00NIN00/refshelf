@@ -10,10 +10,10 @@ pub struct ExportFile {
     pub path: PathBuf,
     pub name: String,
     pub media_type: String,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[serde(skip)]
     _file: std::fs::File,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[serde(skip)]
     _directories: Vec<std::fs::File>,
 }
@@ -62,7 +62,7 @@ impl Library {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn resolve(
     _library: &Library,
     _id: &str,
@@ -74,7 +74,7 @@ fn resolve(
     ))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn resolve(library: &Library, id: &str, cancel: Option<&AtomicBool>) -> Result<ExportFile, Error> {
     use crate::{identity, item, operations};
     use rusqlite::{OptionalExtension, params};

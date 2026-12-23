@@ -13,6 +13,9 @@ use crate::{Error, ErrorCode, db};
 #[cfg(windows)]
 #[path = "recovery.rs"]
 pub(crate) mod recovery;
+#[cfg(target_os = "linux")]
+#[path = "recovery-linux.rs"]
+pub(crate) mod recovery;
 
 pub const API_VERSION: u32 = 1;
 pub const FORMAT_VERSION: u32 = 1;
@@ -125,10 +128,10 @@ impl Library {
             .as_secs()
             / 86_400;
         library.writable = true;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::operations::recover_on_open(&library)?;
         db::prepare(&library.root, &library.id, db::MIGRATIONS, day)?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::operations::recover_on_open(&library)?;
         Ok(library)
     }

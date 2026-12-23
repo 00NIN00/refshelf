@@ -43,7 +43,11 @@ pub(super) fn capabilities(machine: bool) -> ExitCode {
         Ok(program) => program,
         Err(error) => return super::core_failure(machine, error.into()),
     };
-    let ffmpeg = sibling(&program, "ffmpeg.exe");
+    let ffmpeg = if cfg!(target_os = "linux") {
+        Path::new("/usr/bin/ffmpeg").is_file()
+    } else {
+        sibling(&program, "ffmpeg.exe")
+    };
     let heif = sibling(&program, "heif.dll");
     let de265 = sibling(&program, "libde265.dll");
     // All format arrays describe implemented paths, not successful decoding.
@@ -53,9 +57,20 @@ pub(super) fn capabilities(machine: bool) -> ExitCode {
         "os":std::env::consts::OS,
         "arch":std::env::consts::ARCH,
         "windows_media_io":cfg!(windows),
+        "linux_media_io":cfg!(target_os = "linux"),
+        "platform_features":{
+            "media_import":cfg!(any(windows,target_os="linux")),
+            "source_index":cfg!(any(windows,target_os="linux")),
+            "image_thumbnails":cfg!(any(windows,target_os="linux")),
+            "file_rename":cfg!(windows),
+            "recycle":cfg!(windows),
+            "native_clipboard":cfg!(windows),
+            "snapshot_restore":cfg!(windows),
+        },
         "codecs":{
             "probe":"file_presence_only",
             "windows_wic_validation_formats":["jpeg","png","webp","gif"],
+            "linux_image_validation_formats":if cfg!(target_os="linux") { &["jpeg","png","webp","gif"][..] } else { &[][..] },
             "desktop_preview_routes":["jpeg","png","webp","gif","mp4","webm"],
             "quick_video_header_formats":["mp4","webm"],
             "ffmpeg":{
