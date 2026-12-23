@@ -55,7 +55,7 @@ cleanup() {
   wait "$weston_pid" 2>/dev/null || true
   if (( status != 0 )); then
     echo "Wayland $mode exploratory test did not pass; native desktop acceptance remains blocked." >&2
-    for log in weston.log weston.stderr wayland-info.log electron-wayland.log; do
+    for log in weston.log weston.stderr weston-info.log electron-wayland.log; do
       if [[ -f "$run/$log" ]]; then echo "--- $log ---"; tail -n 100 -- "$run/$log"; fi
     done
   fi
@@ -70,10 +70,10 @@ done
 [[ -S "$XDG_RUNTIME_DIR/refshelf-ci-wayland" ]] || { echo 'Private Wayland socket never became ready' >&2; exit 1; }
 export WAYLAND_DISPLAY=refshelf-ci-wayland
 # Only the explicit private socket is visible to the clients.
-env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=3s 10s wayland-info >"$run/wayland-info.log"
-grep -q "interface: 'wl_compositor'" "$run/wayland-info.log"
+env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=3s 10s weston-info >"$run/weston-info.log"
+grep -q "interface: 'wl_compositor'" "$run/weston-info.log"
 if [[ "$mode" != headless ]]; then
-  grep -q "interface: 'wl_seat'" "$run/wayland-info.log" || { echo 'Nested compositor has no seat' >&2; exit 1; }
+  grep -q "interface: 'wl_seat'" "$run/weston-info.log" || { echo 'Nested compositor has no seat' >&2; exit 1; }
   # Focus the sole nested compositor output inside the private Xvfb host.
   xdotool mousemove 700 450 click 1
 fi

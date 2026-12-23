@@ -43,7 +43,7 @@ jobs:
         id: deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool weston wayland-utils wl-clipboard dbus-x11 libgtk-3-0 libnss3 libasound2 libgbm1 python3-gi gir1.2-gtk-3.0
+          sudo apt-get install -y xvfb xauth xdotool weston wl-clipboard dbus-x11 libgtk-3-0 libnss3 libasound2 libgbm1 python3-gi gir1.2-gtk-3.0
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Package exact Linux preview
         id: package
