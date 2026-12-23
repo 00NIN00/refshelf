@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type MouseEvent} from 'react';
 import {IconButton} from './Gallery';
+import {formatProgressEta,makeProgressEta} from './progressEta';
 import {connectionProblem,describeProblem,type ConnectedSource,type ConnectionProblem,type SourceProgress,type SourceScanIssue,type SourceScanReport} from './model';
 
 type SourceBridge=Pick<NonNullable<Window['refshelf']>,'listSources'|'connectSource'|'scanSources'|'disconnectSource'|'onSourceProgress'>;
@@ -23,7 +24,8 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
  const dialog=useRef<HTMLDialogElement>(null),pressedBackdrop=useRef(false),running=useRef(false),mounted=useRef(false);
  const [sources,setSources]=useState<ConnectedSource[]|null>(null);
  const [operation,setOperation]=useState<Operation|null>('load');
- const [progress,setProgress]=useState<SourceProgress|null>(null);
+ const [scanState,setScanState]=useState<{progress:SourceProgress;eta:string}|null>(null);
+ const progress=scanState?.progress??null;
  const [report,setReport]=useState<SourceScanReport|null>(null);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
  const locked=operation!==null;
@@ -60,17 +62,24 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
  },[bridge]);
 
  async function scan(id?:string){
-  setOperation('scan');setProgress({phase:'discovering',attempted:0});
+  const estimator=makeProgressEta();let current=true;
+  setOperation('scan');setScanState({progress:{phase:'discovering',attempted:0},eta:'Оцениваем время…'});
   const stop=bridge.onSourceProgress(event=>{
-   if(mounted.current)setProgress(previous=>({
-    ...event,attempted:Math.max(previous?.attempted??0,event.attempted),
+   if(!mounted.current||!current)return;
+   const done=event.phase==='indexing'?event.source_attempted:undefined;
+   const total=event.phase==='indexing'?event.source_total:undefined;
+   const seconds=estimator.sample('folder:'+(event.source_index??'current'),done,total,performance.now());
+   const finished=total===0||total!==undefined&&done!==undefined&&done>=total;
+   const eta=finished?'':seconds===null?'Оцениваем время…':'До конца проверки папки: '+formatProgressEta(seconds);
+   setScanState(previous=>({
+    progress:{...event,attempted:Math.max(previous?.progress.attempted??0,event.attempted)},eta,
    }));
   });
   try{
    const result=await bridge.scanSources(id?{id}:undefined);
    if(mounted.current)setReport(result);
   }catch(value){handleError(value)}
-  finally{stop();if(mounted.current)setProgress(null)}
+  finally{current=false;stop();if(mounted.current)setScanState(null)}
   if(mounted.current){onChanged();await refresh()}
  }
  function connect(){
@@ -119,7 +128,7 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
      </li>)}
     </ul></>:sources&&<p>Пока нет подключённых папок.</p>}
    <div className="rs-source-progress">
-    {operation&&<div role="status">
+    <div>{operation&&<div role="status">
      {operation==='scan'?<>
       {total===0?<span className="rs-source-progress-empty">В этой папке нет файлов для проверки.</span>:
         <progress aria-label="Проверка файлов в текущей папке" value={determinate?processed:undefined} max={determinate?total:undefined}/>}
@@ -128,7 +137,8 @@ export function ConnectedSourcesDialog({bridge,onClose,onError,onChanged}:{
       <span>{progress?.phase==='indexing'?'Проверяем файлы…':progress?'Ищем файлы…':'Обновляем список папок…'}</span>
       {!!progress?.attempted&&<span>Проверено кандидатов: {progress.attempted}</span>}
      </>:<span>{operation==='load'?'Загружаем папки…':operation==='connect'?'Ожидаем выбора папки…':'Отключаем папку…'}</span>}
-    </div>}
+    </div>}</div>
+    <span className="rs-progress-eta">{scanState?.eta??''}</span>
    </div>
    {report&&<section className="rs-source-report" aria-label="Результаты обновления папок">
     <p role="status">Просмотрено: {report.scanned} · Добавлено: {report.added} · Обновлено: {report.updated} · Ошибок: {report.failures.length} · Предупреждений: {report.warnings.length}</p>

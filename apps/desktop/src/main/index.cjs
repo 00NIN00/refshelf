@@ -39,7 +39,7 @@ const startupMessages=Object.freeze({
  startup:'Не удалось запустить окно RefShelf. Попробуйте заново распаковать весь ZIP в отдельную папку.',
  renderer:'Окно RefShelf неожиданно остановилось. Откройте приложение снова и проверьте результат незавершённых операций: они не повторятся автоматически.',
 });
-const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set();
+const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set(),reviewStreams=new Set();
 let fallbackDragIcon,runningImport,sourceJob;
 function dragFileIcon(){
  if(fallbackDragIcon)return fallbackDragIcon;
@@ -84,7 +84,7 @@ async function clearSession(){
  runningImport=null;sourceJob=null;
  thumbnails.reset();thumbnailWorkers.reset();files.clear();previews.clear();byItem.clear();
  for(const stream of streams)stream.destroy();
- streams.clear();
+ streams.clear();reviewStreams.clear();
  await exchange.clear();
 }
 async function closeLibrary(keepApproval=false){
@@ -155,15 +155,16 @@ async function preview(req){
    }});
   }
   const picked=files.get(token);
-  if(!id&&!picked)return new Response(null,{status:404});
+  if((!id&&!picked)||(picked&&runningImport))return new Response(null,{status:404});
   const source=picked?null:await client.request('item.preview',{id});
   const filePath=picked||source?.path;
   if(client!==core||!path.isAbsolute(filePath))return new Response(null,{status:404});
   file=picked?await files.openPreview(token):await fs.open(filePath,'r');
+  if(picked&&runningImport)return new Response(null,{status:404});
   const stat=await file.stat();if(!stat.isFile()||stat.size<1)throw Error();
   const buf=Buffer.alloc(16);const {bytesRead}=await file.read(buf,0,16,0);
   const mime=previewMime(filePath,buf.subarray(0,bytesRead),source?.format);
-  if(!mime||client!==core||(picked&&!files.has(token)))return new Response(null,{status:415});
+  if(!mime||client!==core||(picked&&(runningImport||!files.has(token))))return new Response(null,{status:415});
   const slice=range(req.headers.get('range'),stat.size);
   if(slice===false)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+stat.size}});
   const [start,end]=slice||[0,stat.size-1];
@@ -171,7 +172,8 @@ async function preview(req){
   if(slice)headers['Content-Range']='bytes '+start+'-'+end+'/'+stat.size;
   if(req.method==='HEAD')return new Response(null,{status:slice?206:200,headers});
   const stream=file.createReadStream({start,end,autoClose:true});file=null;
-  streams.add(stream);stream.once('close',()=>streams.delete(stream));
+  streams.add(stream);if(picked)reviewStreams.add(stream);
+  stream.once('close',()=>{streams.delete(stream);reviewStreams.delete(stream);});
   return new Response(Readable.toWeb(stream),{status:slice?206:200,headers});
  }catch{return new Response(null,{status:404});}finally{if(file)await file.close().catch(()=>{});}
 }
@@ -385,7 +387,11 @@ async function request(method,params,progressId){
  if(method==='item.import'&&runningImport)throw new CoreError('busy','Импорт уже выполняется.');
  const importing=method==='item.import'?files.begin(params):null;
  const job=importing?{client,owner:win,id:progressId}:null;
- if(job)runningImport=job;
+ if(job){
+  runningImport=job;
+  // Do not let a review stream compete with the copy from the same drive.
+  for(const stream of reviewStreams)stream.destroy();
+ }
  if(importing)params=progressId===undefined?importing.params:{...importing.params,progress:true};
  if(write)mutating++;
  try{

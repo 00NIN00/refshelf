@@ -55,7 +55,7 @@
 .rs-tag-filter-foot{border-top:1px solid #424242;padding:7px 1px 0}
 .rs-tag-filter-foot kbd{font-family:inherit;white-space:nowrap}
 .import-review{scrollbar-gutter:stable;overflow-x:hidden}
-.rs-import-progress{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:17px 8px 17px 17px;gap:6px;min-width:0;border:1px solid #454943;border-radius:7px;padding:9px 10px;margin-bottom:12px;background:#282c27;font-size:12px;line-height:16px}
+.rs-import-progress{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:17px 8px 17px 17px 17px;gap:6px;min-width:0;border:1px solid #454943;border-radius:7px;padding:9px 10px;margin-bottom:12px;background:#282c27;font-size:12px;line-height:16px}
 .rs-import-progress-status,.rs-import-progress-detail{display:grid;grid-template-columns:minmax(0,1fr) 11.25em;align-items:center;gap:8px;min-width:0}
 .rs-import-progress-status>*,.rs-import-progress-detail>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rs-import-progress-status strong{font-size:13px}
@@ -68,7 +68,7 @@
 .rs-import-progress-stage[data-visible=false]{visibility:hidden}
 .rs-import-progress-stage progress{height:5px}
 .rs-import-progress-stage progress::-webkit-progress-value{background:#7f9fbc}
-@media(max-width:420px){.rs-import-progress{grid-template-rows:32px 8px 17px 17px}.rs-import-progress-status{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,16px);gap:0}.rs-import-progress-status span{text-align:left}.rs-import-progress-detail{grid-template-columns:minmax(0,1fr) 8.5em}}
+@media(max-width:420px){.rs-import-progress{grid-template-rows:32px 8px 17px 17px 17px}.rs-import-progress-status{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,16px);gap:0}.rs-import-progress-status span{text-align:left}.rs-import-progress-detail{grid-template-columns:minmax(0,1fr) 8.5em}}
 .rs-bulk-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 18px 8px;min-width:0}
 .rs-bulk-heading .rs-selection{white-space:normal;margin:0}
 .rs-bulk-heading>.btn{min-height:26px;padding:3px 4px;line-height:1.2;white-space:normal;text-align:right}
@@ -94,7 +94,8 @@
 .rs-source-description span{font-size:12px;color:var(--muted)}
 .rs-source-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .rs-source-row .rs-source-actions{flex-shrink:0}
-.rs-source-progress{min-height:54px}
+.rs-source-progress{display:grid;grid-template-rows:minmax(54px,auto) 17px;min-width:0}
+.rs-progress-eta{display:block;min-width:0;height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:17px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .rs-source-progress [role=status]{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding-block:6px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .rs-source-progress progress{display:block;width:100%;height:12px;accent-color:var(--accent)}
 .rs-source-progress progress[value]{appearance:none;border:0;border-radius:6px;overflow:hidden}
@@ -111,4 +112,27 @@
  .rs-source-row{align-items:flex-start;flex-direction:column}
  .rs-source-dialog .dialog-header{padding:14px 12px 10px}
  .rs-source-dialog .dialog-body{padding:0 12px 12px}
+}
+
+/* Smart collection rules use the shared RefShelf dialog, buttons and chips. */
+.rs-smart-dialog{width:min(580px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;scrollbar-gutter:stable}
+.rs-smart-rule{display:grid;min-width:0;gap:12px}
+.rs-smart-rule p{margin:0}
+.rs-rule-field{min-width:0}
+.rs-rule-field input,.rs-rule-field select{min-width:0}
+.rs-rule-group{margin:0;min-width:0;padding:8px 0 0;border:0;border-top:1px solid var(--divider);display:grid;gap:8px}
+.rs-rule-group legend{padding:0 7px 0 0;font-weight:600}
+.rs-rule-tag-group .rs-tag-filter{padding:0}
+.rs-rule-tag-group .rs-tag-filter-head .pop-title{font-size:14px}
+.rs-rule-tag-group .rs-tag-filter-options{max-height:min(140px,22dvh);scrollbar-gutter:stable}
+.rs-rule-chips,.rs-rule-checks,.rs-rule-chip-entry{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap}
+.rs-rule-chips .chip{max-width:100%;overflow-wrap:anywhere}
+.rs-rule-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rs-rule-checks label{width:auto;display:inline-flex;align-items:center;gap:4px;min-height:23px}
+.rs-rule-count{min-height:18px;color:var(--accent);font-variant-numeric:tabular-nums}
+.rs-smart-dialog .dialog-actions{flex-wrap:wrap}
+@media(max-width:470px){
+ .rs-rule-filters{grid-template-columns:minmax(0,1fr)}
+ .rs-smart-dialog .dialog-header{padding:14px 14px 10px}
+ .rs-smart-dialog .dialog-body{padding:0 14px 14px}
 }

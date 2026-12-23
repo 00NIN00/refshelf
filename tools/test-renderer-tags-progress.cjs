@@ -14,7 +14,10 @@ const out=path.resolve(process.argv[2]||'apps/desktop/dist');
     await page.addInitScript(()=>{
      const cards=[{id:'one',name:'Fixture',media_type:'jpeg',state:'missing',byte_size:1,note:'',favorite:false,tags:[],collections:[]}];
      let observe,finish;
-     const test={queries:[],imports:[],emit:data=>observe?.(data),complete:result=>finish(result)};window.fixture=test;
+     const test={queries:[],imports:[],emit:data=>observe?.(data),emitAt(at,data){
+      Object.defineProperty(performance,'now',{configurable:true,value:()=>at});
+      try{observe?.(data)}finally{delete performance.now}
+     },complete:result=>finish(result)};window.fixture=test;
      window.refshelf={
       onConnectionLost(){return()=>{}},onCatalogChanged(){return()=>{}},onImportProgress(fn){observe=fn;return()=>{observe=null}},
       async pickLibrary(){return {id:'sample-library',catalog_revision:1}},
@@ -71,7 +74,16 @@ const out=path.resolve(process.argv[2]||'apps/desktop/dist');
    await page.waitForFunction(()=>window.fixture.imports.length===1);
    const p=dialog.getByRole('progressbar',{name:'Обработанные файлы'});
    await p.waitFor();assert.equal(await p.getAttribute('value'),'0');
-   await page.evaluate(()=>window.fixture.emit({phase:'copying',file_index:0,total_files:2,completed_files:0,bytes_done:512000,bytes_total:1024000}));
+   const eta=dialog.locator('.rs-progress-eta');
+   await eta.getByText('Оцениваем время…',{exact:true}).waitFor();
+   const etaBox=await eta.boundingBox();
+   await page.evaluate(()=>{
+    const sample={phase:'copying',file_index:0,total_files:2,completed_files:0,bytes_total:1024000};
+    [[0,0],[500,256000],[1000,512000]].forEach(([at,bytes_done])=>window.fixture.emitAt(at,{...sample,bytes_done}));
+   });
+   await eta.getByText('До конца этапа: ≈ 5 с',{exact:true}).waitFor();
+   const estimatedBox=await eta.boundingBox();
+   assert.equal(estimatedBox.height,etaBox.height,'estimate should not change reserved line height');
    await dialog.getByText(/Копируем файл/).waitFor();
    await dialog.getByText(/500\.0 КБ из 1000\.0 КБ/).waitFor();
    const stage=dialog.getByRole('progressbar',{name:'Текущий этап'});
@@ -81,15 +93,18 @@ const out=path.resolve(process.argv[2]||'apps/desktop/dist');
    await dialog.getByText(/1 из 2/).waitFor();assert.equal(await p.getAttribute('value'),'1');
    assert.equal(await dialog.getByText(/500\.0 КБ из 1000\.0 КБ/).count(),0);
    assert.equal(await stage.count(),0);
+   await eta.getByText('Оцениваем время…',{exact:true}).waitFor();
    await page.evaluate(()=>window.fixture.emit({phase:'finished',file_index:1,total_files:2,completed_files:2}));
    await dialog.getByText(/Завершаем импорт/).waitFor();assert.notEqual(await p.getAttribute('value'),'2');
+   assert.equal(await eta.textContent(),'','settling must not retain an ETA');
    await page.evaluate(()=>window.fixture.complete({added:[{id:'one'}],promoted:[],duplicate:[],failed:[{index:1,handle:'b',message:'fixture error'}]}));
-   await dialog.getByText(/fixture error/).waitFor();assert.equal(await p.count(),0);
+   await dialog.getByText(/fixture error/).waitFor();assert.equal(await p.count(),0);assert.equal(await eta.count(),0);
    await dialog.getByRole('button',{name:'Повторить неудачные',exact:true}).click();
    await page.waitForFunction(()=>window.fixture.imports.length===2);
    assert.deepEqual(await page.evaluate(()=>window.fixture.imports),[['a','b'],['b']]);
    await page.evaluate(()=>window.fixture.emit({phase:'hashing',file_index:0,total_files:1,completed_files:0}));
    await dialog.getByText(/Проверяем содержимое/).waitFor();
+   await eta.getByText('Оцениваем время…',{exact:true}).waitFor();
    await dialog.getByText('b.mp4',{exact:true}).last().waitFor();
    await page.evaluate(()=>window.fixture.complete({added:[{id:'new'}],promoted:[],duplicate:[],failed:[]}));
    await dialog.waitFor({state:'hidden'});await page.locator('.toast').getByText(/Импортировано.*2/).waitFor();

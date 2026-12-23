@@ -18,7 +18,11 @@
 
 The interface is in Russian. Choose **Создать библиотеку** (Create library) and a new empty folder separate from your originals. For an existing RefShelf folder choose **Открыть библиотеку** (Open library).
 
-Choose **＋ Импорт** (Import), select a few test files, optionally assign tags or a manual collection, then press **Добавить** (Add). Import copies originals; identical content is reported as a duplicate. Select a card, choose **Добавить тег** (Add tag) in the inspector, then find it with **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** for the full preview. Use **＋** beside **Умные коллекции** (Smart collections) to save the current query.
+Choose **＋ Импорт** (Import), select a few test files, optionally assign tags or a manual collection, then press **Добавить** (Add). Import copies originals; identical content is reported as a duplicate. Select a card, choose **Добавить тег** (Add tag) in the inspector, then find it with **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** for the full preview.
+
+### Smart collections
+
+In the published 0.1.0-alpha.1 ZIP, **＋** beside **Умные коллекции** (Smart collections) saves the current search. In a build that includes the rule editor, **＋** opens a blank rule and the bookmark beside Search starts from the effective search conditions. To change a saved rule, select **…** beside the collection in the left sidebar, then **Изменить правило** (Edit rule). Choose included and excluded tags and any other conditions. The count shows how many files match the draft. Only **Сохранить** (Save) changes the collection; **Отмена** (Cancel) keeps its previous rule. Matching files join smart collections automatically; manually add files only to manual collections. Existing rules keep their original exclusion logic.
 
 | Outside a text field | Result |
 | --- | --- |
@@ -34,6 +38,8 @@ Choose **＋ Импорт** (Import), select a few test files, optionally assign
 The published 0.1.0-alpha.1 ZIP connects folders through the [CLI](cli.md). In a build that includes the connected-folder interface, open **Подключённые папки** (Connected folders) in the sidebar and choose **Подключить папку** (Connect folder). This indexes files where they are, without copying or moving them. Use **Импорт** (Import) when you want a separate library copy.
 
 You can rescan one folder or all connected folders and review warnings and failures. The progress bar fills as files are checked once their number is known. Discovery is indeterminate; for multiple folders, the bar tracks the current folder rather than an estimated overall percentage. Folder availability reflects the last check, not live monitoring. Disconnecting a folder leaves its originals alone. Cards with no other usable copy may disappear from search, but their metadata stays in the catalog.
+
+In builds that include estimated remaining time, import and folder-scan progress show a rough duration only when the observed work rate supports it. While discovering files, an estimate is unavailable. A folder scan estimates the current folder rather than all remaining folders. Slow drives may take longer, especially for large files and decoding; the estimate can change.
 
 ## Read notifications
 
