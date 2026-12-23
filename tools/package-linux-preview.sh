@@ -37,7 +37,8 @@ cp -a "$electron/." "$stage/"
 mv -- "$stage/electron" "$stage/RefShelf"
 # Do not install a setuid helper or disable Chromium's sandbox.
 chmod u-s,g-s "$stage/chrome-sandbox"
-mkdir -p "$stage/resources/app/src/main" "$stage/resources/app/src/preload"
+mkdir -p "$stage/resources/app/src/main" "$stage/resources/app/src/preload" "$stage/resources/app/assets"
+cp "$root/apps/desktop/assets/refshelf.png" "$stage/resources/app/assets/refshelf.png"
 cp "$root/apps/desktop/package.json" "$stage/resources/app/package.json"
 cp -a "$root/apps/desktop/dist" "$stage/resources/app/dist"
 find "$root/apps/desktop/src/main" -maxdepth 1 -type f -name '*.cjs' ! -name '*.test.cjs' -exec cp {} "$stage/resources/app/src/main/" \;
@@ -45,8 +46,8 @@ cp "$root/apps/desktop/src/preload/index.cjs" "$stage/resources/app/src/preload/
 cp "$root/target/x86_64-unknown-linux-gnu/release/refshelf" "$stage/resources/refshelf"
 chmod 755 "$stage/resources/refshelf" "$stage/RefShelf"
 cp LICENSE "$stage/REFSHELF-LICENSE.txt"
-cp docs/en/linux-preview.md "$stage/START-HERE.md"
-cp docs/ru/linux-preview.md "$stage/START-HERE.ru.md"
+sed -e 's|../ru/linux-preview.md|START-HERE.ru.md|g' -e 's|(index.md)|(https://github.com/00NIN00/refshelf/blob/main/docs/en/index.md)|g' docs/en/linux-preview.md > "$stage/START-HERE.md"
+sed -e 's|../en/linux-preview.md|START-HERE.md|g' -e 's|(index.md)|(https://github.com/00NIN00/refshelf/blob/main/docs/ru/index.md)|g' docs/ru/linux-preview.md > "$stage/START-HERE.ru.md"
 node -e 'const fs=require("node:fs");let [out,commit,version,electron]=process.argv.slice(1);fs.writeFileSync(out,JSON.stringify({kind:"Linux x64 development preview",source_commit:commit,source_dirty:false,release_version:version,electron,backend:"resources/refshelf",signed:false,bundled_optional_codecs:[]},null,2)+"\n",{flag:"wx"})' "$stage/BUILD-INFO.json" "$revision" "$version" "$(cat "$electron/version")"
 node tools/windows-alpha-licenses.cjs "$stage" "$cargo_bin" x86_64-unknown-linux-gnu
 (

@@ -164,3 +164,60 @@ pub fn create_new(path: &Path) -> io::Result<File> {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 }
+
+/// Open and, when needed, create directory components without symlink traversal.
+pub fn ensure_dirs(path: &Path) -> io::Result<Vec<File>> {
+    let path = std::path::absolute(path)?;
+    let mut parts = path.components();
+    if parts.next() != Some(Component::RootDir) {
+        return Err(invalid());
+    }
+    let mut dirs = directories(Path::new("/"))?;
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err(invalid());
+        };
+        let parent = dirs.last().unwrap();
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let child = match at(parent, name, flags) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let name_c = c_name(name)?;
+                let result = unsafe { libc::mkdirat(parent.as_raw_fd(), name_c.as_ptr(), 0o700) };
+                if result < 0 {
+                    let why = io::Error::last_os_error();
+                    if why.kind() != io::ErrorKind::AlreadyExists {
+                        return Err(why);
+                    }
+                }
+                parent.sync_all()?;
+                at(parent, name, flags)?
+            }
+            Err(error) => return Err(error),
+        };
+        dirs.push(child);
+    }
+    Ok(dirs)
+}
+pub fn effective_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+pub fn local_timestamp() -> io::Result<String> {
+    use std::mem::MaybeUninit;
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm = MaybeUninit::<libc::tm>::uninit();
+    let result = unsafe { libc::localtime_r(&now, tm.as_mut_ptr()) };
+    if result.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let tm = unsafe { tm.assume_init() };
+    Ok(format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    ))
+}

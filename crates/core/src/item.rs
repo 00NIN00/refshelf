@@ -34,7 +34,7 @@ pub struct ItemPreviewInfo {
 }
 
 impl Library {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub fn rename(&self, _id: &str, _new_name: &str) -> Result<ItemInfo, Error> {
         Err(Error::new(
             ErrorCode::UnsupportedPlatform,

@@ -20,7 +20,6 @@
 - [Security](security.md): report vulnerabilities and protect your library.
 - [License and third-party notices](licenses.md): understand the source and demo-media licenses.
 - [Project status and roadmap](project.md): current release, planned improvements and engineering history.
+- [Linux x64 development preview](linux-preview.md)
 
 [Published Windows alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) · [Questions and suggestions](https://github.com/00NIN00/refshelf/issues)
-
-- [Linux x64 development preview](linux-preview.md)

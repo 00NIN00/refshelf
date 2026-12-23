@@ -8,6 +8,7 @@ on:
       - 'crates/**'
       - 'apps/desktop/**'
       - 'tools/package-linux-preview.sh'
+      - 'tools/test-linux-desktop-smoke.cjs'
       - 'tools/windows-alpha-licenses.cjs'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
@@ -20,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,4 +44,16 @@ jobs:
           npm run build
       - name: Package, extract and verify CLI
         run: tools/package-linux-preview.sh --install-dependencies
+      - name: Install disposable X11 test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xclip libgtk-3-0 libnss3 libasound2 libgbm1
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Real Linux X11 synthetic clipboard and desktop smoke
+        shell: bash
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          REFSHELF_TEST_X11=disposable-xvfb xvfb-run -a node tools/test-linux-desktop-smoke.cjs "$1"
       # Real Wayland/Niri and owner acceptance are separate gates; no release upload.

@@ -20,7 +20,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use crate::{Error, ErrorCode, Library, db, identity, library::recovery};
-#[cfg(windows)]
 use crate::{ItemInfo, item};
 
 #[cfg(all(test, windows))]
@@ -72,6 +71,8 @@ pub(crate) enum Intent {
     Import(ImportIntent),
     Rename(RenameIntent),
     Trash(TrashIntent),
+    #[cfg(target_os = "linux")]
+    LinuxTrash(crate::trash::linux::LinuxTrashIntent),
 }
 
 #[cfg(windows)]
@@ -409,6 +410,8 @@ fn paths(library: &Library, intent: &Intent) -> Result<(PathBuf, PathBuf), Error
             Ok((old, new))
         }
         Intent::Trash(_) => Err(pending("Trash does not have a publish destination")),
+        #[cfg(target_os = "linux")]
+        Intent::LinuxTrash(_) => Err(pending("Linux trash does not use import publication")),
     }
 }
 
@@ -461,6 +464,13 @@ pub(crate) fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(),
                 )?;
             }
         }
+        #[cfg(target_os = "linux")]
+        Some(Intent::LinuxTrash(change)) => {
+            let changed=transaction.execute("UPDATE cards SET last_own_path=own_path,last_own_fingerprint=?3,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3", params![change.id,change.original,change.fingerprint])?;
+            if changed != 1 {
+                return Err(pending("Card changed while recycle was pending"));
+            }
+        }
         None => {}
     }
     if intent.is_some() {
@@ -502,7 +512,14 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
     };
     drop(connection);
     #[cfg(target_os = "linux")]
-    if !matches!(intent, Intent::Import(_)) {
+    if let Intent::LinuxTrash(change) = &intent {
+        return crate::trash::linux::reconcile(library, change);
+    }
+    #[cfg(target_os = "linux")]
+    if !matches!(
+        intent,
+        Intent::Import(_) | Intent::Rename(RenameIntent { owned: true, .. })
+    ) {
         return Err(pending(
             "Finish the pending rename or recycle operation on its original platform",
         ));
@@ -526,6 +543,8 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         Intent::Import(change) => (&change.fingerprint, change.size),
         Intent::Rename(change) => (&change.fingerprint, change.size),
         Intent::Trash(_) => unreachable!("trash was reconciled above"),
+        #[cfg(target_os = "linux")]
+        Intent::LinuxTrash(_) => unreachable!("Linux trash was reconciled above"),
     };
     match (exact_exists(&old)?, exact_exists(&new)?) {
         (true, false) => {
@@ -589,7 +608,18 @@ pub(crate) fn run(
                     Err(pending("The file identity changed during publication"))
                 }
             }),
-        _ => Err(pending("Linux publication requires an import intent")),
+        Intent::Rename(change) if change.owned => {
+            identity::verify(&new, &change.fingerprint, change.size).and_then(|file| {
+                if identity::stamp(&file)?.id == expected.id {
+                    Ok(file)
+                } else {
+                    Err(pending("The file identity changed during rename"))
+                }
+            })
+        }
+        _ => Err(pending(
+            "Linux publication requires an import or owned rename intent",
+        )),
     };
     #[cfg(target_os = "linux")]
     for path in [&old, &new] {
@@ -612,13 +642,12 @@ pub(crate) fn run(
     })
 }
 
-#[cfg(windows)]
 impl Library {
     pub fn rename(&self, id: &str, new_name: &str) -> Result<ItemInfo, Error> {
         if !recovery::valid_destination_name(new_name) {
             return Err(Error::new(
                 ErrorCode::InvalidName,
-                "Expected a valid Windows file name stem",
+                "Expected a valid portable file name stem",
             ));
         }
         let _guard = lock(self)?;
@@ -641,6 +670,13 @@ impl Library {
                 "The card has no primary file",
             ));
         };
+        #[cfg(target_os = "linux")]
+        if !owned {
+            return Err(Error::new(
+                ErrorCode::UnsupportedPlatform,
+                "Linux preview only renames owned files, not connected originals",
+            ));
+        }
         let name = match old.extension().and_then(|extension| extension.to_str()) {
             Some(extension) => format!("{new_name}.{extension}"),
             None => new_name.to_owned(),

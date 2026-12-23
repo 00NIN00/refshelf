@@ -10,5 +10,5 @@ publish.workspace = true
 libc = "=0.2.191"
 sha2 = "=0.10.9"
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile.workspace = true

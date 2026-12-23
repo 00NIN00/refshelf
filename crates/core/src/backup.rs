@@ -24,13 +24,21 @@ pub struct BackupInfo {
 }
 
 pub(crate) struct VerifiedSnapshot {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) path: PathBuf,
     pub(crate) info: BackupInfo,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     _file: fs::File,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     _directories: Vec<fs::File>,
+    #[cfg(target_os = "linux")]
+    stamp: crate::identity::Stamp,
+}
+#[cfg(target_os = "linux")]
+impl VerifiedSnapshot {
+    pub(crate) fn unchanged(&self) -> Result<(), Error> {
+        crate::identity::unchanged(&self.path, &self._file, &self.stamp)
+    }
 }
 
 struct NamedBackup {
@@ -112,11 +120,13 @@ pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSna
     let expected = backup_name(name, &library.id).ok_or_else(invalid_destination)?;
     let folder = safe_folder(library, false)?
         .ok_or_else(|| Error::new(ErrorCode::NotFound, "Backup folder is missing"))?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let directories = crate::identity::directories(&folder)?;
     let path = folder.join(name);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let file = crate::identity::open(&path)?;
+    #[cfg(target_os = "linux")]
+    let stamp = crate::identity::stamp(&file)?;
     let mut db = db::read_file(&path)?;
     let transaction = db.transaction()?;
     let version = db::validate(&transaction, &library.id, db::MIGRATIONS)?;
@@ -135,12 +145,14 @@ pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSna
         ));
     }
     db::check(&transaction)?;
-    #[cfg(windows)]
+    #[cfg(target_os = "linux")]
+    crate::identity::unchanged(&path, &file, &stamp)?;
+    #[cfg(any(windows, target_os = "linux"))]
     let bytes = file.metadata()?.len();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let bytes = fs::metadata(&path)?.len();
     Ok(VerifiedSnapshot {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         path,
         info: BackupInfo {
             name: name.into(),
@@ -149,20 +161,22 @@ pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSna
             catalog_revision: revision,
             bytes,
         },
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         _file: file,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         _directories: directories,
+        #[cfg(target_os = "linux")]
+        stamp,
     })
 }
 
 impl Library {
     /// Create a confirmed, non-overwriting metadata snapshot; does not copy media.
     pub fn create_backup(&self) -> Result<BackupInfo, Error> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let _parent = crate::identity::directories(&self.root)?;
         let folder = safe_folder(self, true)?.ok_or_else(invalid_destination)?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let _directories = crate::identity::directories(&folder)?;
 
         // Hold the SQLite writer reservation until the second connection has
@@ -192,7 +206,7 @@ impl Library {
         let Some(folder) = safe_folder(self, false)? else {
             return Ok(Vec::new());
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let _directories = crate::identity::directories(&folder)?;
         let mut listed = Vec::new();
         for entry in fs::read_dir(folder)? {

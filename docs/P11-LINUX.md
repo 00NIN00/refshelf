@@ -1,0 +1,19 @@
+# P11 implementation and acceptance boundary (2026-12-23)
+
+The owner authorized P11 after accepting the smart-collection and import improvements. The Windows alpha remains a separate release. The Linux development candidate keeps the existing Rust/SQLite and Electron/React architecture and library format; there is no GUI rewrite.
+
+## Evidence collected on Linux x86_64 (Debian 13, Rust 1.100.1, Node 24, Electron 45.8.2)
+
+- Linux adapter tests verify SHA-256 interoperability, refusal of symbolic-link chains, and atomic no-replace publication.
+- CLI import tests verify Unicode filenames, duplicate recognition, exact original and copied bytes, refusal of malformed files, case-sensitive source paths, and no copying or mutation of external originals. Image decoding and bounded thumbnail framing work on Linux.
+- Native clipboard MIME transport uses explicit local Wayland/X11 utilities. URI and access validation are covered by tests. A real external application's receipt is not established by those tests.
+- Owned-file rename and same-device private home trash use the existing journal/revision and a Freedesktop receipt. A synthetic recovery test confirms a moved file is retained; the original and new journal cannot be silently discarded. External originals and cross-device trash are rejected without deletion.
+- Restoring a metadata snapshot into a new directory preserves metadata, disconnects external sources and copies only verified owned bytes; original catalog and snapshot remain unchanged.
+- Windows-specific tests remain Windows-specific. The existing Windows implementation is preserved; its CI must be green on the integrated branch.
+- The packager verifies the archived and extracted checksums, enumerates runtime licenses, and runs an extracted CLI import/check. Linux CI additionally runs a real packaged desktop and clipboard smoke under disposable Xvfb. It must not be interpreted as a native Wayland/Niri test.
+
+## Remaining acceptance
+
+A real native Wayland/Niri session must demonstrate picker, Unicode path import, connected-source disconnection, thumbnail and media viewing, file and pixel clipboard in both directions, outward drag, recoverable trash and restore using a disposable library. This cloud execution host refused the local X11 display socket, so no successful native compositor GUI result is claimed here. The CI X11 smoke and all Windows checks must also pass. Closed-library hot-journal recovery and HEIC/HEIF Linux decoding remain explicitly unsupported, video thumbnails may use the placeholder, and external connected-file rename/recycle remains disabled until safe same-file publication and cross-device receipt behavior are established. These are not silently replaced by permanent deletion or byte modification.
+
+The owner must explicitly accept the Linux candidate before any Linux release. No alpha version/tag, release archive, or public asset has been changed by this branch.

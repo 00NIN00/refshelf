@@ -26,11 +26,11 @@ impl Library {
         snapshot_name: &str,
         destination: &Path,
     ) -> Result<RestoreReport, Error> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             windows_restore::restore(source, snapshot_name, destination)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = (source, snapshot_name, destination);
             Err(Error::new(
@@ -41,7 +41,7 @@ impl Library {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod windows_restore {
     use super::*;
     use crate::{backup, db, identity, library::recovery, operations};
@@ -57,8 +57,18 @@ mod windows_restore {
     fn transfer_file(source: &Path, dest: &Path) -> Result<(), Error> {
         let mut input = identity::open(source)?;
         let mut output = File::create_new(dest)?;
+        #[cfg(windows)]
         io::copy(&mut input, &mut output)?;
+        #[cfg(target_os = "linux")]
+        let (fingerprint, size) = {
+            let stamp = identity::stamp(&input)?;
+            let digest = identity::stream(&mut input, &mut output, || Ok(()))?;
+            identity::unchanged(source, &input, &stamp)?;
+            digest
+        };
         output.sync_all()?;
+        #[cfg(target_os = "linux")]
+        identity::verify(dest, &fingerprint, size)?;
         Ok(())
     }
 
@@ -197,14 +207,21 @@ mod windows_restore {
         for folder in ["media", "staging", "previews", "backups"] {
             fs::create_dir(stage.path().join(folder))?
         }
+        #[cfg(target_os = "linux")]
+        snap.unchanged()?;
         transfer_file(&snap.path, &stage.path().join(db::CATALOG))?;
+        #[cfg(target_os = "linux")]
+        snap.unchanged()?;
         transfer_file(
             &original.root.join("library.json"),
             &stage.path().join("library.json"),
         )?;
         let library = Library::open_read_only(stage.path())?;
         let initial = library.check()?;
-        if initial.library_id != original.id {
+        if initial.library_id != original.id
+            || initial.catalog_revision != snap.info.catalog_revision
+            || initial.schema_version != snap.info.schema_version
+        {
             return Err(invalid("Snapshot library mismatch"));
         }
         if initial.schema_version != db::SCHEMA_VERSION {
@@ -268,6 +285,8 @@ mod windows_restore {
         drop(stage_guards);
         recovery::publish(stage.path(), &target)?;
         let _ = stage.keep();
+        #[cfg(target_os = "linux")]
+        identity::directories(&parent)?.last().unwrap().sync_all()?;
         Ok(RestoreReport {
             library: info,
             snapshot_name: name.to_owned(),
@@ -278,6 +297,6 @@ mod windows_restore {
         })
     }
 }
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 #[path = "snapshot_restore_tests.rs"]
 mod tests;
