@@ -37,6 +37,8 @@ pub(crate) struct ImportIntent {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RenameIntent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<[u32; 3]>,
     pub id: String,
     pub owned: bool,
     pub original: String,
@@ -482,6 +484,25 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return finalize(library, Some(&intent));
     }
     let (old, new) = paths(library, &intent)?;
+    let _rename_directories = if matches!(intent, Intent::Rename(_)) {
+        Some(identity::directories(
+            old.parent()
+                .ok_or_else(|| pending("Rename source has no parent"))?,
+        )?)
+    } else {
+        None
+    };
+    let check_rename_identity = |file: &File| -> Result<(), Error> {
+        if let Intent::Rename(change) = &intent
+            && let Some(file_id) = change.file_id
+            && identity::stamp(file)?.id != file_id
+        {
+            return Err(pending(
+                "Rename journal file identity differs; preserve both locations",
+            ));
+        }
+        Ok(())
+    };
     let (fingerprint, size) = match &intent {
         Intent::Import(change) => (&change.fingerprint, change.size),
         Intent::Rename(change) => (&change.fingerprint, change.size),
@@ -491,6 +512,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         (true, false) => {
             let original = identity::verify(&old, fingerprint, size)
                 .map_err(|error| pending(format!("Cannot verify unpublished file: {error}")))?;
+            check_rename_identity(&original)?;
             finalize(library, None)?;
             drop(original);
             if matches!(intent, Intent::Import(_)) {
@@ -498,8 +520,9 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
             }
         }
         (false, true) => {
-            let _published = identity::verify(&new, fingerprint, size)
+            let published = identity::verify(&new, fingerprint, size)
                 .map_err(|error| pending(format!("Cannot verify published file: {error}")))?;
+            check_rename_identity(&published)?;
             finalize(library, Some(&intent))?;
         }
         _ => {
@@ -545,6 +568,77 @@ pub(crate) fn run(
     })
 }
 
+pub(crate) fn require_external_primary_identity(
+    connection: &Connection,
+    id: &str,
+    original: &str,
+    parent: &Path,
+    expected: &identity::Stamp,
+) -> Result<(), Error> {
+    let mut statement = connection.prepare(
+        "SELECT s.path, f.file_identity FROM source_files f JOIN sources s ON s.id=f.source_id
+         WHERE f.card_id=?1 AND f.path=?2 AND s.enabled=1 AND f.availability='available'",
+    )?;
+    let identity = serde_json::to_string(&expected.id)
+        .map_err(|error| Error::new(ErrorCode::Storage, error.to_string()))?;
+    let roots = statement
+        .query_map(params![id, original], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if roots.iter().any(|(root, saved)| {
+        parent.starts_with(root)
+            && saved.as_deref() == Some(identity.as_str())
+            && crate::sources::regular_directory_chain(Path::new(root))
+                .is_ok_and(|resolved| resolved == Path::new(root))
+    }) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorCode::Conflict,
+            "The external file is no longer the indexed original in an enabled source; rescan the folder first",
+        ))
+    }
+}
+
+fn run_rename(
+    library: &Library,
+    intent: &Intent,
+    file: &File,
+    expected: &identity::Stamp,
+) -> Result<(), Error> {
+    let (old, new) = paths(library, intent)?;
+    // Reject unsupported file-identity semantics before journaling or renaming.
+    identity::require_rename_volume(file)?;
+    record(library, intent)?;
+    if !identity::rename_path_matches(&old, file, expected) {
+        return Err(pending(
+            "Original changed before rename; preserve the pending operation",
+        ));
+    }
+    if let Err(error) = identity::rename_noreplace(file, &new) {
+        if identity::rename_path_matches(&old, file, expected) {
+            finalize(library, None).map_err(|cleanup| {
+                pending(format!(
+                    "Rename failed ({error}). Journal remains: {cleanup}"
+                ))
+            })?;
+            return Err(error);
+        }
+        return Err(pending(format!("Could not confirm rename result: {error}")));
+    }
+    if !identity::rename_path_matches(&new, file, expected) || !exact_exists(&new)? {
+        return Err(pending(
+            "Cannot confirm renamed file; preserve both locations",
+        ));
+    }
+    finalize(library, Some(intent)).map_err(|error| {
+        pending(format!(
+            "File renamed but catalog commit needs recovery: {error}"
+        ))
+    })
+}
+
 impl Library {
     pub fn rename(&self, id: &str, new_name: &str) -> Result<ItemInfo, Error> {
         if !recovery::valid_destination_name(new_name) {
@@ -583,7 +677,11 @@ impl Library {
                 "The new name with its extension is invalid",
             ));
         }
-        let mut file = identity::open(&old)?;
+        let parent = old
+            .parent()
+            .ok_or_else(|| pending("Rename source has no parent"))?;
+        let _directories = identity::directories(parent)?;
+        let mut file = identity::open_for_rename(&old)?;
         if old
             .file_name()
             .is_some_and(|old_name| old_name == name.as_str())
@@ -614,11 +712,17 @@ impl Library {
         };
         let expected = identity::stamp(&file)?;
         let (fingerprint, size) = identity::stream(&mut file, io::sink(), || Ok(()))?;
-        identity::unchanged(&old, &file, &expected)?;
-        if current
-            .fingerprint
-            .as_deref()
-            .is_some_and(|stored| stored != fingerprint)
+        if !owned {
+            require_external_primary_identity(&connection, id, original, parent, &expected)?;
+        }
+        if !identity::rename_path_matches(&old, &file, &expected) {
+            return Err(Error::new(
+                ErrorCode::SourceChanged,
+                "Original changed before rename",
+            ));
+        }
+        if current.fingerprint.as_deref() != Some(fingerprint.as_str())
+            || current.byte_size.and_then(|size| u64::try_from(size).ok()) != Some(size)
         {
             return Err(Error::new(
                 ErrorCode::Conflict,
@@ -628,8 +732,8 @@ impl Library {
                 ),
             ));
         }
-        drop(file);
         let intent = Intent::Rename(RenameIntent {
+            file_id: Some(expected.id),
             id: id.into(),
             owned,
             original: original.into(),
@@ -638,7 +742,7 @@ impl Library {
             fingerprint,
             size,
         });
-        run(self, &intent, &expected)?;
+        run_rename(self, &intent, &file, &expected)?;
         self.item_info(id)
     }
 }

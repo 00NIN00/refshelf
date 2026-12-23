@@ -166,6 +166,9 @@ $library = Assert-Child $session (Join-Path $session ('smoke ' + [char]0x0410))
 $null = [IO.Directory]::CreateDirectory($library)
 $null = (Invoke-CLI $cli @('library','init',$library,'--json')) | ConvertFrom-Json
 $null = (Invoke-CLI $cli @('library','check',$library,'--json')) | ConvertFrom-Json
+# Verify source bytes and excluded siblings through the actual extracted CLI.
+& node.exe (Repo 'tools/test-windows-source-integrity.cjs') $cli $session
+if ($LASTEXITCODE -ne 0) { throw 'Extracted CLI source-integrity regression failed.' }
 
 if (((Run-Git @('rev-parse','HEAD')) -join '').Trim() -cne $revision -or @(Run-Git @('status','--porcelain','--untracked-files=normal')).Count) {
     throw 'Source changed during packaging; do not use this artifact.'
@@ -177,4 +180,4 @@ Write-Output ("ALPHA_ZIP=" + $zipPath)
 Write-Output ("ALPHA_SHA256=" + $outer)
 Write-Output ("ALPHA_EXTRACTED=" + $extract)
 Write-Output ("ALPHA_PAYLOADS=" + ($files.Count - 1))
-Write-Output 'Extracted CLI help/version/capabilities/init/check passed. GUI and clean Windows validation are separate.'
+Write-Output 'Extracted CLI help/version/capabilities/init/check and source preservation passed. GUI and clean Windows validation are separate.'
