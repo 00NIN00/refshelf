@@ -6,7 +6,7 @@ const sync=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const {fixturePng,assertWaylandTrace}=require('./lib/wayland-smoke-support.cjs');
+const {fixturePng,assertWaylandTrace,scopedRegularFile,ownedMediaPath}=require('./lib/wayland-smoke-support.cjs');
 const root=path.resolve(__dirname,'..');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const cmd=(exe,args,opts={})=>execFileSync(exe,args,{encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024,...opts});
@@ -43,13 +43,6 @@ function guard(){
   const outputs=msg('outputs');assert.ok(Object.keys(outputs).length===1,'Expected single nested Niri output');
   return {run,msg};
 }
-async function scopedRegularFile(base,candidate){
-  const absolute=path.resolve(candidate),prefix=path.resolve(base)+path.sep;
-  assert.ok(absolute===candidate&&absolute.startsWith(prefix),'Fixture path escaped its own directory');
-  const resolved=await fs.realpath(absolute);assert.equal(resolved,absolute,'Fixture path is not canonical');
-  assert.ok((await fs.lstat(resolved)).isFile(),'Fixture path is not a regular file');
-  return resolved;
-}
 async function main(){
   const {run,msg}=guard();
   const pkg=await fs.realpath(process.argv[2]||'');
@@ -64,8 +57,7 @@ async function main(){
   const file=path.join(fixtures,'native niri #%.png'),bytes=fixturePng(16,12,[12,34,56,255]);
   await fs.writeFile(file,bytes,{mode:0o600,flag:'wx'});
   const info=parse(['library','init',library]),item=parse(['import',library,file]).added[0];
-  assert.ok(typeof item.own_path==='string'&&!path.isAbsolute(item.own_path));
-  const owned=await scopedRegularFile(library,path.resolve(library,item.own_path));assert.equal(sha(await fs.readFile(owned)),sha(bytes));
+  const owned=ownedMediaPath(library,item.own_path);assert.equal(sha(await fs.readFile(owned)),sha(bytes));
   await fs.writeFile(path.join(profile,'last-library.json'),JSON.stringify({directory:library,id:info.library_id}),{mode:0o600,flag:'wx'});
   const trace=path.join(run,'electron-wayland.log'),wrapper=path.join(run,'launch-electron.sh');
   await fs.writeFile(wrapper,'#!/bin/bash\nset -euo pipefail\nexec "$REFSHELF_TEST_ELECTRON" "$@" 2> >(tee -a "$REFSHELF_TEST_WAYLAND_TRACE" >&2)\n',{mode:0o700,flag:'wx'});
@@ -88,7 +80,7 @@ async function main(){
     }
     const views=windows.filter(w=>w.app_id==='refshelf');assert.equal(views.length,1,'Expected a unique RefShelf window in actual Niri IPC');
     console.log('PASS Niri nested: sandboxed packaged Electron gallery, real Wayland registry and xdg surface commit, unique Niri IPC RefShelf window.');
-    assert.equal(sha(await fs.readFile(await scopedRegularFile(fixtures,file))),sha(bytes));assert.equal(sha(await fs.readFile(await scopedRegularFile(library,owned))),sha(bytes));
+    assert.equal(sha(await fs.readFile(scopedRegularFile(fixtures,file))),sha(bytes));assert.equal(sha(await fs.readFile(scopedRegularFile(path.join(library,'media'),owned))),sha(bytes));
     assert.equal(parse(['library','check',library]).integrity,'ok');assert.deepEqual(errors,[]);
     console.log('PASS Niri nested: original and imported SHA-256 verified; library integrity ok. No keyboard, clipboard, drag/drop, GPU or real TTY acceptance claimed.');
   }finally{await app.close();}

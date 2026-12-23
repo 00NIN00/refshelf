@@ -3,7 +3,7 @@ on:
   # Intentionally separate / non-required. A changed test is exercised on its PR;
   # unrelated product PRs are not held up by an unvalidated test environment.
   pull_request:
-    branches: [main, codex/p11-linux-next-review]
+    branches: [main]
     paths:
       - '.github/workflows/linux-wayland-exploratory.yml'
       - 'tools/run-linux-wayland-smoke.sh'
@@ -15,6 +15,9 @@ on:
       - 'tools/test-linux-wayland-*.cjs'
       - 'tools/linux-wayland-gtk-fixture.py'
       - 'tools/lib/wayland-smoke-support.cjs'
+      - 'tools/package-linux-preview.sh'
+      - 'tools/test-linux-desktop-smoke.cjs'
+      - '.github/workflows/linux-preview.yml'
   workflow_dispatch:
     inputs:
       weston_gui_probe:

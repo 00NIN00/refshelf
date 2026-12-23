@@ -1,11 +1,14 @@
 name: Niri nested exploratory smoke (not full desktop)
 on:
   pull_request:
-    branches: [codex/p11-wayland-probe]
+    branches: [main]
     paths:
       - '.github/workflows/linux-niri-exploratory.yml'
       - 'tools/run-linux-niri-smoke.sh'
       - 'tools/test-linux-niri-smoke.cjs'
+      - 'tools/lib/wayland-smoke-support.cjs'
+      - 'tools/test-linux-wayland-support.cjs'
+      - 'tools/package-linux-preview.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +31,7 @@ jobs:
         run: |
           bash -n tools/run-linux-niri-smoke.sh
           node --check tools/test-linux-niri-smoke.cjs
+          node --test tools/test-linux-wayland-support.cjs
       - run: rustup toolchain install 1.100.1 --profile minimal
       - name: Install host application test dependencies
         run: |
