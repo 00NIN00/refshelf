@@ -253,6 +253,16 @@ pub(super) fn import_one(
     }
     #[cfg(target_os = "linux")]
     let _source_guard = identity::open(&input.path)?;
+    #[cfg(target_os = "linux")]
+    let root_guards = identity::directories(&library.root)?;
+    #[cfg(target_os = "linux")]
+    let root_guard = root_guards
+        .last()
+        .ok_or_else(|| Error::new(ErrorCode::Storage, "Missing library root handle"))?;
+    #[cfg(target_os = "linux")]
+    let staging_guard = refshelf_platform_linux::open_directory_at(root_guard, "staging".as_ref())?;
+    #[cfg(target_os = "linux")]
+    let media_guard = refshelf_platform_linux::open_directory_at(root_guard, "media".as_ref())?;
     let source = fs::canonicalize(&input.path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             Error::new(
@@ -307,6 +317,8 @@ pub(super) fn import_one(
         ));
     }
     identity::unchanged(&input.path, &file, &initial)?;
+    #[cfg(target_os = "linux")]
+    let stage_name: String;
     {
         let _guard = operations::lock(library)?;
         operations::reconcile(library)?;
@@ -323,11 +335,27 @@ pub(super) fn import_one(
             return Ok(result);
         }
         operations::require_assignments(&connection, &request.tags, &request.collections)?;
+        #[cfg(target_os = "linux")]
+        {
+            stage_name = connection.query_row(
+                "SELECT 'p03-import-' || lower(hex(randomblob(16)))",
+                [],
+                |row| row.get(0),
+            )?;
+        }
     }
 
+    #[cfg(windows)]
     let mut stage = tempfile::Builder::new()
         .prefix("p03-import-")
         .tempfile_in(operations::staged(library)?)?;
+    #[cfg(windows)]
+    let stage_writer = stage.as_file_mut();
+    #[cfg(target_os = "linux")]
+    let mut stage_writer_file =
+        refshelf_platform_linux::create_new_at(&staging_guard, stage_name.as_ref())?;
+    #[cfg(target_os = "linux")]
+    let stage_writer = &mut stage_writer_file;
     let copying = progress.bytes(ImportPhase::Copying, expected.1);
     match first_pass {
         FirstPass::Buffered { bytes, .. } => {
@@ -336,17 +364,28 @@ pub(super) fn import_one(
             let mut written = 0;
             for chunk in bytes.chunks(64 * 1024) {
                 request.check_cancel()?;
-                stage.as_file_mut().write_all(chunk)?;
+                stage_writer.write_all(chunk)?;
                 written += chunk.len() as u64;
                 copying(written);
             }
         }
         FirstPass::Streaming => {
-            copy_to_stage(&mut file, stage.as_file_mut(), request, &expected, copying)?;
+            copy_to_stage(&mut file, stage_writer, request, &expected, copying)?;
         }
     }
-    stage.as_file().sync_all()?;
+    stage_writer.sync_all()?;
+    #[cfg(windows)]
     let stage = stage.into_temp_path();
+    // Never use a path-based TempPath destructor on Linux: an external swap
+    // could otherwise cause it to remove the replacement. Uncertain stage data
+    // remains for manual inspection; successful publication consumes it.
+    #[cfg(target_os = "linux")]
+    let stage = library.root.join("staging").join(&stage_name);
+    #[cfg(target_os = "linux")]
+    {
+        operations::check_linux_directory(&library.root, root_guard)?;
+        operations::check_linux_directory(&library.root.join("staging"), &staging_guard)?;
+    }
     let staged_file = identity::verify_with_progress(
         &stage,
         &expected.0,
@@ -354,6 +393,13 @@ pub(super) fn import_one(
         progress.bytes(ImportPhase::Verifying, expected.1),
     )?;
     let staged_stamp = identity::stamp(&staged_file)?;
+    #[cfg(target_os = "linux")]
+    if identity::stamp(&stage_writer_file)?.id != staged_stamp.id {
+        return Err(Error::new(
+            ErrorCode::SourceChanged,
+            "Staged import identity changed",
+        ));
+    }
     progress.phase(ImportPhase::Validating);
     let validated = media::validate_with_mode(&stage, request, mode)?;
 
@@ -389,6 +435,7 @@ pub(super) fn import_one(
     let media_root = library.root.join("media");
     identity::folder(&media_root)?;
     let target = format!("media/{directory}/{name}");
+    #[cfg(windows)]
     let stage_name = stage
         .file_name()
         .and_then(|name| name.to_str())
@@ -402,9 +449,19 @@ pub(super) fn import_one(
     identity::unchanged(&stage, &staged_file, &staged_stamp)?;
     identity::unchanged(&input.path, &file, &initial)?;
     request.check_cancel()?;
-    fs::create_dir(media_root.join(&directory))?;
-    drop(staged_file);
-    stage.keep().map_err(|error| error.error)?;
+    #[cfg(windows)]
+    {
+        fs::create_dir(media_root.join(&directory))?;
+        drop(staged_file);
+        stage.keep().map_err(|error| error.error)?;
+    }
+    #[cfg(target_os = "linux")]
+    let target_guard = {
+        operations::check_linux_directory(&library.root, root_guard)?;
+        operations::check_linux_directory(&media_root, &media_guard)?;
+        operations::check_linux_directory(&library.root.join("staging"), &staging_guard)?;
+        refshelf_platform_linux::create_directory_at(&media_guard, directory.as_ref())?
+    };
     let intent = Intent::Import(ImportIntent {
         id: id.clone(),
         existing,
@@ -419,7 +476,17 @@ pub(super) fn import_one(
         tags: request.tags.clone(),
         collections: request.collections.clone(),
     });
+    #[cfg(windows)]
     operations::run(library, &intent, &staged_stamp)?;
+    #[cfg(target_os = "linux")]
+    operations::run_import_anchored(
+        library,
+        &intent,
+        &staged_stamp,
+        root_guard,
+        &staging_guard,
+        &target_guard,
+    )?;
     Ok((status, id, target))
 }
 

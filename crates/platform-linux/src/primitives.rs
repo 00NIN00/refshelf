@@ -20,8 +20,16 @@ fn invalid() -> io::Error {
 fn c_name(name: &OsStr) -> io::Result<CString> {
     CString::new(name.as_bytes()).map_err(|_| invalid())
 }
+fn leaf_name(name: &OsStr) -> io::Result<CString> {
+    let mut parts = Path::new(name).components();
+    if matches!(parts.next(), Some(Component::Normal(n)) if n == name) && parts.next().is_none() {
+        c_name(name)
+    } else {
+        Err(invalid())
+    }
+}
 fn at(parent: &File, name: &OsStr, flags: i32) -> io::Result<File> {
-    let name = c_name(name)?;
+    let name = leaf_name(name)?;
     // The parent descriptor is live, name NUL-terminated, and we take ownership of the new fd.
     let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
     if fd < 0 {
@@ -61,10 +69,36 @@ pub fn directories(path: &Path) -> io::Result<Vec<File>> {
 pub fn open_regular(path: &Path) -> io::Result<File> {
     let absolute = std::path::absolute(path)?;
     let parent = directories(absolute.parent().ok_or_else(invalid)?)?;
-    // O_NONBLOCK prevents opening a replaced FIFO from stalling the caller.
-    let file = at(
+    open_regular_at(
         parent.last().unwrap(),
         absolute.file_name().ok_or_else(invalid)?,
+    )
+}
+
+pub fn open_directory_at(parent: &File, name: &OsStr) -> io::Result<File> {
+    at(
+        parent,
+        name,
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+    )
+}
+
+/// Create one new private child directory; do not follow a replaced component.
+pub fn create_directory_at(parent: &File, name: &OsStr) -> io::Result<File> {
+    let name_c = leaf_name(name)?;
+    let result = unsafe { libc::mkdirat(parent.as_raw_fd(), name_c.as_ptr(), 0o700) };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    parent.sync_all()?;
+    open_directory_at(parent, name)
+}
+
+pub fn open_regular_at(parent: &File, name: &OsStr) -> io::Result<File> {
+    // O_NONBLOCK prevents opening a replaced FIFO from stalling the caller.
+    let file = at(
+        parent,
+        name,
         libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
     )?;
     if !file.metadata()?.is_file() {
@@ -102,14 +136,29 @@ pub fn publish_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     let destination = std::path::absolute(destination)?;
     let from = directories(source.parent().ok_or_else(invalid)?)?;
     let to = directories(destination.parent().ok_or_else(invalid)?)?;
-    let src = c_name(source.file_name().ok_or_else(invalid)?)?;
-    let dst = c_name(destination.file_name().ok_or_else(invalid)?)?;
+    publish_noreplace_at(
+        from.last().unwrap(),
+        source.file_name().ok_or_else(invalid)?,
+        to.last().unwrap(),
+        destination.file_name().ok_or_else(invalid)?,
+    )
+}
+
+/// Publish using only the already-held parent descriptors, with kernel no-replace semantics.
+pub fn publish_noreplace_at(
+    from: &File,
+    source: &OsStr,
+    to: &File,
+    destination: &OsStr,
+) -> io::Result<()> {
+    let src = leaf_name(source)?;
+    let dst = leaf_name(destination)?;
     // Both directory fds and C strings are valid through the call.
     let result = unsafe {
         libc::renameat2(
-            from.last().unwrap().as_raw_fd(),
+            from.as_raw_fd(),
             src.as_ptr(),
-            to.last().unwrap().as_raw_fd(),
+            to.as_raw_fd(),
             dst.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
@@ -149,12 +198,20 @@ pub fn stream<E: From<io::Error>>(
 pub fn create_new(path: &Path) -> io::Result<File> {
     let absolute = std::path::absolute(path)?;
     let parent = directories(absolute.parent().ok_or_else(invalid)?)?;
-    let name = c_name(absolute.file_name().ok_or_else(invalid)?)?;
+    create_new_at(
+        parent.last().unwrap(),
+        absolute.file_name().ok_or_else(invalid)?,
+    )
+}
+
+/// Exclusively create a readable/writable regular child of a held directory.
+pub fn create_new_at(parent: &File, name: &OsStr) -> io::Result<File> {
+    let name = leaf_name(name)?;
     let fd = unsafe {
         libc::openat(
-            parent.last().unwrap().as_raw_fd(),
+            parent.as_raw_fd(),
             name.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             0o600,
         )
     };

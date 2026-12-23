@@ -26,22 +26,22 @@ impl Library {
         snapshot_name: &str,
         destination: &Path,
     ) -> Result<RestoreReport, Error> {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(windows)]
         {
             windows_restore::restore(source, snapshot_name, destination)
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(windows))]
         {
             let _ = (source, snapshot_name, destination);
             Err(Error::new(
                 ErrorCode::UnsupportedPlatform,
-                "Snapshot restore requires Windows",
+                "Snapshot restore is disabled on Linux pending safe directory-anchored SQLite publication; no files were changed",
             ))
         }
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 mod windows_restore {
     use super::*;
     use crate::{backup, db, identity, library::recovery, operations};
@@ -297,6 +297,6 @@ mod windows_restore {
         })
     }
 }
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, windows))]
 #[path = "snapshot_restore_tests.rs"]
 mod tests;

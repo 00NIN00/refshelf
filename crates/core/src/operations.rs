@@ -571,6 +571,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(windows)]
 pub(crate) fn run(
     library: &Library,
     intent: &Intent,
@@ -582,13 +583,11 @@ pub(crate) fn run(
         finalize(library, None).map_err(|cleanup| {
             pending(format!("Move failed ({error}). Journal remains: {cleanup}"))
         })?;
-        #[cfg(windows)]
         if matches!(intent, Intent::Import(_)) {
             fs::remove_file(old)?;
         }
         return Err(error);
     }
-    #[cfg(windows)]
     let verified = identity::open(&new).and_then(|file| {
         if identity::stamp(&file)? == *expected {
             Ok(file)
@@ -596,43 +595,100 @@ pub(crate) fn run(
             Err(pending("The file changed during publication"))
         }
     });
-    #[cfg(target_os = "linux")]
-    let verified = match intent {
-        Intent::Import(change) => identity::verify(&new, &change.fingerprint, change.size)
-            .and_then(|file| {
-                if identity::stamp(&file)?.id == expected.id {
-                    Ok(file)
-                } else {
-                    Err(pending("The file identity changed during publication"))
-                }
-            }),
-        Intent::Rename(change) if change.owned => {
-            identity::verify(&new, &change.fingerprint, change.size).and_then(|file| {
-                if identity::stamp(&file)?.id == expected.id {
-                    Ok(file)
-                } else {
-                    Err(pending("The file identity changed during rename"))
-                }
-            })
-        }
-        _ => Err(pending(
-            "Linux publication requires an import or owned rename intent",
-        )),
-    };
-    #[cfg(target_os = "linux")]
-    for path in [&old, &new] {
-        let guards = identity::directories(
-            path.parent()
-                .ok_or_else(|| pending("Missing publication parent"))?,
-        )?;
-        guards
-            .last()
-            .unwrap()
-            .sync_all()
-            .map_err(|e| pending(format!("Publication needs recovery: {e}")))?;
-    }
     let _published =
         verified.map_err(|error| pending(format!("Cannot confirm published file: {error}")))?;
+    finalize(library, Some(intent)).map_err(|error| {
+        pending(format!(
+            "File moved but catalog commit needs recovery: {error}"
+        ))
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn check_linux_directory(path: &Path, guard: &File) -> Result<(), Error> {
+    let held = identity::stamp(guard)?.id;
+    let current = identity::directories(path)?;
+    if current
+        .last()
+        .map(identity::stamp)
+        .transpose()?
+        .map(|s| s.id)
+        != Some(held)
+    {
+        return Err(pending(format!("Directory changed: {}", path.display())));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn run_import_anchored(
+    library: &Library,
+    intent: &Intent,
+    expected: &identity::Stamp,
+    root_guard: &File,
+    stage_guard: &File,
+    target_guard: &File,
+) -> Result<(), Error> {
+    use refshelf_platform_linux as platform;
+    let Intent::Import(change) = intent else {
+        return Err(pending("Linux publication requires an import intent"));
+    };
+    let (old, new) = paths(library, intent)?;
+    let old_name = old
+        .file_name()
+        .ok_or_else(|| pending("Missing staging filename"))?;
+    let new_name = new
+        .file_name()
+        .ok_or_else(|| pending("Missing media filename"))?;
+    let verify_parent_paths = || {
+        check_linux_directory(&library.root, root_guard)?;
+        check_linux_directory(
+            old.parent()
+                .ok_or_else(|| pending("Missing staging parent"))?,
+            stage_guard,
+        )?;
+        check_linux_directory(
+            new.parent()
+                .ok_or_else(|| pending("Missing media parent"))?,
+            target_guard,
+        )
+    };
+    verify_parent_paths()?;
+    let staged = platform::open_regular_at(stage_guard, old_name)?;
+    if identity::stamp(&staged)? != *expected {
+        return Err(pending("Staging file changed before publication"));
+    }
+    stage_guard.sync_all()?;
+    record(library, intent)?;
+    verify_parent_paths()?;
+    // Even if an ancestor changes after this check, the two open directory
+    // descriptors constrain the rename to the original directories. No
+    // replacement destination or symlink is followed.
+    if let Err(error) =
+        platform::publish_noreplace_at(stage_guard, old_name, target_guard, new_name)
+    {
+        // Preserve the intent and stage if a move failed: no path-based cleanup.
+        return Err(pending(format!(
+            "Import publication failed; preserve staging and journal: {error}"
+        )));
+    }
+    stage_guard.sync_all()?;
+    target_guard.sync_all()?;
+    let moved = platform::open_regular_at(target_guard, new_name)?;
+    if identity::stamp(&moved)?.id != expected.id {
+        return Err(pending(
+            "Unexpected staging identity moved; preserve both locations and journal",
+        ));
+    }
+    verify_parent_paths()?;
+    let published = identity::verify(&new, &change.fingerprint, change.size)
+        .map_err(|error| pending(format!("Cannot confirm published file: {error}")))?;
+    if identity::stamp(&published)?.id != expected.id {
+        return Err(pending(
+            "Published file identity changed; preserve both locations and journal",
+        ));
+    }
+    verify_parent_paths()?;
     finalize(library, Some(intent)).map_err(|error| {
         pending(format!(
             "File moved but catalog commit needs recovery: {error}"

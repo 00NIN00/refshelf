@@ -299,3 +299,63 @@ fn stale_linux_trash_receipt_retains_journal_and_both_originals() {
         1
     );
 }
+
+#[test]
+fn import_parent_swap_never_writes_to_redirected_directory() {
+    use refshelf_core::{ImportPhase, VideoValidation};
+    for phase in [ImportPhase::Copying, ImportPhase::Saving] {
+        let area = tempfile::tempdir().unwrap();
+        let root = area.path().join("library");
+        let lib = Library::init(&root).unwrap();
+        let outside = area.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"unrelated").unwrap();
+        let source = area.path().join("source.gif");
+        fs::copy(fixture(), &source).unwrap();
+        let parent = if matches!(phase, ImportPhase::Copying) {
+            "staging"
+        } else {
+            "media"
+        };
+        let observed = root.join(parent);
+        let held = root.join(format!("{parent}-held"));
+        let mut swapped = false;
+        let result = lib.import_with_progress(
+            ImportRequest {
+                sources: vec![source.clone().into()],
+                ..Default::default()
+            },
+            VideoValidation::Quick,
+            |progress| {
+                if !swapped
+                    && std::mem::discriminant(&progress.phase) == std::mem::discriminant(&phase)
+                {
+                    fs::rename(&observed, &held).unwrap();
+                    symlink(&outside, &observed).unwrap();
+                    swapped = true;
+                }
+            },
+        );
+        assert!(swapped);
+        assert!(result.added.is_empty(), "{:?}", result.failed);
+        assert_eq!(result.failed.len(), 1);
+        assert_eq!(fs::read(outside.join("keep")).unwrap(), b"unrelated");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+        assert_eq!(fs::read(&source).unwrap(), fs::read(fixture()).unwrap());
+        assert_eq!(lib.info().unwrap().catalog_revision, 0);
+    }
+}
+
+#[test]
+fn linux_snapshot_restore_is_disabled_without_writing_any_destination() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let lib = Library::init(&root).unwrap();
+    let snapshot = lib.create_backup().unwrap();
+    let manifest = fs::read(root.join("library.json")).unwrap();
+    let dest = area.path().join("dest");
+    let err = Library::restore_backup(&root, &snapshot.name, &dest).unwrap_err();
+    assert_eq!(err.code().as_str(), "unsupported_platform");
+    assert!(!dest.exists());
+    assert_eq!(fs::read(root.join("library.json")).unwrap(), manifest);
+}

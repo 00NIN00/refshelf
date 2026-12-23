@@ -51,4 +51,30 @@ mod tests {
         assert_eq!(fs::read(&first).unwrap(), b"new");
         assert_eq!(fs::read(&target).unwrap(), b"old");
     }
+
+    #[test]
+    fn held_directory_writes_never_follow_parent_replacement() {
+        let area = tempfile::tempdir().unwrap();
+        let root = area.path().canonicalize().unwrap();
+        let original = root.join("original");
+        let held = root.join("held");
+        let outside = root.join("outside");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("existing"), b"keep").unwrap();
+        let parent = directories(&original).unwrap().pop().unwrap();
+        fs::rename(&original, &held).unwrap();
+        symlink(&outside, &original).unwrap();
+        use std::io::Write;
+        create_new_at(&parent, "stage".as_ref())
+            .unwrap()
+            .write_all(b"stage")
+            .unwrap();
+        let target = create_directory_at(&parent, "target".as_ref()).unwrap();
+        publish_noreplace_at(&parent, "stage".as_ref(), &target, "published".as_ref()).unwrap();
+        assert_eq!(fs::read(held.join("target/published")).unwrap(), b"stage");
+        assert_eq!(fs::read(outside.join("existing")).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+        assert!(create_new_at(&parent, "../escape".as_ref()).is_err());
+    }
 }

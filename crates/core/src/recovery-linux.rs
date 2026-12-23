@@ -1,7 +1,5 @@
 //! Portable names and no-replace publication; Linux recovery of a CLOSED
 //! library's SQLite rollback journal remains disabled until verified.
-use crate::Error;
-use std::path::Path;
 pub(crate) fn valid_destination_name(name: &str) -> bool {
     if name.is_empty()
         || name.len() > 255
@@ -29,10 +27,4 @@ pub(crate) fn valid_destination_name(name: &str) -> bool {
                 "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
         })
-}
-pub(crate) fn publish(stage: &Path, destination: &Path) -> Result<(), Error> {
-    Ok(refshelf_platform_linux::publish_noreplace(
-        stage,
-        destination,
-    )?)
 }

@@ -24,21 +24,13 @@ pub struct BackupInfo {
 }
 
 pub(crate) struct VerifiedSnapshot {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(windows)]
     pub(crate) path: PathBuf,
     pub(crate) info: BackupInfo,
     #[cfg(any(windows, target_os = "linux"))]
     _file: fs::File,
     #[cfg(any(windows, target_os = "linux"))]
     _directories: Vec<fs::File>,
-    #[cfg(target_os = "linux")]
-    stamp: crate::identity::Stamp,
-}
-#[cfg(target_os = "linux")]
-impl VerifiedSnapshot {
-    pub(crate) fn unchanged(&self) -> Result<(), Error> {
-        crate::identity::unchanged(&self.path, &self._file, &self.stamp)
-    }
 }
 
 struct NamedBackup {
@@ -152,7 +144,7 @@ pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSna
     #[cfg(not(any(windows, target_os = "linux")))]
     let bytes = fs::metadata(&path)?.len();
     Ok(VerifiedSnapshot {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(windows)]
         path,
         info: BackupInfo {
             name: name.into(),
@@ -165,8 +157,6 @@ pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSna
         _file: file,
         #[cfg(any(windows, target_os = "linux"))]
         _directories: directories,
-        #[cfg(target_os = "linux")]
-        stamp,
     })
 }
 
