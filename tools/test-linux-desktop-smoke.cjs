@@ -15,6 +15,11 @@ async function run(){
  if(process.platform!=='linux'||process.env.REFSHELF_TEST_X11!=='disposable-xvfb'||!process.env.DISPLAY||process.env.WAYLAND_DISPLAY)
   throw Error('Run only in the CI disposable Xvfb display');
  const packageDir=path.resolve(process.argv[2]||'');
+ const appImage=process.argv[3]?await fs.realpath(process.argv[3]):null;
+ if(appImage){
+   const imageRoot=path.join(root,'.local/p11-linux-appimage');
+   assert.ok(appImage.startsWith(imageRoot+path.sep)&&appImage.endsWith('-linux-x64.AppImage'),'Use the AppImage from this checkout');
+ }
  const cli=path.join(packageDir,'resources/refshelf');
  const temporary=await fs.mkdtemp(path.join(packageDir,'../linux-smoke-'));
  const library=path.join(temporary,'library'),profile=path.join(temporary,'profile');
@@ -41,8 +46,8 @@ async function run(){
  assert.equal(hash(await fs.readFile(pixelPick.path)),hash(pixels));
  // Real packaged Electron, real Rust subprocess and protocol, no page mock and no sandbox bypass.
  await fs.mkdir(profile);await fs.writeFile(path.join(profile,'last-library.json'),JSON.stringify({directory:library,id:info.library_id}),{mode:0o600});
- const app=await _electron.launch({executablePath:path.join(packageDir,'RefShelf'),
-  args:['--user-data-dir='+profile],cwd:packageDir,chromiumSandbox:true,timeout:30000});
+ const app=await _electron.launch({executablePath:appImage||path.join(packageDir,'RefShelf'),
+  args:['--user-data-dir='+profile],cwd:packageDir,env:appImage?{...process.env,APPIMAGE_EXTRACT_AND_RUN:'1'}:process.env,chromiumSandbox:true,timeout:30000});
  try{
   const page=await app.firstWindow();page.setDefaultTimeout(15000);
   await page.waitForURL('refshelf://app/index.html');
@@ -58,7 +63,7 @@ async function run(){
   await tile.waitFor({state:'visible'});
   assert.equal(await page.evaluate(()=>typeof window.require),'undefined');
   assert.equal(hash(await fs.readFile(file)),before);
-  console.log('Linux X11 synthetic clipboard and packaged Electron gallery smoke passed; not a Wayland/Niri acceptance');
+  console.log('Linux X11 '+(appImage?'AppImage extraction-and-run':'portable')+' synthetic clipboard and packaged Electron gallery smoke passed; not a Wayland/Niri acceptance');
  }finally{await app.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

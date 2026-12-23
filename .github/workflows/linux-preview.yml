@@ -8,6 +8,8 @@ on:
       - 'crates/**'
       - 'apps/desktop/**'
       - 'tools/package-linux-preview.sh'
+      - 'tools/package-linux-appimage.sh'
+      - 'tools/test-linux-appimage.sh'
       - 'tools/test-linux-desktop-smoke.cjs'
       - 'tools/windows-alpha-licenses.cjs'
       - 'Cargo.*'
@@ -47,7 +49,7 @@ jobs:
       - name: Install disposable X11 test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xclip libgtk-3-0 libnss3 libasound2 libgbm1
+          sudo apt-get install -y xvfb xauth xclip libgtk-3-0 libnss3 libasound2 libgbm1 desktop-file-utils binutils curl squashfs-tools
           npm ci --ignore-scripts --no-audit --no-fund
       - name: Real Linux X11 synthetic clipboard and desktop smoke
         shell: bash
@@ -56,4 +58,17 @@ jobs:
           set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
           test "$#" -eq 1
           REFSHELF_TEST_X11=disposable-xvfb xvfb-run -a node tools/test-linux-desktop-smoke.cjs "$1"
-      # Real Wayland/Niri and owner acceptance are separate gates; no release upload.
+      - name: Wrap manifest-verified Jammy payload as AppImage
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          bash tools/package-linux-appimage.sh "$1"
+      - name: Launch AppImage with its extraction-and-run runtime on disposable X11
+        shell: bash
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview .local/p11-linux-appimage/*/RefShelf-*-linux-x64.AppImage
+          test "$#" -eq 2
+          REFSHELF_TEST_X11=disposable-xvfb xvfb-run -a node tools/test-linux-desktop-smoke.cjs "$1" "$2"
+      # FUSE-mounted AppImage, real Wayland/Niri and owner acceptance are separate gates; no release upload.
