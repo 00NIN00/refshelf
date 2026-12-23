@@ -528,7 +528,14 @@ impl Library {
                         existing
                     } else {
                         let rows: Vec<(String, String)> = {
-                            let mut s=tx.prepare("SELECT f.card_id,f.path FROM source_files f JOIN cards c ON c.id=f.card_id WHERE f.source_id=?1 AND f.file_identity=?2 AND (c.state!='archived' OR c.archived_fingerprint=?3)")?;
+                            #[cfg(windows)]
+                            let identity_query = "SELECT f.card_id,f.path FROM source_files f JOIN cards c ON c.id=f.card_id WHERE f.source_id=?1 AND f.file_identity=?2 AND (c.state!='archived' OR c.archived_fingerprint=?3)";
+                            // Linux inode numbers can be reused after unlink. Identity
+                            // alone cannot establish that the rediscovered path is the
+                            // same file: require both recorded source and card content.
+                            #[cfg(target_os = "linux")]
+                            let identity_query = "SELECT f.card_id,f.path FROM source_files f JOIN cards c ON c.id=f.card_id WHERE f.source_id=?1 AND f.file_identity=?2 AND f.fingerprint=?3 AND ((c.state!='archived' AND c.fingerprint=?3) OR (c.state='archived' AND c.archived_fingerprint=?3))";
+                            let mut s = tx.prepare(identity_query)?;
                             s.query_map(params![source, file_id, fingerprint], |r| {
                                 Ok((r.get(0)?, r.get(1)?))
                             })?
@@ -731,6 +738,93 @@ impl Library {
 mod tests {
     use super::*;
     use crate::{AssignmentPatch, UpdateRequest};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inode_reuse_with_different_bytes_never_transfers_metadata() {
+        let area = tempfile::tempdir().unwrap();
+        let library = Library::init(&area.path().join("library")).unwrap();
+        let source_root = area.path().join("source");
+        fs::create_dir(&source_root).unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets");
+        let first = source_root.join("first.gif");
+        fs::copy(assets.join("orbit.gif"), &first).unwrap();
+        let source = library.add_source(&source_root).unwrap();
+        let result = library.update(UpdateRequest::default()).unwrap();
+        assert_eq!(result.added, 1, "{:?}", result.failures);
+        let id = library
+            .search(&Default::default(), &Default::default())
+            .unwrap()
+            .items[0]
+            .id
+            .clone();
+        let tag = library.create_tag("keep").unwrap();
+        library
+            .update_assignments(
+                std::slice::from_ref(&id),
+                &AssignmentPatch {
+                    add_tags: vec![tag.id.clone()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        library
+            .edit_item(&id, Some("original note"), Some(true))
+            .unwrap();
+        let before = library.item_info(&id).unwrap();
+
+        // Simulate delete + creation with inode reuse deterministically by
+        // seeding the old source row with the replacement's actual identity.
+        fs::remove_file(&first).unwrap();
+        let replacement = source_root.join("replacement.gif");
+        fs::copy(assets.join("pulse.gif"), &replacement).unwrap();
+        let file = identity::open(&replacement).unwrap();
+        let reused = serde_json::to_string(&identity::stamp(&file).unwrap().id).unwrap();
+        drop(file);
+        let conn = rusqlite::Connection::open(library.root.join(db::CATALOG)).unwrap();
+        assert_eq!(
+            conn.execute(
+                "UPDATE source_files SET file_identity=?1 WHERE source_id=?2 AND card_id=?3",
+                params![reused, source.id, id]
+            )
+            .unwrap(),
+            1
+        );
+        drop(conn);
+
+        let result = library.update(UpdateRequest::default()).unwrap();
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        assert_eq!(result.added, 1);
+        let original = library.item_info(&id).unwrap();
+        assert_eq!(original.state, "missing");
+        assert_eq!(original.external_path, before.external_path);
+        assert_eq!(original.fingerprint, before.fingerprint);
+        assert_eq!(original.note, "original note");
+        assert!(original.favorite);
+        assert_eq!(original.tags, vec![tag.id]);
+        let items = library
+            .search(&Default::default(), &Default::default())
+            .unwrap()
+            .items;
+        let new = items
+            .iter()
+            .find(|item| {
+                item.external_path
+                    .as_deref()
+                    .is_some_and(|p| p.ends_with("replacement.gif"))
+            })
+            .unwrap();
+        assert_ne!(new.id, id);
+        let new = library.item_info(&new.id).unwrap();
+        assert_ne!(new.fingerprint, original.fingerprint);
+        assert!(new.tags.is_empty());
+        assert!(new.note.is_empty());
+        assert!(!new.favorite);
+        assert_eq!(
+            fs::read(&replacement).unwrap(),
+            fs::read(assets.join("pulse.gif")).unwrap()
+        );
+    }
 
     #[test]
     fn indexing_keeps_identity_after_external_rename() {
