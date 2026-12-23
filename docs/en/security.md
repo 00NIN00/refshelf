@@ -12,6 +12,7 @@ In a private report, include the version or commit, Windows version, a minimal r
 
 - The [published Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) is portable and not Authenticode-signed by RefShelf. Do not bypass Windows protections. The HTML prototype is not a desktop release.
 - Start with a separate test library and disposable copies of your media. Import copies source files; thumbnails do not overwrite originals.
+- Renaming a file in a connected folder renames the real external original. Rescan the folder if you have replaced, moved or reconnected it; check the displayed file path before confirming.
 - Sending a file to the Windows Recycle Bin is a distinct, confirmed action. On a connected folder it can affect the real external original. There is no silent fallback to permanent deletion.
 - Catalog snapshots preserve metadata, not media files. Keep a separate copy of important media and test recovery on disposable data before relying on it.
 

@@ -11,14 +11,16 @@ use std::{
 };
 
 use windows_sys::Win32::{
+    Foundation::GENERIC_READ,
     Security::Cryptography::{
         BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
         BCryptFinishHash, BCryptHashData,
     },
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_WRITE_THROUGH,
+        FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileRenameInfo,
+        GetFileInformationByHandle, SetFileInformationByHandle,
     },
 };
 
@@ -70,6 +72,70 @@ pub(crate) fn open_for_recycle(path: &Path) -> Result<File, Error> {
     }
     Ok(file)
 }
+
+/// Open a verified regular file with DELETE access for an explicit rename only.
+/// Denying delete/write sharing prevents another normal opener from replacing
+/// this file between hashing and the handle-based rename.
+pub(crate) fn open_for_rename(path: &Path) -> Result<File, Error> {
+    let file = OpenOptions::new()
+        .access_mode(GENERIC_READ | DELETE)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Error::new(
+            ErrorCode::SourceUnavailable,
+            "A regular file is required",
+        ));
+    }
+    Ok(file)
+}
+
+/// A read-only second handle must share delete because the first handle has
+/// DELETE access; it does not itself request delete or write access.
+pub(crate) fn rename_path_matches(path: &Path, file: &File, expected: &Stamp) -> bool {
+    stamp(file).is_ok_and(|actual| actual == *expected)
+        && open_for_recycle(path)
+            .and_then(|current| Ok(stamp(&current)?))
+            .is_ok_and(|actual| actual == *expected)
+}
+
+/// Publish the already checked object, not whatever might now occupy its path.
+/// ReplaceIfExists remains false; parent components are guarded by the caller.
+pub(crate) fn rename_noreplace(file: &File, target: &Path) -> Result<(), Error> {
+    use std::{
+        mem::{offset_of, size_of},
+        os::windows::ffi::OsStrExt,
+    };
+    let filename: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let name_bytes = filename.len() * size_of::<u16>();
+    let offset = offset_of!(FILE_RENAME_INFO, FileName);
+    let bytes = (offset + name_bytes + size_of::<u16>()).max(size_of::<FILE_RENAME_INFO>());
+    let length = u32::try_from(bytes)
+        .map_err(|_| Error::new(ErrorCode::InvalidName, "Rename path too long"))?;
+    let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+    // Aligned zeroed storage covers the fixed header and NUL-terminated
+    // UTF-16 variable-length name, including any ABI padding.
+    let raw = buffer.as_mut_ptr().cast::<u8>();
+    unsafe {
+        let header = raw.cast::<FILE_RENAME_INFO>();
+        (*header).FileNameLength = u32::try_from(name_bytes)
+            .map_err(|_| Error::new(ErrorCode::InvalidName, "Rename path too long"))?;
+        ptr::copy_nonoverlapping(
+            filename.as_ptr(),
+            raw.add(offset).cast::<u16>(),
+            filename.len(),
+        );
+        // RootDirectory NULL, absolute path; ReplaceIfExists=false.
+        if SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, raw.cast(), length) == 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Stamp {
     pub id: [u32; 3],
