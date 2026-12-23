@@ -378,6 +378,8 @@ async function request(method,params,progressId){
  if(progressId!==undefined&&(method!=='item.import'||typeof progressId!=='string'||!/^[1-9]\d{0,14}$/u.test(progressId)))
   throw Error('Недопустимый запрос прогресса.');
  if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
+ if(process.platform==='linux'&&(method==='item.rename'||method==='item.trash'))
+  throw new CoreError('unsupported_platform','Physical file rename and recycling are disabled in the Linux preview.');
  const client=active(),write=isWrite(method);
  if(sourceJob&&write)throw new CoreError('busy','Дождитесь завершения операции с подключённой папкой.');
  if((method==='item.metadata'||method==='item.edit_many')&&!validItemMetadataRequest(method,params))

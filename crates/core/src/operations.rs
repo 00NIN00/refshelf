@@ -20,6 +20,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use crate::{Error, ErrorCode, Library, db, identity, library::recovery};
+#[cfg(windows)]
 use crate::{ItemInfo, item};
 
 #[cfg(all(test, windows))]
@@ -516,10 +517,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return crate::trash::linux::reconcile(library, change);
     }
     #[cfg(target_os = "linux")]
-    if !matches!(
-        intent,
-        Intent::Import(_) | Intent::Rename(RenameIntent { owned: true, .. })
-    ) {
+    if !matches!(intent, Intent::Import(_)) {
         return Err(pending(
             "Finish the pending rename or recycle operation on its original platform",
         ));
@@ -642,6 +640,7 @@ pub(crate) fn run(
     })
 }
 
+#[cfg(windows)]
 impl Library {
     pub fn rename(&self, id: &str, new_name: &str) -> Result<ItemInfo, Error> {
         if !recovery::valid_destination_name(new_name) {
@@ -670,13 +669,6 @@ impl Library {
                 "The card has no primary file",
             ));
         };
-        #[cfg(target_os = "linux")]
-        if !owned {
-            return Err(Error::new(
-                ErrorCode::UnsupportedPlatform,
-                "Linux preview only renames owned files, not connected originals",
-            ));
-        }
         let name = match old.extension().and_then(|extension| extension.to_str()) {
             Some(extension) => format!("{new_name}.{extension}"),
             None => new_name.to_owned(),

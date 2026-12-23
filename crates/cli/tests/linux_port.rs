@@ -104,11 +104,11 @@ fn truncated_and_symlink_files_are_rejected_without_catalog_changes() {
 }
 
 #[test]
-fn owned_rename_and_home_trash_preserve_bytes_and_receipt() {
+fn linux_preview_rejects_owned_moves_even_after_path_swap() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path().join("library");
     let lib = Library::init(&root).unwrap();
-    let source = area.path().join("Сова.gif");
+    let source = area.path().join("source.gif");
     fs::copy(fixture(), &source).unwrap();
     let bytes = fs::read(&source).unwrap();
     let r = lib.import(ImportRequest {
@@ -116,10 +116,18 @@ fn owned_rename_and_home_trash_preserve_bytes_and_receipt() {
         ..Default::default()
     });
     let id = r.added[0].id.clone();
-    let renamed = lib.rename(&id, "Новая сова").unwrap();
-    let original = root.join(renamed.own_path.unwrap());
-    assert_eq!(fs::read(&original).unwrap(), bytes);
-    assert!(original.ends_with("Новая сова.gif"));
+    let card = lib.item_info(&id).unwrap();
+    let rel = card.own_path.unwrap();
+    let path = root.join(&rel);
+    let moved = path.with_file_name("original-held.gif");
+    fs::rename(&path, &moved).unwrap();
+    let replacement = b"unrelated file must stay at the original name";
+    fs::write(&path, replacement).unwrap();
+    let revision = lib.info().unwrap().catalog_revision;
+    assert_eq!(
+        lib.rename(&id, "unsafe move").unwrap_err().code().as_str(),
+        "unsupported_platform"
+    );
     let xdg = area.path().join("xdg-data");
     let out = Command::new(env!("CARGO_BIN_EXE_refshelf"))
         .env("XDG_DATA_HOME", &xdg)
@@ -130,25 +138,18 @@ fn owned_rename_and_home_trash_preserve_bytes_and_receipt() {
         .arg("--json")
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    assert!(!original.exists());
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["failed"][0]["code"], "unsupported_platform");
+    assert!(!xdg.exists());
     assert_eq!(fs::read(&source).unwrap(), bytes);
-    let mut files = fs::read_dir(xdg.join("Trash/files")).unwrap();
-    let f = files.next().unwrap().unwrap().path();
-    assert!(files.next().is_none());
-    assert_eq!(fs::read(&f).unwrap(), bytes);
-    let info = xdg.join("Trash/info").join(format!(
-        "{}.trashinfo",
-        f.file_name().unwrap().to_string_lossy()
-    ));
-    let record = fs::read_to_string(info).unwrap();
-    assert!(record.starts_with("[Trash Info]\nPath=/"));
-    assert!(record.contains("DeletionDate="));
-    assert_eq!(lib.item_info(&id).unwrap().state, "archived");
+    assert_eq!(fs::read(&moved).unwrap(), bytes);
+    assert_eq!(fs::read(&path).unwrap(), replacement);
+    assert_eq!(
+        lib.item_info(&id).unwrap().own_path.as_deref(),
+        Some(rel.as_str())
+    );
+    assert_eq!(lib.info().unwrap().catalog_revision, revision);
 }
 
 #[test]
@@ -235,4 +236,66 @@ fn pending_linux_trash_receipt_recovers_without_deleting() {
     assert_eq!(lib.item_info(&id).unwrap().state, "archived");
     assert_eq!(fs::read(&target).unwrap(), bytes);
     assert!(!original.exists());
+}
+
+#[test]
+fn stale_linux_trash_receipt_retains_journal_and_both_originals() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let lib = Library::init(&root).unwrap();
+    let source = area.path().join("original.gif");
+    fs::copy(fixture(), &source).unwrap();
+    let bytes = fs::read(&source).unwrap();
+    let report = lib.import(ImportRequest {
+        sources: vec![source.clone().into()],
+        ..Default::default()
+    });
+    let id = report.added[0].id.clone();
+    let card = lib.item_info(&id).unwrap();
+    let rel = card.own_path.unwrap();
+    let original = root.join(&rel);
+    let m = fs::metadata(&original).unwrap();
+    let xdg = area.path().join("xdg");
+    for path in [
+        xdg.join("Trash"),
+        xdg.join("Trash/files"),
+        xdg.join("Trash/info"),
+    ] {
+        fs::create_dir_all(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let name = "refshelf-cancelled.gif";
+    let target = xdg.join("Trash/files").join(name);
+    let info = xdg.join("Trash/info").join(format!("{name}.trashinfo"));
+    let receipt = format!(
+        "[Trash Info]\nPath={}\nDeletionDate=2026-12-23T12:00:00\n",
+        original.display()
+    );
+    fs::write(&info, &receipt).unwrap();
+    let intent = serde_json::json!({"LinuxTrash":{"id":id,"original":rel,"fingerprint":card.fingerprint.unwrap(),"size":m.len(),"file_id":[m.dev(),m.ino()],"name":name,"info":receipt}});
+    let conn = rusqlite::Connection::open(root.join("catalog.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO pending_file_operation VALUES(1,?1)",
+        [intent.to_string()],
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_refshelf"))
+        .env("XDG_DATA_HOME", &xdg)
+        .arg("update")
+        .arg(&root)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+    assert!(!target.exists());
+    assert_eq!(fs::read_to_string(info).unwrap(), receipt);
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM pending_file_operation", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
 }

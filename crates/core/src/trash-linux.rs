@@ -1,20 +1,19 @@
-//! Freedesktop home trash: same-filesystem owned files only.
-//! https://specifications.freedesktop.org/trash/latest/
-//! Persist a recoverable receipt before archiving the catalog card. Never
-//! fall back to permanent deletion or to unverified cross-device copying.
-use super::{TrashFailure, TrashReport, TrashedItem};
+//! Physical recycling is disabled in this preview: Linux does not offer a
+//! rename conditional on the source inode. Keep recovery of earlier
+//! development-only receipts conservative and never create or delete files.
+use super::{TrashFailure, TrashReport};
 use crate::{
-    Error, ErrorCode, Library, db, identity, item,
+    Error, ErrorCode, Library, identity,
     operations::{self, Intent},
 };
 use refshelf_platform_linux as platform;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -47,12 +46,8 @@ fn trash_root() -> Result<PathBuf, Error> {
         .ok_or_else(|| unsupported("Linux home data directory is unavailable"))?;
     Ok(data.join("Trash"))
 }
-fn private_dir(path: &Path, create: bool) -> Result<std::fs::File, Error> {
-    let mut guards = if create {
-        platform::ensure_dirs(path)?
-    } else {
-        platform::directories(path)?
-    };
+fn private_dir(path: &Path) -> Result<std::fs::File, Error> {
+    let mut guards = platform::directories(path)?;
     let file = guards
         .pop()
         .ok_or_else(|| unsupported("Missing Linux trash directory"))?;
@@ -64,18 +59,18 @@ fn private_dir(path: &Path, create: bool) -> Result<std::fs::File, Error> {
     }
     Ok(file)
 }
-fn receipt_paths(change: &LinuxTrashIntent, create: bool) -> Result<(PathBuf, PathBuf), Error> {
+fn receipt_paths(change: &LinuxTrashIntent) -> Result<(PathBuf, PathBuf), Error> {
     if !change.name.starts_with("refshelf-")
         || !crate::library::recovery::valid_destination_name(&change.name)
     {
         return Err(pending("Invalid Linux trash receipt name"));
     }
     let root = trash_root()?;
-    private_dir(&root, create)?;
+    private_dir(&root)?;
     let files = root.join("files");
     let info = root.join("info");
-    private_dir(&files, create)?;
-    private_dir(&info, create)?;
+    private_dir(&files)?;
+    private_dir(&info)?;
     Ok((
         files.join(&change.name),
         info.join(format!("{}.trashinfo", change.name)),
@@ -125,7 +120,7 @@ fn percent(path: &Path) -> Result<String, Error> {
 
 pub(crate) fn reconcile(library: &Library, change: &LinuxTrashIntent) -> Result<(), Error> {
     let original = operations::own_file(library, &change.original)?;
-    let (target, info) = receipt_paths(change, false)?;
+    let (target, info) = receipt_paths(change)?;
     // Refuse to use a journal that doesn't describe this exact original path.
     let path_line = format!("Path={}", percent(&original)?);
     let lines: Vec<_> = change.info.lines().collect();
@@ -152,6 +147,16 @@ pub(crate) fn reconcile(library: &Library, change: &LinuxTrashIntent) -> Result<
     match (exists(&original)?, exists(&target)?) {
         (true, false) => {
             check_file(&original, change)?;
+            if exists(&info)? {
+                check_receipt(&info, change)?;
+                // No inode-conditional unlink exists either. Do not remove a
+                // pathname that another process might replace, or clear the
+                // journal and leave a seemingly completed phantom receipt.
+                return Err(pending(format!(
+                    "Incomplete Linux trash receipt; original is intact. Preserve the journal and review {}",
+                    info.display()
+                )));
+            }
             operations::finalize(library, None)?;
         }
         (false, true) => {
@@ -183,122 +188,21 @@ pub(crate) fn reconcile(library: &Library, change: &LinuxTrashIntent) -> Result<
     }
     Ok(())
 }
-fn recycle(library: &Library, id: &str, cancel: Option<&AtomicBool>) -> Result<TrashedItem, Error> {
-    let check = || {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            Err(Error::new(ErrorCode::Cancelled, "Trash cancelled"))
-        } else {
-            Ok(())
-        }
-    };
-    check()?;
-    let _guard = operations::lock(library)?;
-    operations::reconcile(library)?;
-    let connection = db::read(&library.root)?;
-    let item = item::read(&connection, id)?;
-    if item.state != "available" {
-        return Err(Error::new(
-            ErrorCode::SourceUnavailable,
-            "Primary file is unavailable",
-        ));
-    }
-    let original = item.own_path.as_deref().ok_or_else(|| {
-        unsupported("Linux preview only recycles owned files, not connected originals")
-    })?;
-    let path = operations::own_file(library, original)?;
-    let expected_hash = item
-        .fingerprint
-        .as_deref()
-        .ok_or_else(|| pending("No verified file fingerprint"))?;
-    let size = item
-        .byte_size
-        .and_then(|n| u64::try_from(n).ok())
-        .ok_or_else(|| pending("No verified file size"))?;
-    let mut file = identity::open(&path)?;
-    let stamp = identity::stamp(&file)?;
-    if stamp.size != size
-        || identity::stream(&mut file, std::io::sink(), check)? != (expected_hash.to_owned(), size)
-    {
-        return Err(Error::new(
-            ErrorCode::Conflict,
-            "Primary file bytes changed",
-        ));
-    }
-    identity::unchanged(&path, &file, &stamp)?;
-    let nonce: String =
-        connection.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
-    let name = format!(
-        "refshelf-{nonce}.{}",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("media")
-    );
-    let change = LinuxTrashIntent {
-        id: id.into(),
-        original: original.into(),
-        fingerprint: expected_hash.into(),
-        size,
-        file_id: stamp.id,
-        name,
-        info: format!(
-            "[Trash Info]\nPath={}\nDeletionDate={}\n",
-            percent(&path)?,
-            platform::local_timestamp()?
-        ),
-    };
-    let (target, info) = receipt_paths(&change, true)?;
-    let dirs = identity::directories(
-        target
-            .parent()
-            .ok_or_else(|| pending("Missing trash parent"))?,
-    )?;
-    if dirs.last().unwrap().metadata()?.dev() != stamp.id[0] {
-        return Err(unsupported(
-            "Home trash is on another filesystem; no file was deleted",
-        ));
-    }
-    check()?;
-    let intent = Intent::LinuxTrash(change);
-    operations::record(library, &intent)?;
-    let Intent::LinuxTrash(change) = &intent else {
-        unreachable!()
-    };
-    // First reserve the unique .trashinfo, then publish the file without overwrite.
-    let mut receipt = platform::create_new(&info)?;
-    receipt.write_all(change.info.as_bytes())?;
-    receipt.sync_all()?;
-    identity::directories(
-        info.parent()
-            .ok_or_else(|| pending("Missing info parent"))?,
-    )?
-    .last()
-    .unwrap()
-    .sync_all()?;
-    check()?;
-    identity::unchanged(&path, &file, &stamp)?;
-    platform::publish_noreplace(&path, &target)?;
-    reconcile(library, change)?;
-    Ok(TrashedItem {
-        id: id.into(),
-        path: path.display().to_string(),
-    })
-}
 impl Library {
-    pub fn trash(&self, ids: &[String], cancel: Option<&AtomicBool>) -> TrashReport {
-        let mut result = TrashReport::default();
+    pub fn trash(&self, ids: &[String], _: Option<&AtomicBool>) -> TrashReport {
         let mut seen = std::collections::HashSet::new();
-        for id in ids {
-            if !seen.insert(id) {
-                continue;
-            }
-            match recycle(self, id, cancel) {
-                Ok(item) => result.trashed.push(item),
-                Err(error) => result.failed.push(TrashFailure {
+        TrashReport {
+            trashed: Vec::new(),
+            failed: ids
+                .iter()
+                .filter(|id| seen.insert(*id))
+                .map(|id| TrashFailure {
                     id: id.clone(),
                     path: None,
-                    code: error.code().as_str(),
-                    message: error.to_string(),
-                }),
-            }
+                    code: "unsupported_platform",
+                    message: "Physical recycling is disabled in the Linux preview until safe race-resistant moves are verified".into(),
+                })
+                .collect(),
         }
-        result
     }
 }

@@ -134,6 +134,7 @@ async function stageDroppedFiles(){
  sameConnection();return {picks,failed};
 }
 contextBridge.exposeInMainWorld('refshelf',Object.freeze({
+ platform:process.platform,
  request,
  updateThumbnailDemand:input=>ipcRenderer.send('rs:thumbnail-demand',input),
  onImportProgress:(fn)=>{
