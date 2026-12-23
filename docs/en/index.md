@@ -7,7 +7,7 @@
 - [Getting started](getting-started.md): download, first library, import, search and working with your media.
 - [Formats and compatibility](formats.md): supported media, Windows requirements and known alpha limitations.
 
-- [Windows alpha.2 candidate notes](windows-alpha2.md): changes since alpha.1.
+- [Windows alpha.2 release notes](windows-alpha2.md): changes since alpha.1.
 
 ## Automation
 
@@ -21,4 +21,4 @@
 - [License and third-party notices](licenses.md): understand the source and demo-media licenses.
 - [Project status and roadmap](project.md): current release, planned improvements and engineering history.
 
-[Published Windows alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) · [Questions and suggestions](https://github.com/00NIN00/refshelf/issues)
+[Published Windows alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) · [Questions and suggestions](https://github.com/00NIN00/refshelf/issues)

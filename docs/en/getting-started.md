@@ -4,17 +4,17 @@
 
 ## Download and verify
 
-1. Download `RefShelf-0.1.0-alpha.1-windows-x64.zip` and its matching `.sha256` from the [official release](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1). This is the portable Windows x64 alpha, not an installer. Node.js and Rust are not needed to run it.
+1. Download `RefShelf-0.1.0-alpha.2-windows-x64.zip` and its matching `.sha256` from the [official release](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2). This is the portable Windows x64 alpha, not an installer. Node.js and Rust are not needed to run it.
 2. Open PowerShell in the download folder and run:
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\RefShelf-0.1.0-alpha.1-windows-x64.zip'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\RefShelf-0.1.0-alpha.2-windows-x64.zip'
    ```
 
-   Compare the entire result with the release checksum: `819a9197fefa1268fbe1db67fb1a7f0e3c3a53858560df1490cbb4c452759fa5`. Do not open a mismatched archive. The checksum identifies the bytes, not the publisher.
+   Compare the entire result with the release checksum: `a85a57074c9ade39133f3705424e370256e6cb77e0682d5442f3da9275f0a6aa`. Do not open a mismatched archive. The checksum identifies the bytes, not the publisher.
 3. Extract **everything** into a writable folder and run `RefShelf.exe` there. Keep its supporting files together. The build is unsigned. If Windows or organizational policy blocks it, stop; do not disable protections. See [security](security.md).
 
-For the next Windows build, see [0.1.0-alpha.2 candidate notes](windows-alpha2.md). This guide currently links to the last published archive.
+See [the alpha.2 release notes](windows-alpha2.md) for what changed since alpha.1.
 
 ## Make a small test library
 
@@ -24,7 +24,7 @@ Choose **＋ Импорт** (Import), select a few test files, optionally assign
 
 ### Smart collections
 
-In the published 0.1.0-alpha.1 ZIP, **＋** beside **Умные коллекции** (Smart collections) saves the current search. In a build that includes the rule editor, **＋** opens a blank rule and the bookmark beside Search starts from the effective search conditions. To change a saved rule, select **…** beside the collection in the left sidebar, then **Изменить правило** (Edit rule). Choose included and excluded tags and any other conditions. The count shows how many files match the draft. Only **Сохранить** (Save) changes the collection; **Отмена** (Cancel) keeps its previous rule. Matching files join smart collections automatically; manually add files only to manual collections. Existing rules keep their original exclusion logic.
+In alpha.2, **＋** beside **Умные коллекции** (Smart collections) opens a blank rule and the bookmark beside Search starts from the effective search conditions. To change a saved rule, select **…** beside the collection in the left sidebar, then **Изменить правило** (Edit rule). Choose included and excluded tags and any other conditions. The count shows how many files match the draft. Only **Сохранить** (Save) changes the collection; **Отмена** (Cancel) keeps its previous rule. Matching files join smart collections automatically; manually add files only to manual collections. Existing rules keep their original exclusion logic.
 
 | Outside a text field | Result |
 | --- | --- |
@@ -37,15 +37,15 @@ In the published 0.1.0-alpha.1 ZIP, **＋** beside **Умные коллекци
 
 ## Connect an existing folder
 
-The published 0.1.0-alpha.1 ZIP connects folders through the [CLI](cli.md). In a build that includes the connected-folder interface, open **Подключённые папки** (Connected folders) in the sidebar and choose **Подключить папку** (Connect folder). This indexes files where they are, without copying or moving them. Use **Импорт** (Import) when you want a separate library copy.
+Open **Подключённые папки** (Connected folders) in the sidebar and choose **Подключить папку** (Connect folder). This indexes files where they are, without copying or moving them. Use **Импорт** (Import) when you want a separate library copy. You can also manage sources through the [CLI](cli.md).
 
 You can rescan one folder or all connected folders and review warnings and failures. The progress bar fills as files are checked once their number is known. Discovery is indeterminate; for multiple folders, the bar tracks the current folder rather than an estimated overall percentage. Folder availability reflects the last check, not live monitoring. Disconnecting a folder leaves its originals alone. Cards with no other usable copy may disappear from search, but their metadata stays in the catalog.
 
-In builds that include estimated remaining time, import and folder-scan progress show a rough duration only when the observed work rate supports it. While discovering files, an estimate is unavailable. A folder scan estimates the current folder rather than all remaining folders. Slow drives may take longer, especially for large files and decoding; the estimate can change.
+Import and folder-scan progress show a rough duration only when the observed work rate supports it. While discovering files, an estimate is unavailable. A folder scan estimates the current folder rather than all remaining folders. Slow drives may take longer, especially for large files and decoding; the estimate can change.
 
 ## Read notifications
 
-In builds that include the bulk action, open **Уведомления** (Notifications) and choose **Прочитать все** (Mark all as read). It marks the unread notifications already shown in the panel without deleting their history. New notifications that arrive during the action stay unread. This action is not in the published 0.1.0-alpha.1 ZIP.
+Open **Уведомления** (Notifications) and choose **Прочитать все** (Mark all as read). It marks the unread notifications already shown in the panel without deleting their history. New notifications that arrive during the action stay unread.
 
 ## Protect your originals
 

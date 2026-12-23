@@ -7,7 +7,7 @@ The portable skill is the [`skills/refshelf` folder](../../skills/refshelf/), wi
 ## Install and try it safely
 
 1. Copy the entire `refshelf` skill folder into a skill directory supported by your agent client. Refresh its skill list or start a new session according to that client's instructions.
-2. Separately extract the [official Windows portable ZIP](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1). The CLI is `resources\refshelf.exe` inside the extracted ZIP. See [Getting started](getting-started.md) for the application package and [CLI guide](cli.md) for commands.
+2. Separately extract the [official Windows portable ZIP](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2). The CLI is `resources\refshelf.exe` inside the extracted ZIP. See [Getting started](getting-started.md) for the application package and [CLI guide](cli.md) for commands.
 3. Give the agent the trusted CLI path and the exact path to a disposable library. Start read-only, for example: “Use the RefShelf skill with this CLI and this library. Check the library and list its tags. Do not change files or catalog entries.”
 
 The skill is portable between clients that support Agent Skills. How Codex, OpenGhost, OpenCode or another client discovers skills, and whether it has permission to run commands on the Windows machine, depends on that client and its configuration. Discovery has not been verified in every client. Without skill discovery you can still use the CLI directly. Nothing here opens a library, grants terminal access or bypasses approvals.

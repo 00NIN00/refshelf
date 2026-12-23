@@ -2,7 +2,7 @@
 
 [English version](en/getting-started.md) · [Русская версия](ru/getting-started.md)
 
-Download the [Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1), verify the ZIP checksum, extract the **whole** archive and run `RefShelf.exe`. Check with `Get-FileHash -Algorithm SHA256 -LiteralPath path-to-downloaded.zip` in PowerShell. This build is unsigned; do not disable Windows protections.
+Download the [Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2), verify the ZIP checksum, extract the **whole** archive and run `RefShelf.exe`. Check with `Get-FileHash -Algorithm SHA256 -LiteralPath path-to-downloaded.zip` in PowerShell. This build is unsigned; do not disable Windows protections.
 
 Скачайте архив со страницы релиза, сверьте SHA-256, распакуйте целиком и запустите RefShelf.exe. Начните с тестовой библиотеки.
 
@@ -10,7 +10,7 @@ Download the [Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/ta
 
 1. **Создать библиотеку** (Create library): choose a new, empty folder, separate from your existing media. **Открыть библиотеку** (Open library) reopens a RefShelf folder.
 2. **＋ Импорт** (Import): add a few copies of test files. In **Импорт медиа** (Import media), optionally choose tags or a manual collection, then press **Добавить** (Add). The library stores copies; importing does not move your source files. Identical originals are reported as duplicates.
-3. Select a card. Use **Добавить тег** (Add tag) in the right pane, then try **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** to open the full preview. Use **＋** next to **Умные коллекции** (Smart collections) to save the current query.
+3. Select a card. Use **Добавить тег** (Add tag) in the right pane, then try **Поиск файлов и тегов** (Search files and tags). Double-click or press **Space** to open the full preview. Use **＋** next to **Умные коллекции** (Smart collections) to create a blank rule or use the bookmark beside Search to start with the current query. In the collection’s **…** menu, select **Изменить правило** (Edit rule).
 
 Для первого запуска хватит трёх действий: создайте пустую библиотеку, импортируйте несколько тестовых файлов и добавьте тег к одной карточке. Затем найдите карточку по тегу и откройте её пробелом. Для важной медиатеки сначала сделайте отдельную копию.
 
@@ -45,7 +45,7 @@ $cli = '.\resources\refshelf.exe'
 ## Protect your originals · Сохранность файлов
 
 - **В системную корзину** (Move to Recycle Bin) affects the actual file, including an external original from a connected folder. It is not the same as removing a tag or collection membership. RefShelf does not silently fall back to permanent deletion.
-- Automatic catalog snapshots preserve **metadata**, not media backups. For a full backup, close RefShelf and copy the library folder to a separate location; keep separate backups of any connected external sources. The standalone CLI manages connected folders, lists snapshots and restores to a **new folder**. See [CLI guide](API.md); don't experiment on your only copy.
+- Automatic catalog snapshots preserve **metadata**, not media backups. For a full backup, close RefShelf and copy the library folder to a separate location; keep separate backups of any connected external sources. Connected folders can be managed directly in the desktop app or through the standalone CLI. The CLI lists snapshots and restores to a **new folder**. See [CLI guide](API.md); don't experiment on your only copy.
 - If a connection is lost, **Открыть заново** (Reopen) reconnects without replaying previous changes. Check whether the last action completed before retrying it. **Полная проверка видео** (Full video check) needs a compatible FFmpeg; the faster default is not a playback guarantee.
 
 Корзина затрагивает настоящий файл. Снимки каталога сохраняют разметку, а не все оригиналы. Храните отдельную копию своей медиатеки и внешних папок.
@@ -59,4 +59,4 @@ To list catalog snapshots and recover one after closing RefShelf, open PowerShel
 
 Open the new folder in RefShelf and verify the result before changing the old library. Restoration uses available matching originals; missing files are not recreated from metadata. For an interrupted database transaction, follow the separate `library recover` procedure in the [CLI guide](API.md).
 
-See [alpha formats, known limitations and build evidence](WINDOWS-ALPHA-NOTES.md).
+See [current release notes](en/windows-alpha2.md), [formats and limitations](en/formats.md) and [verified build evidence](STATUS.md).

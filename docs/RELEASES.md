@@ -1,6 +1,6 @@
 # Releases · Публикация RefShelf
 
-The [public Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) is the unsigned archive approved at G6, source 8ca52e8. The downloaded digest was verified; see [artifact details](STATUS.md). The owner selected Windows 0.1.0-alpha.2 ahead of Linux on 2026-12-23. See the [candidate notes](en/windows-alpha2.md) and [русские примечания](ru/windows-alpha2.md). The checklist below is the process for each candidate; selecting a version does not replace the exact artifact approval at G6.
+The [published Windows x64 alpha.2](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) is the unsigned archive approved at G6, source `9cd4775`. The downloaded ZIP and checksum were independently verified after publication. See [artifact details](STATUS.md), [English release notes](en/windows-alpha2.md) and [русские примечания](ru/windows-alpha2.md). The [first public alpha.1](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) is historical and unchanged. The owner selected the Windows release before Linux on 2026-12-23. The checklist below is the process for each candidate; selecting a version does not replace the exact artifact approval at G6.
 
 ## Windows x64 alpha candidate · Подготовка
 

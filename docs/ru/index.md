@@ -21,4 +21,4 @@
 - [Лицензии сторонних материалов](licenses.md): лицензии исходного кода и демомедиа.
 - [Состояние и планы проекта](project.md): текущий релиз, будущие улучшения и история разработки.
 
-[Опубликованная Windows alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) · [Вопросы и предложения](https://github.com/00NIN00/refshelf/issues)
+[Опубликованная Windows alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) · [Вопросы и предложения](https://github.com/00NIN00/refshelf/issues)
