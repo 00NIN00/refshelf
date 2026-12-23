@@ -56,3 +56,30 @@ test('proof requires actual keyboard press and release on a Wayland receiver',()
   assert.throws(()=>assertWaylandKeyTrace('wl_keyboard#19.key(10, 20, 46, 1)\nwl_keyboard#19.key(11, 21, 47, 0)'),/keyboard press and release/u);
   assert.throws(()=>assertWaylandKeyTrace('no receiver key event'),/keyboard press and release/u);
 });
+
+
+test('scoped path guard refuses escaped or substituted fixture files before reading',t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const {scopedRegularFile,ownedMediaPath}=require('./lib/wayland-smoke-support.cjs');
+  const area=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'refshelf-scope-unit-'));
+  t.after(()=>fs.rmSync(area,{recursive:true,force:true}));
+  const library=path.join(area,'library'),media=path.join(library,'media');
+  const source=path.join(media,'fixture #%.png'),outside=path.join(area,'excluded.png');
+  fs.mkdirSync(media,{recursive:true});fs.writeFileSync(source,'fixture');fs.writeFileSync(outside,'excluded');
+  assert.equal(ownedMediaPath(library,'media/fixture #%.png'),source);
+  assert.equal(scopedRegularFile(media,source),source);
+  assert.throws(()=>scopedRegularFile(media,outside),/scope/u);
+  assert.throws(()=>scopedRegularFile(media,'fixture #%.png'),/absolute/u);
+  assert.throws(()=>scopedRegularFile(media,media),/scope/u);
+  assert.throws(()=>ownedMediaPath(library,'media/../excluded.png'),/owned media path/u);
+  assert.throws(()=>ownedMediaPath(library,'../excluded.png'),/owned media path/u);
+  assert.throws(()=>ownedMediaPath(library,outside),/owned media path/u);
+  assert.throws(()=>ownedMediaPath(library,'catalog.sqlite'),/owned media path/u);
+  if(process.platform==='linux'){
+    const link=path.join(media,'linked.png');fs.symlinkSync(outside,link);
+    assert.throws(()=>scopedRegularFile(media,link),/scope|regular/u);
+    const redirected=path.join(media,'redirected');fs.symlinkSync(area,redirected,'dir');
+    assert.throws(()=>scopedRegularFile(media,path.join(redirected,'excluded.png')),/scope/u);
+  }
+  assert.equal(fs.readFileSync(outside,'utf8'),'excluded');
+});

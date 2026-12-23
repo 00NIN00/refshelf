@@ -110,4 +110,19 @@ function assertWaylandKeyTrace(trace) {
   }
   assert.fail('No actual Wayland keyboard press and release evidence');
 }
-module.exports={fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId, swayNativeView, assertWaylandKeyTrace};
+// Fail closed if a future CLI/clipboard regression reports a path outside the
+// newly created synthetic fixture. Validate lexical scope before filesystem
+// lookup, then refuse resolved aliases and non-regular files before any read.
+function scopedRegularFile(base,candidate) {
+  assert.ok(typeof candidate==='string' && path.isAbsolute(candidate) && path.normalize(candidate)===candidate && !candidate.includes('\0'), 'Expected an absolute normalized fixture path');
+  const relative=path.relative(base,candidate);
+  assert.ok(path.isAbsolute(base) && relative && relative!=='..' && !relative.startsWith('..'+path.sep) && !path.isAbsolute(relative), 'File escaped synthetic fixture scope');
+  assert.ok(fs.realpathSync(base)===base && fs.realpathSync(candidate)===candidate, 'Resolved file escaped or aliased synthetic fixture scope');
+  assert.ok(fs.lstatSync(candidate).isFile(), 'Expected a regular fixture file');
+  return candidate;
+}
+function ownedMediaPath(library,relative) {
+  assert.ok(typeof relative==='string' && relative.startsWith('media/') && relative.split('/').every(part=>part && part!=='.' && part!=='..' && !/[\\:\x00]/u.test(part)), 'Expected a safe relative owned media path');
+  return scopedRegularFile(path.join(library,'media'),path.join(library,...relative.split('/')));
+}
+module.exports={fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId, swayNativeView, assertWaylandKeyTrace, scopedRegularFile, ownedMediaPath};

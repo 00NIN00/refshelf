@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {pathToFileURL} = require('node:url');
-const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId, swayNativeView, assertWaylandKeyTrace} = require('./lib/wayland-smoke-support.cjs');
+const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId, swayNativeView, assertWaylandKeyTrace, scopedRegularFile, ownedMediaPath} = require('./lib/wayland-smoke-support.cjs');
 const root = path.resolve(__dirname,'..');
 const hash = data=>crypto.createHash('sha256').update(data).digest('hex');
 function command(exe,args,options={}){
@@ -90,17 +90,19 @@ async function run(){
   await fs.writeFile(a,fixturePng(16,12,[12,34,56,255]),{flag:'wx',mode:0o600});
   await fs.writeFile(b,fixturePng(11,7,[100,30,200,255]),{flag:'wx',mode:0o600});
   await fs.writeFile(c,fixturePng(5,9,[250,20,10,255]),{flag:'wx',mode:0o600});
-  const fixtureHashes=new Map(await Promise.all([a,b,c].map(async p=>[p,hash(await fs.readFile(p))])));
+  const fixtureHashes=new Map(await Promise.all([a,b,c].map(async p=>[p,hash(await fs.readFile(scopedRegularFile(inputs,p)))])));
   const parse=args=>JSON.parse(command(cli,[...args,'--json'],{encoding:'utf8'}));
   const nativePaste=async name=>{
     const staging=path.join(run,name);await fs.mkdir(staging,{mode:0o700});
     const r=JSON.parse(command(cli,['exchange-native','paste'],{input:JSON.stringify({directory:staging}),encoding:'utf8'}));
-    assert.deepEqual(r.failed,[]);return r.picks;
+    assert.deepEqual(r.failed,[]);
+    for(const pick of r.picks)if(pick.kind==='pixels')scopedRegularFile(staging,pick.path);
+    return r.picks;
   };
   const info=parse(['library','init',library]);
   const imported=parse(['import',library,a]).added[0];assert.ok(imported.id);
-  const original=path.join(library,imported.own_path);
-  assert.equal(hash(await fs.readFile(original)),fixtureHashes.get(a));
+  const original=ownedMediaPath(library,imported.own_path);
+  assert.equal(hash(await fs.readFile(scopedRegularFile(path.join(library,'media'),original))),fixtureHashes.get(a));
   await fs.mkdir(profile,{mode:0o700});
   await fs.writeFile(path.join(profile,'last-library.json'),JSON.stringify({directory:library,id:info.library_id}),{mode:0o600,flag:'wx'});
   // Preserve stderr for Playwright's inspector handshake and capture a separate
@@ -138,16 +140,16 @@ async function run(){
     const checkFiles=async expected=>{
       const uris=parseLocalUriList(externalRead('text/uri-list').toString('utf8'));
       assert.deepEqual(uris,expected);
-      for(const p of uris)assert.ok((await fs.stat(p)).isFile());
+      for(const p of uris)scopedRegularFile(path.join(library,'media'),p);
     };
     const checkPixels=async bytes=>{
       const png=externalRead('image/png');assert.ok(png.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')));
       assert.deepEqual(await decodedPixels(app,png),await decodedPixels(app,bytes));
     };
-    const aBytes=await fs.readFile(a),cBytes=await fs.readFile(c);
+    const aBytes=await fs.readFile(scopedRegularFile(inputs,a)),cBytes=await fs.readFile(scopedRegularFile(inputs,c));
     // CLI -> external clients and external clients -> CLI.
     const copied=parse(['clipboard','copy',library,imported.id]);assert.deepEqual(copied.copied,[imported.id]);assert.deepEqual(copied.failed,[]);
-    await checkFiles([original]);assert.equal(hash(await fs.readFile(original)),fixtureHashes.get(a));
+    await checkFiles([original]);assert.equal(hash(await fs.readFile(scopedRegularFile(path.join(library,'media'),original))),fixtureHashes.get(a));
     console.log('PASS CLI to native wl-paste: exact file URI and original bytes verified.');
     externalCopy('text/uri-list',Buffer.from(`${pathToFileURL(b)}\r\n`));
     assert.deepEqual(await nativePaste('paste-uri'),[{path:b,kind:'file'}]);
@@ -157,7 +159,7 @@ async function run(){
     console.log('PASS CLI to native wl-paste: PNG MIME and decoded pixels verified.');
     externalCopy('image/png',cBytes);
     const pastedPixels=await nativePaste('paste-png');assert.equal(pastedPixels.length,1);assert.equal(pastedPixels[0].kind,'pixels');
-    assert.equal(hash(await fs.readFile(pastedPixels[0].path)),fixtureHashes.get(c));
+    assert.equal(hash(await fs.readFile(scopedRegularFile(path.join(run,'paste-png'),pastedPixels[0].path))),fixtureHashes.get(c));
     console.log('PASS native wl-copy to CLI: PNG bytes and hash verified.');
     if(mode==='nested-cli'){
       assert.equal(parse(['library','check',library]).integrity,'ok');
@@ -274,13 +276,13 @@ async function run(){
       const newId=nextIds.find(id=>!initialIds.includes(id));assert.ok(newId);initialIds.push(newId);
       const details=parse(['item','info',library,newId]);
       assert.ok(details.own_path,'Imported GUI pick has no owned path');
-      assert.equal(hash(await fs.readFile(path.join(library,details.own_path))),expectedHash);
+      assert.equal(hash(await fs.readFile(ownedMediaPath(library,details.own_path))),expectedHash);
       console.log('PASS GUI native clipboard import:',mime,'owned SHA-256 matches source fixture.');
     }
     await pasteViaGui('text/uri-list',Buffer.from(`${pathToFileURL(b)}\r\n`),path.basename(b),fixtureHashes.get(b));
     await pasteViaGui('image/png',cBytes,'clipboard.png',fixtureHashes.get(c));
-    for(const [name,before] of fixtureHashes)assert.equal(hash(await fs.readFile(name)),before);
-    assert.equal(hash(await fs.readFile(original)),fixtureHashes.get(a));
+    for(const [name,before] of fixtureHashes)assert.equal(hash(await fs.readFile(scopedRegularFile(inputs,name))),before);
+    assert.equal(hash(await fs.readFile(scopedRegularFile(path.join(library,'media'),original))),fixtureHashes.get(a));
     assert.equal(parse(['library','check',library]).integrity,'ok');
     assert.deepEqual(pageErrors,[]);
     console.log('PASS '+mode+': actual native Wayland file URI and PNG clipboard round-trips via CLI and app shortcuts, imported bytes and originals verified. No file-manager drag/drop or Niri claim.');
