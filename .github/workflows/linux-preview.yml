@@ -1,0 +1,46 @@
+name: Linux x64 preview
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'apps/desktop/**'
+      - 'tools/package-linux-preview.sh'
+      - 'tools/windows-alpha-licenses.cjs'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/linux-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - name: Node checks
+        working-directory: apps/desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run typecheck
+          npm run build
+      - name: Package, extract and verify CLI
+        run: tools/package-linux-preview.sh --install-dependencies
+      # Real Wayland/Niri and owner acceptance are separate gates; no release upload.

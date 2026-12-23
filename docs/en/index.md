@@ -22,3 +22,5 @@
 - [Project status and roadmap](project.md): current release, planned improvements and engineering history.
 
 [Published Windows alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) · [Questions and suggestions](https://github.com/00NIN00/refshelf/issues)
+
+- [Linux x64 development preview](linux-preview.md)
