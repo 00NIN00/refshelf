@@ -11,6 +11,7 @@ on:
       - rust-toolchain.toml
       - .node-version
       - tools/package-windows-alpha.ps1
+      - tools/test-windows-source-integrity.cjs
       - tools/package-windows-portable.ps1
       - tools/set-windows-app-identity.ps1
       - tools/windows-alpha-licenses.cjs
@@ -31,6 +32,7 @@ on:
       - rust-toolchain.toml
       - .node-version
       - tools/package-windows-alpha.ps1
+      - tools/test-windows-source-integrity.cjs
       - tools/package-windows-portable.ps1
       - tools/set-windows-app-identity.ps1
       - tools/windows-alpha-licenses.cjs
