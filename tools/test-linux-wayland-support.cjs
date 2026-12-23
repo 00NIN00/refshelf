@@ -32,3 +32,12 @@ test('refuses inherited X11, Wayland socket fd, and non-CI sessions', () => {
   assert.throws(() => validateEnvironment({...base,DISPLAY:':0'}), /native Wayland/);
   assert.throws(() => validateEnvironment({...base,WAYLAND_SOCKET:'3'}), /native Wayland/);
 });
+
+test('extracts only the unique private Weston X output ID from the recorded backend log',()=>{
+  const sample='[13:14:49.438] x11 output 1400x900, window id 2097157\n[13:14:49.438] Output screen0 enabled';
+  const {westonOutputId}=require('./lib/wayland-smoke-support.cjs');
+  assert.equal(westonOutputId(sample),'2097157');
+  assert.throws(()=>westonOutputId('x11 output 1400x900, window id 0'),/unique private Weston/u);
+  assert.throws(()=>westonOutputId(sample+'\n[13:14:50.000] x11 output 1400x900, window id 2097158'),/unique private Weston/u);
+  assert.throws(()=>westonOutputId(sample.replace('1400x900','800x600')),/dimensions/u);
+});

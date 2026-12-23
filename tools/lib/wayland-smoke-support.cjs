@@ -77,4 +77,11 @@ function assertWaylandTrace(trace) {
   const surfaces=[...trace.matchAll(/xdg_wm_base[@#]\d+\.get_xdg_surface\([^\r\n]*?\bwl_surface([@#]\d+)\)/gu)].map(match=>match[1]);
   assert.ok(surfaces.some(id=>trace.includes(`wl_surface${id}.commit(`)), 'No native Wayland xdg surface commit evidence');
 }
-module.exports={fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace};
+function westonOutputId(log) {
+  const matches=[...log.matchAll(/\bx11 output (\d+)x(\d+), window id ([1-9]\d*)\s*$/gmu)];
+  assert.equal(matches.length,1,'Expected a unique private Weston X output ID');
+  const [,width,height,id]=matches[0];
+  assert.deepEqual([width,height],['1400','900'],'Unexpected Weston X output dimensions');
+  return id;
+}
+module.exports={fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId};

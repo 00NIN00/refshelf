@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {pathToFileURL} = require('node:url');
-const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace} = require('./lib/wayland-smoke-support.cjs');
+const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId} = require('./lib/wayland-smoke-support.cjs');
 const root = path.resolve(__dirname,'..');
 const hash = data=>crypto.createHash('sha256').update(data).digest('hex');
 function command(exe,args,options={}){
@@ -27,16 +27,15 @@ function hostFocus() {
   // Xvfb has no window manager to assign X input focus automatically. Focus
   // only its unique Weston output, then click INSIDE that output so Weston
   // grants keyboard focus to a native Wayland client. No synthetic DOM input.
-  const ids=xdo(['search','--onlyvisible','--maxdepth','1','--name','.']).split(/\r?\n/u);
-  assert.equal(ids.length,1,'Expected a single named top-level Xvfb host window');
-  const id=ids[0];assert.match(id,/^\d+$/u);
-  const title=xdo(['getwindowname',id]);assert.match(title,/weston/iu,'Outer window is not Weston');
+  // Weston 9 logs its own X output window ID, even when no WM_NAME is
+  // exposed to xdotool on a bare Xvfb display. Use only that exact ID.
+  const id=westonOutputId(require('node:fs').readFileSync(path.join(process.env.REFSHELF_WAYLAND_TMP,'weston.log'),'utf8'));
   const geometry=xdo(['getwindowgeometry','--shell',id]);
   assert.match(geometry,/^WIDTH=1400$/mu);assert.match(geometry,/^HEIGHT=900$/mu);
   xdo(['windowfocus','--sync',id]);
   assert.equal(xdo(['getwindowfocus','-f']),id,'Xvfb did not focus the Weston host');
   xdo(['mousemove','--window',id,'700','450','click','1']);
-  return {id,title,geometry};
+  return {id,geometry};
 }
 function externalCopy(mime,data) {
   // wl-copy is a separate real Wayland client. Redirect stdio so the serving
