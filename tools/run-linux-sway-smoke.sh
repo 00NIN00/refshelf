@@ -18,6 +18,9 @@ if [[ "${1-}" != --session ]]; then
   export XDG_RUNTIME_DIR="$run/runtime" TMPDIR="$run/tmp"
   export REFSHELF_WAYLAND_MODE=sway XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway LIBGL_ALWAYS_SOFTWARE=1
   unset DISPLAY XAUTHORITY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK I3SOCK DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID DBUS_SESSION_BUS_WINDOWID
+  # The runtime really is fresh here, before the private D-Bus daemon can
+  # create its own artifacts. After D-Bus, reject stale compositor endpoints.
+  [[ -z "$(ls -A -- "$XDG_RUNTIME_DIR")" ]] || { echo 'Fresh runtime directory is not empty' >&2; exit 1; }
   exec dbus-run-session -- bash "$root/tools/run-linux-sway-smoke.sh" --session "$package"
 fi
 [[ $# == 2 && "${REFSHELF_WAYLAND_MODE-}" == sway && -n "${DBUS_SESSION_BUS_ADDRESS-}" ]]
@@ -25,7 +28,13 @@ package="$2"; run="${REFSHELF_WAYLAND_TMP:?}"
 [[ "$run" == "$RUNNER_TEMP"/refshelf-wayland-sway.???????? && "$XDG_RUNTIME_DIR" == "$run/runtime" && "$HOME" == "$run/home" ]]
 [[ "$(stat -c '%u:%a' "$run")" == "$(id -u):700" && "$(stat -c '%u:%a' "$XDG_RUNTIME_DIR")" == "$(id -u):700" ]]
 [[ -z "${DISPLAY-}${XAUTHORITY-}${WAYLAND_DISPLAY-}${WAYLAND_SOCKET-}${SWAYSOCK-}${I3SOCK-}" ]]
-[[ -z "$(ls -A -- "$XDG_RUNTIME_DIR")" ]] || { echo 'Runtime directory is not empty' >&2; exit 1; }
+# D-Bus may have created its own entries in the freshly allocated private
+# runtime. It must not have existing Wayland/Sway sockets (or their lockfiles).
+echo 'Private runtime entries after D-Bus startup:'
+ls -Al -- "$XDG_RUNTIME_DIR"
+shopt -s nullglob
+existing_compositor_endpoints=("$XDG_RUNTIME_DIR"/wayland-* "$XDG_RUNTIME_DIR"/sway-ipc.*)
+(( ${#existing_compositor_endpoints[@]} == 0 )) || { echo 'Unexpected pre-existing compositor endpoint' >&2; exit 1; }
 cat >"$run/sway.conf" <<'CONFIG'
 xwayland disable
 output * mode --custom 1400x900
