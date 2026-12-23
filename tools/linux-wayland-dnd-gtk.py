@@ -53,6 +53,10 @@ def emit(event, **fields):
 window=Gtk.Window(title='RefShelf synthetic GTK native drag')
 window.set_decorated(False)
 window.set_default_size(360,820)
+# Keep a fixed client geometry before the first xdg configure; a late
+# tiled-to-floating resize can retain the original maximized allocation.
+window.set_size_request(360,820)
+window.set_resizable(False)
 box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
 window.add(box)
 src=Gtk.EventBox()

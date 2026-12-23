@@ -41,6 +41,10 @@ output * mode --custom 1400x900
 default_border none
 focus_follows_mouse no
 CONFIG
+if [[ "${REFSHELF_TEST_DND-}" == disposable-sway-pointer ]]; then
+  # Float the fixed-size GTK fixture on initial mapping, not after tiling it.
+  echo 'for_window [app_id="^refshelf-dnd-gtk$"] floating enable, border none, move position 1020 px 20 px' >>"$run/sway.conf"
+fi
 sway --version
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
   sway --config "$run/sway.conf" --debug >"$run/sway.log" 2>&1 &

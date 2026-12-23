@@ -126,7 +126,8 @@ async function main(){
     // Two exact independent compositor-managed windows, never use guessed
     // desktop coordinates or fake drag events.
     swayWindowCommand(appView.id,'floating enable, border none, resize set width 980 px height 820 px, move position 15 px 20 px');
-    swayWindowCommand(gtkView.id,'floating enable, border none, resize set width 360 px height 820 px, move position 1020 px 20 px');
+    // GTK is fixed-size and floated by its initial map rule, never tiled first.
+    swayWindowCommand(gtkView.id,'move position 1020 px 20 px');
     swayWindowCommand(appView.id,'focus');
     const layout=await until(async()=>{
       gtk.healthy();
