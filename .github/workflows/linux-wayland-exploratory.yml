@@ -3,7 +3,7 @@ on:
   # Intentionally separate / non-required. A changed test is exercised on its PR;
   # unrelated product PRs are not held up by an unvalidated test environment.
   pull_request:
-    branches: [main]
+    branches: [main, codex/p11-linux-next-review]
     paths:
       - '.github/workflows/linux-wayland-exploratory.yml'
       - 'tools/run-linux-wayland-smoke.sh'
