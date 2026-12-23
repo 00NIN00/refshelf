@@ -1,7 +1,5 @@
-//! Physical recycling is disabled in this preview: Linux does not offer a
-//! rename conditional on the source inode. Keep recovery of earlier
-//! development-only receipts conservative and never create or delete files.
-use super::{TrashFailure, TrashReport};
+//! Legacy development-only trash receipt recovery. New physical moves use
+//! the staged Linux journal in linux_move; this path never moves/deletes files.
 use crate::{
     Error, ErrorCode, Library, identity,
     operations::{self, Intent},
@@ -13,7 +11,6 @@ use std::{
     io::Read,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -33,7 +30,7 @@ fn pending(message: impl Into<String>) -> Error {
 fn unsupported(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::UnsupportedPlatform, message)
 }
-fn trash_root() -> Result<PathBuf, Error> {
+pub(crate) fn trash_root() -> Result<PathBuf, Error> {
     let data = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -102,7 +99,7 @@ fn check_file(path: &Path, change: &LinuxTrashIntent) -> Result<(), Error> {
     }
     Ok(())
 }
-fn percent(path: &Path) -> Result<String, Error> {
+pub(crate) fn percent(path: &Path) -> Result<String, Error> {
     use std::fmt::Write as _;
     let raw = path
         .to_str()
@@ -187,22 +184,4 @@ pub(crate) fn reconcile(library: &Library, change: &LinuxTrashIntent) -> Result<
         }
     }
     Ok(())
-}
-impl Library {
-    pub fn trash(&self, ids: &[String], _: Option<&AtomicBool>) -> TrashReport {
-        let mut seen = std::collections::HashSet::new();
-        TrashReport {
-            trashed: Vec::new(),
-            failed: ids
-                .iter()
-                .filter(|id| seen.insert(*id))
-                .map(|id| TrashFailure {
-                    id: id.clone(),
-                    path: None,
-                    code: "unsupported_platform",
-                    message: "Physical recycling is disabled in the Linux preview until safe race-resistant moves are verified".into(),
-                })
-                .collect(),
-        }
-    }
 }

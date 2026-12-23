@@ -378,8 +378,6 @@ async function request(method,params,progressId){
  if(progressId!==undefined&&(method!=='item.import'||typeof progressId!=='string'||!/^[1-9]\d{0,14}$/u.test(progressId)))
   throw Error('Недопустимый запрос прогресса.');
  if(!allowed.has(method)||!record(params))throw Error('Недопустимый запрос');
- if(process.platform==='linux'&&(method==='item.rename'||method==='item.trash'))
-  throw new CoreError('unsupported_platform','Physical file rename and recycling are disabled in the Linux preview.');
  const client=active(),write=isWrite(method);
  if(sourceJob&&write)throw new CoreError('busy','Дождитесь завершения операции с подключённой папкой.');
  if((method==='item.metadata'||method==='item.edit_many')&&!validItemMetadataRequest(method,params))
@@ -405,7 +403,7 @@ async function request(method,params,progressId){
   if(method==='item.trash'){
    if(dialogOpen||!Array.isArray(params.ids)||!params.ids.length||params.ids.length>512||params.ids.some(i=>typeof i!=='string'))throw Error('Недопустимый выбор');
    const ids=[...new Set(params.ids)];dialogOpen=true;
-   try{const {response}=await dialog.showMessageBox(win,{type:'warning',title:'Корзина Windows',message:'Переместить выбранные файлы в системную корзину?',detail:'Карточек: '+ids.length+'. Если файл находится в подключённой папке, в корзину попадёт внешний оригинал.',buttons:['Отмена','В корзину'],defaultId:0,cancelId:0,noLink:true});
+   try{const {response}=await dialog.showMessageBox(win,{type:'warning',title:process.platform==='linux'?'Системная корзина Linux':'Корзина Windows',message:'Переместить выбранные файлы в системную корзину?',detail:'Карточек: '+ids.length+(process.platform==='linux'?'. Только собственные файлы библиотеки на той же файловой системе; подключённые оригиналы не перемещаются.':'. Если файл находится в подключённой папке, в корзину попадёт внешний оригинал.'),buttons:['Отмена','В корзину'],defaultId:0,cancelId:0,noLink:true});
    if(response!==1)throw Error('Операция отменена');}finally{dialogOpen=false;}
    params={ids};
   }

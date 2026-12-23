@@ -9,7 +9,7 @@
   "scripts": {
     "build": "vite build",
     "start": "electron .",
-    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs src/main/exchange.test.cjs src/main/child.test.cjs src/main/thumbnails.test.cjs src/main/open-original.test.cjs src/main/open-original-ipc.test.cjs src/renderer/tagDeletion.test.cjs src/renderer/progressEta.test.cjs",
+    "test": "node --test src/main/bridge.test.cjs src/main/import-grants.test.cjs src/main/exchange.test.cjs src/main/child.test.cjs src/main/thumbnails.test.cjs src/main/open-original.test.cjs src/main/open-original-ipc.test.cjs src/renderer/tagDeletion.test.cjs src/renderer/progressEta.test.cjs src/renderer/fileMoves.test.cjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
