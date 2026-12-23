@@ -20,7 +20,7 @@ use windows_sys::Win32::{
         BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_WRITE_THROUGH,
         FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileRenameInfo,
-        GetFileInformationByHandle, SetFileInformationByHandle,
+        GetFileInformationByHandle, GetVolumeInformationByHandleW, SetFileInformationByHandle,
     },
 };
 
@@ -99,6 +99,56 @@ pub(crate) fn rename_path_matches(path: &Path, file: &File, expected: &Stamp) ->
         && open_for_recycle(path)
             .and_then(|current| Ok(stamp(&current)?))
             .is_ok_and(|actual| actual == *expected)
+}
+
+fn stable_rename_file_id(filesystem: &str) -> bool {
+    // BY_HANDLE_FILE_INFORMATION documents stable 64-bit NTFS IDs; FAT's
+    // directory-entry-derived ID can change on rename. ReFS needs 128-bit IDs.
+    // Unknown filesystems, including exFAT, are not verified for this protocol.
+    filesystem.eq_ignore_ascii_case("NTFS")
+}
+
+pub(crate) fn require_rename_volume(file: &File) -> Result<(), Error> {
+    // Query the exact pinned file's volume, never a path that can be redirected.
+    let mut name = [0u16; 261];
+    // Other outputs are optional. The buffer remains valid for the call.
+    if unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    } == 0
+    {
+        return Err(Error::new(
+            ErrorCode::UnsupportedPlatform,
+            format!(
+                "Safe file rename requires a verified NTFS volume; volume could not be identified ({}). File was not renamed.",
+                io::Error::last_os_error()
+            ),
+        ));
+    }
+    let filesystem = name
+        .iter()
+        .position(|&n| n == 0)
+        .and_then(|end| String::from_utf16(&name[..end]).ok())
+        .filter(|name| !name.is_empty());
+    if filesystem.as_deref().is_some_and(stable_rename_file_id) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorCode::UnsupportedPlatform,
+            format!(
+                "Safe file rename requires NTFS. Detected filesystem: {}. File was not renamed.",
+                filesystem.as_deref().unwrap_or("unknown")
+            ),
+        ))
+    }
 }
 
 /// Publish the already checked object, not whatever might now occupy its path.
@@ -336,5 +386,21 @@ mod directory_guard_tests {
         assert!(fs::rename(&source, area.path().join("replacement")).is_err());
         drop(guard);
         fs::rename(&source, area.path().join("replacement")).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod rename_filesystem_tests {
+    use super::*;
+    #[test]
+    fn stable_rename_identity_policy_accepts_only_ntfs() {
+        for name in ["NTFS", "ntfs", "NtFs"] {
+            assert!(stable_rename_file_id(name), "{name}");
+        }
+        for name in [
+            "FAT", "FAT32", "exFAT", "ReFS", "UDF", "CDFS", "", "NTFS ", "UNKNOWN",
+        ] {
+            assert!(!stable_rename_file_id(name), "{name}");
+        }
     }
 }

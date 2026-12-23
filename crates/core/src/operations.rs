@@ -608,6 +608,8 @@ fn run_rename(
     expected: &identity::Stamp,
 ) -> Result<(), Error> {
     let (old, new) = paths(library, intent)?;
+    // Reject unsupported file-identity semantics before journaling or renaming.
+    identity::require_rename_volume(file)?;
     record(library, intent)?;
     if !identity::rename_path_matches(&old, file, expected) {
         return Err(pending(
