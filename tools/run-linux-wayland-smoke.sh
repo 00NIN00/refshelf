@@ -8,7 +8,7 @@ umask 077
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 if [[ "${1-}" != --session ]]; then
   mode="${1-}"
-  [[ $# == 2 && "$mode" =~ ^(headless|nested|nested-gtk)$ ]] || { echo 'Usage: run-linux-wayland-smoke.sh <headless|nested|nested-gtk> <extracted-package>' >&2; exit 2; }
+  [[ $# == 2 && "$mode" =~ ^(headless|nested-cli|nested|nested-gtk)$ ]] || { echo 'Usage: run-linux-wayland-smoke.sh <headless|nested-cli|nested|nested-gtk> <extracted-package>' >&2; exit 2; }
   package="$(realpath -e -- "$2")"
   test -x "$package/RefShelf" && test -x "$package/resources/refshelf"
   export RUNNER_TEMP="$(realpath -e -- "${RUNNER_TEMP:?Runner temp required}")"
@@ -28,7 +28,7 @@ if [[ "${1-}" != --session ]]; then
   exec dbus-run-session -- xvfb-run -a -s '-screen 0 1400x900x24' bash "$root/tools/run-linux-wayland-smoke.sh" --session "$mode" "$package"
 fi
 
-[[ $# == 3 && "${2-}" =~ ^(headless|nested|nested-gtk)$ && "${2-}" == "${REFSHELF_WAYLAND_MODE-}" ]]
+[[ $# == 3 && "${2-}" =~ ^(headless|nested-cli|nested|nested-gtk)$ && "${2-}" == "${REFSHELF_WAYLAND_MODE-}" ]]
 mode="$2"; package="$3"; run="${REFSHELF_WAYLAND_TMP:?}"
 [[ "$run" == "$RUNNER_TEMP"/refshelf-wayland-*.???????? && "$XDG_RUNTIME_DIR" == "$run/runtime" && "$HOME" == "$run/home" && ! -e "$XDG_RUNTIME_DIR/refshelf-ci-wayland" ]]
 [[ "$(stat -c '%u:%a' "$run")" == "$(id -u):700" && "$(stat -c '%u:%a' "$XDG_RUNTIME_DIR")" == "$(id -u):700" ]]

@@ -7,18 +7,34 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {pathToFileURL} = require('node:url');
-const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId} = require('./lib/wayland-smoke-support.cjs');
+const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId, swayNativeView, assertWaylandKeyTrace} = require('./lib/wayland-smoke-support.cjs');
 const root = path.resolve(__dirname,'..');
 const hash = data=>crypto.createHash('sha256').update(data).digest('hex');
 function command(exe,args,options={}){
   return execFileSync(exe,args,{timeout:30000,killSignal:'SIGKILL',maxBuffer:16*1024*1024,...options});
 }
-function nativeKey(key) {
-  // xdotool talks ONLY to the outer Xvfb host, so the input reaches Weston and
-  // the native Wayland client via a real compositor seat, not CDP keyboard events.
-  const env={...process.env,DISPLAY:process.env.REFSHELF_WAYLAND_HOST_DISPLAY,XAUTHORITY:process.env.REFSHELF_WAYLAND_HOST_XAUTHORITY};
-  delete env.WAYLAND_DISPLAY;
-  command('/usr/bin/xdotool',['key','--clearmodifiers',key],{env});
+function nativeKey(key,trace) {
+  const offset=require('node:fs').statSync(trace).size;
+  if(process.env.REFSHELF_WAYLAND_MODE==='sway'){
+    const args={'ctrl+c':['-M','ctrl','-k','c','-m','ctrl'],'ctrl+shift+c':['-M','ctrl','-M','shift','-k','c','-m','shift','-m','ctrl'],'ctrl+v':['-M','ctrl','-k','v','-m','ctrl']}[key];
+    assert.ok(args,'Unexpected test shortcut');
+    const sent=require('node:child_process').spawnSync('/usr/bin/wtype',['-s','100',...args,'-s','120'],{
+      env:{...process.env,WAYLAND_DEBUG:'client'},encoding:'utf8',timeout:4000
+    });
+    assert.equal(sent.status,0,sent.error?.message||sent.stderr);
+    assert.match(sent.stderr,/zwp_virtual_keyboard_v1[@#]\d+\.key\(/u,'No native virtual-keyboard sender proof');
+    console.log('Native wtype sender emitted',key);
+  } else {
+    // xdotool talks ONLY to the outer Xvfb host; Weston delivers to native seat.
+    const env={...process.env,DISPLAY:process.env.REFSHELF_WAYLAND_HOST_DISPLAY,XAUTHORITY:process.env.REFSHELF_WAYLAND_HOST_XAUTHORITY};
+    delete env.WAYLAND_DISPLAY;
+    command('/usr/bin/xdotool',['key','--clearmodifiers',key],{env});
+  }
+  return offset;
+}
+function swayMessage(...args){
+  assert.equal(process.env.REFSHELF_WAYLAND_MODE,'sway');
+  return JSON.parse(command('/usr/bin/swaymsg',['-s',process.env.SWAYSOCK,'-r',...args],{encoding:'utf8',timeout:3000}));
 }
 function hostFocus() {
   const env={...process.env,DISPLAY:process.env.REFSHELF_WAYLAND_HOST_DISPLAY,XAUTHORITY:process.env.REFSHELF_WAYLAND_HOST_XAUTHORITY};
@@ -143,6 +159,12 @@ async function run(){
     const pastedPixels=await nativePaste('paste-png');assert.equal(pastedPixels.length,1);assert.equal(pastedPixels[0].kind,'pixels');
     assert.equal(hash(await fs.readFile(pastedPixels[0].path)),fixtureHashes.get(c));
     console.log('PASS native wl-copy to CLI: PNG bytes and hash verified.');
+    if(mode==='nested-cli'){
+      assert.equal(parse(['library','check',library]).integrity,'ok');
+      assert.deepEqual(pageErrors,[]);
+      console.log('PASS named Weston nested CLI-only scope (no GUI keys or drag claim).');
+      return;
+    }
     // Optional real GUI toolkit client (independent of wl-clipboard readers).
     if(mode==='nested-gtk'){
       parse(['clipboard','copy',library,imported.id]);
@@ -157,6 +179,28 @@ async function run(){
     // GUI shortcut -> actual IPC -> native MIME. Unlike CDP keyboard emulation,
     // xdotool drives the private X11 host input seat; Weston delivers to the app.
     const focusApp=async()=>{
+      if(mode==='sway'){
+        const pid=await app.evaluate(()=>process.pid);
+        const view=()=>swayNativeView(swayMessage('-t','get_tree'),pid);
+        const candidate=view();
+        const reply=swayMessage('[con_id='+candidate.id+'] focus');
+        assert.ok(reply.length===1&&reply[0].success===true,'Sway explicitly rejected native view focus');
+        const deadline=Date.now()+8000;
+        let last;
+        do{
+          last={sway:view().focused,native:await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFocused()),renderer:await page.evaluate(()=>document.hasFocus())};
+          if(last.sway&&last.native&&last.renderer){
+            await tile.click(); // select real card; shortcut event is native wtype.
+            last={sway:view().focused,native:await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFocused()),renderer:await page.evaluate(()=>document.hasFocus())};
+            if(last.sway&&last.native&&last.renderer){
+              console.log('Confirmed actual Sway native xdg_shell focus:',JSON.stringify({id:candidate.id,pid,app_id:candidate.app_id,last}));
+              return;
+            }
+          }
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }while(Date.now()<deadline);
+        assert.fail('Sway did not grant native focus: '+JSON.stringify({id:candidate.id,pid,last}));
+      }
       await app.evaluate(({BrowserWindow})=>{const win=BrowserWindow.getAllWindows()[0];win.maximize();win.focus();});
       // Weston configures/resizes the native window asynchronously. Wait for
       // its actual maximized client viewport before clicking the output.
@@ -185,14 +229,24 @@ async function run(){
       } while(Date.now()<deadline);
       assert.fail('Compositor did not focus the native Electron window: '+JSON.stringify({host,last}));
     };
+    const verifyKey=async offset=>{
+      const deadline=Date.now()+2000;let failure;
+      do{
+        try{assertWaylandKeyTrace((await fs.readFile(trace)).subarray(offset).toString('utf8'));console.log('PASS actual Wayland keyboard receiver press/release');return;}
+        catch(error){failure=error;}
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }while(Date.now()<deadline);
+      throw failure;
+    };
     const toast=message=>page.locator('.toast').filter({hasText:message}).waitFor({state:'visible'});
-    await focusApp();nativeKey('ctrl+c');await toast('Файлов в буфере: 1');await checkFiles([original]);
-    await focusApp();nativeKey('ctrl+shift+c');await toast('Скопировано в буфер обмена');await checkPixels(aBytes);
+    await focusApp();const filesKey=nativeKey('ctrl+c',trace);await toast('Файлов в буфере: 1');await checkFiles([original]);await verifyKey(filesKey);
+    await focusApp();const pixelsKey=nativeKey('ctrl+shift+c',trace);await toast('Скопировано в буфер обмена');await checkPixels(aBytes);await verifyKey(pixelsKey);
     await focusApp();
     const initialIds=await page.locator('[data-item-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.itemId));
     async function pasteViaGui(mime,bytes,expectedName,expectedHash){
-      externalCopy(mime,bytes);await focusApp();nativeKey('ctrl+v');
+      externalCopy(mime,bytes);await focusApp();const pasteKey=nativeKey('ctrl+v',trace);
       const dlg=page.locator('dialog[open]');await dlg.getByRole('heading',{name:'Импорт медиа'}).waitFor();
+      await verifyKey(pasteKey);
       await dlg.locator('.import-file-name').filter({hasText:expectedName}).waitFor();
       const before=await page.locator('[data-item-id]').count();
       await dlg.getByRole('button',{name:'Добавить',exact:true}).click();
@@ -210,7 +264,7 @@ async function run(){
     assert.equal(hash(await fs.readFile(original)),fixtureHashes.get(a));
     assert.equal(parse(['library','check',library]).integrity,'ok');
     assert.deepEqual(pageErrors,[]);
-    console.log('PASS nested Weston: actual native Wayland file URI and PNG clipboard round-trips via CLI and app shortcuts, imported bytes and originals verified. No file-manager drag/drop or Niri claim.');
+    console.log('PASS '+mode+': actual native Wayland file URI and PNG clipboard round-trips via CLI and app shortcuts, imported bytes and originals verified. No file-manager drag/drop or Niri claim.');
   } finally {await app.close();}
 }
 run().catch(error=>{console.error(error);console.error('Exploratory test did not pass; native desktop acceptance remains unverified.');process.exitCode=1;});

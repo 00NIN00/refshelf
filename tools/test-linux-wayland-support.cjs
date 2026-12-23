@@ -41,3 +41,18 @@ test('extracts only the unique private Weston X output ID from the recorded back
   assert.throws(()=>westonOutputId(sample+'\n[13:14:50.000] x11 output 1400x900, window id 2097158'),/unique private Weston/u);
   assert.throws(()=>westonOutputId(sample.replace('1400x900','800x600')),/dimensions/u);
 });
+
+test('matches exactly one native Sway window by owning process and rejects Xwayland',()=>{
+  const {swayNativeView}=require('./lib/wayland-smoke-support.cjs');
+  const view={id:42,pid:13,app_id:'refshelf',shell:'xdg_shell',window:null,focused:true};
+  assert.deepEqual(swayNativeView({nodes:[{floating_nodes:[view]}]},13),view);
+  assert.throws(()=>swayNativeView({nodes:[{...view,shell:'xwayland',window:20}]},13),/unique native Sway view/u);
+  assert.throws(()=>swayNativeView({nodes:[view,{...view,id:43}]},13),/unique native Sway view/u);
+  assert.throws(()=>swayNativeView({nodes:[view]},14),/unique native Sway view/u);
+});
+test('proof requires actual keyboard press and release on a Wayland receiver',()=>{
+  const {assertWaylandKeyTrace}=require('./lib/wayland-smoke-support.cjs');
+  assert.doesNotThrow(()=>assertWaylandKeyTrace('wl_keyboard#19.key(10, 20, 46, 1)\nwl_keyboard#19.key(11, 21, 46, 0)'));
+  assert.throws(()=>assertWaylandKeyTrace('wl_keyboard#19.key(10, 20, 46, 1)\nwl_keyboard#19.key(11, 21, 47, 0)'),/keyboard press and release/u);
+  assert.throws(()=>assertWaylandKeyTrace('no receiver key event'),/keyboard press and release/u);
+});

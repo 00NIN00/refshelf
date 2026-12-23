@@ -42,8 +42,9 @@ function parseLocalUriList(text) {
   });
 }
 function validateEnvironment(env=process.env) {
-  assert.ok(process.platform==='linux' && env.CI==='true' && env.GITHUB_ACTIONS==='true' && env.REFSHELF_TEST_WAYLAND==='disposable-weston', 'Only disposable GitHub runner sessions are allowed');
-  assert.ok(['headless','nested','nested-gtk'].includes(env.REFSHELF_WAYLAND_MODE), 'Unknown test mode');
+  const sway=env.REFSHELF_WAYLAND_MODE==='sway';
+  assert.ok(process.platform==='linux' && env.CI==='true' && env.GITHUB_ACTIONS==='true' && env.REFSHELF_TEST_WAYLAND===(sway?'disposable-sway':'disposable-weston'), 'Only disposable GitHub runner sessions are allowed');
+  assert.ok(['headless','nested-cli','nested','nested-gtk','sway'].includes(env.REFSHELF_WAYLAND_MODE), 'Unknown test mode');
   assert.ok(!env.DISPLAY && !env.WAYLAND_SOCKET, 'Require native Wayland only; inherited DISPLAY/socket fd refused');
   const base = env.REFSHELF_WAYLAND_TMP;
   assert.ok(base && env.RUNNER_TEMP && path.isAbsolute(base) && path.isAbsolute(env.RUNNER_TEMP), 'Private test directory is required');
@@ -56,7 +57,8 @@ function validateEnvironment(env=process.env) {
   assert.equal(env.XDG_DATA_HOME,path.join(base,'data'));
   assert.equal(env.XDG_CACHE_HOME,path.join(base,'cache'));
   assert.equal(env.TMPDIR,path.join(base,'tmp'));
-  assert.equal(env.WAYLAND_DISPLAY,'refshelf-ci-wayland');
+  if(sway)assert.match(env.WAYLAND_DISPLAY||'',/^wayland-\d+$/u);
+  else assert.equal(env.WAYLAND_DISPLAY,'refshelf-ci-wayland');
   assert.equal(env.XDG_SESSION_TYPE,'wayland');
   const uid=process.getuid();
   for (const p of [base,runtime,env.HOME,env.XDG_CONFIG_HOME,env.XDG_DATA_HOME,env.XDG_CACHE_HOME,env.TMPDIR]) {
@@ -64,6 +66,11 @@ function validateEnvironment(env=process.env) {
   }
   const socket=fs.lstatSync(path.join(runtime,env.WAYLAND_DISPLAY));
   assert.ok(socket.isSocket()&&socket.uid===uid,'Private native Wayland socket is absent');
+  if(sway){
+    const match=/^sway-ipc\.(\d+)\.(\d+)\.sock$/u.exec(path.basename(env.SWAYSOCK||''));
+    assert.ok(env.SWAYSOCK&&path.dirname(env.SWAYSOCK)===runtime&&match&&match[1]===String(uid)&&Number(match[2])>0,'Private Sway IPC socket required');
+    const ipc=fs.lstatSync(env.SWAYSOCK);assert.ok(ipc.isSocket()&&ipc.uid===uid,'Sway IPC socket is not private');
+  }
   assert.ok(env.DBUS_SESSION_BUS_ADDRESS && !env.DBUS_SESSION_BUS_ADDRESS.includes('autolaunch'), 'Private D-Bus session is required');
   if (env.REFSHELF_WAYLAND_MODE.startsWith('nested')) {
     assert.ok(/^:[0-9]+(?:\.[0-9]+)?$/u.test(env.REFSHELF_WAYLAND_HOST_DISPLAY||''),'Disposable Xvfb host display required for nested input');
@@ -84,4 +91,23 @@ function westonOutputId(log) {
   assert.deepEqual([width,height],['1400','900'],'Unexpected Weston X output dimensions');
   return id;
 }
-module.exports={fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId};
+function swayNativeView(tree,pid) {
+  assert.ok(Number.isInteger(pid)&&pid>0);
+  const views=[];
+  function walk(node){
+    if(node.pid===pid&&node.shell==='xdg_shell'&&node.window==null&&typeof node.app_id==='string'&&node.app_id&&Number.isInteger(node.id)&&node.id>0)views.push(node);
+    for(const child of [...(node.nodes||[]),...(node.floating_nodes||[])])walk(child);
+  }
+  walk(tree);assert.equal(views.length,1,'Expected a unique native Sway view owned by app PID');
+  return views[0];
+}
+function assertWaylandKeyTrace(trace) {
+  const presses=new Set();
+  for(const key of trace.matchAll(/wl_keyboard([@#]\d+)\.key\(\s*\d+,\s*\d+,\s*(\d+),\s*([01])\)/gu)){
+    const id=key[1]+':'+key[2];
+    if(key[3]==='1')presses.add(id);
+    else if(presses.has(id))return;
+  }
+  assert.fail('No actual Wayland keyboard press and release evidence');
+}
+module.exports={fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace, westonOutputId, swayNativeView, assertWaylandKeyTrace};
