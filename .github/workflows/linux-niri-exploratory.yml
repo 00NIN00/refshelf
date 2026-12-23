@@ -1,0 +1,46 @@
+name: Niri nested exploratory smoke (not full desktop)
+on:
+  pull_request:
+    branches: [codex/p11-wayland-probe]
+    paths:
+      - '.github/workflows/linux-niri-exploratory.yml'
+      - 'tools/run-linux-niri-smoke.sh'
+      - 'tools/test-linux-niri-smoke.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-niri-exploratory-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  niri-nested:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Validate isolated Niri test source
+        run: |
+          bash -n tools/run-linux-niri-smoke.sh
+          node --check tools/test-linux-niri-smoke.cjs
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install host application test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y weston dbus-x11 libgtk-3-0 libnss3 libasound2 libgbm1 wl-clipboard
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package exact Linux preview
+        run: tools/package-linux-preview.sh --install-dependencies
+      - name: Pinned Fedora Niri compositor and sandboxed native Wayland gallery
+        env:
+          REFSHELF_TEST_NIRI: disposable-niri
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          bash tools/run-linux-niri-smoke.sh "$1"
