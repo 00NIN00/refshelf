@@ -8,6 +8,10 @@ on:
       - '.github/workflows/linux-wayland-exploratory.yml'
       - 'tools/run-linux-wayland-smoke.sh'
       - 'tools/run-linux-sway-smoke.sh'
+      - 'tools/test-linux-sway-dnd.cjs'
+      - 'tools/linux-wayland-dnd-gtk.py'
+      - 'tools/linux-wayland-pointer-fixture.c'
+      - 'tools/wayland-virtual-pointer-v1.xml'
       - 'tools/test-linux-wayland-*.cjs'
       - 'tools/linux-wayland-gtk-fixture.py'
       - 'tools/lib/wayland-smoke-support.cjs'
@@ -119,6 +123,40 @@ jobs:
       - name: Native Sway compositor focus and actual virtual-keyboard clipboard
         env:
           REFSHELF_TEST_WAYLAND: disposable-sway
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          tools/run-linux-sway-smoke.sh "$1"
+  sway-dnd:
+    # Separate pointer-driven native toolkit exchange; not a clipboard gate.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Validate drag test sources
+        run: |
+          bash -n tools/run-linux-sway-smoke.sh
+          node --check tools/test-linux-sway-dnd.cjs
+          python3 -c 'import ast,xml.etree.ElementTree as ET;ast.parse(open("tools/linux-wayland-dnd-gtk.py").read());ET.parse("tools/wayland-virtual-pointer-v1.xml")'
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install disposable native Sway, GTK and Wayland pointer toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sway wtype weston wl-clipboard dbus-x11 libgtk-3-0 libnss3 libasound2 libgbm1 python3-gi gir1.2-gtk-3.0 libwayland-dev libwayland-bin pkg-config
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package exact Linux preview
+        run: tools/package-linux-preview.sh --install-dependencies
+      - name: Actual native pointer file drag between RefShelf and GTK (both directions)
+        env:
+          REFSHELF_TEST_WAYLAND: disposable-sway
+          REFSHELF_TEST_DND: disposable-sway-pointer
         run: |
           set -eu
           set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview

@@ -54,7 +54,7 @@ cleanup() {
   wait "$sway_pid" 2>/dev/null || true
   if (( status != 0 )); then
     echo 'Sway exploratory test did not pass; native desktop acceptance remains unverified.' >&2
-    for log in sway.log weston-info.log keyboard.log electron-wayland.log; do
+    for log in sway.log weston-info.log keyboard.log pointer.log gtk-dnd.log electron-wayland.log; do
       if [[ -f "$run/$log" ]]; then echo "--- $log ---"; tail -n 120 -- "$run/$log"; fi
     done
     if [[ -f "$run/electron-wayland.log" ]]; then
@@ -96,5 +96,16 @@ for ((i=0;i<50;i++)); do
   sleep .1
 done
 node -e 'require("assert/strict").ok(JSON.parse(require("fs").readFileSync(process.argv[1])).some(x=>x.type==="keyboard"),"Native virtual keyboard not registered")' "$run/inputs.json"
-env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 240s \
-  node "$root/tools/test-linux-wayland-smoke.cjs" "$package"
+if [[ "${REFSHELF_TEST_DND-}" == disposable-sway-pointer ]]; then
+  grep -q "interface: 'zwlr_virtual_pointer_manager_v1'" "$run/weston-info.log" || { echo 'Sway lacks virtual-pointer protocol' >&2; exit 1; }
+  wayland-scanner client-header "$root/tools/wayland-virtual-pointer-v1.xml" "$run/virtual-pointer-client.h"
+  wayland-scanner private-code "$root/tools/wayland-virtual-pointer-v1.xml" "$run/virtual-pointer-protocol.c"
+  read -r -a flags <<<"$(pkg-config --cflags --libs wayland-client)"
+  cc -std=c11 -Wall -Wextra -Werror -I"$run" "$root/tools/linux-wayland-pointer-fixture.c" "$run/virtual-pointer-protocol.c" -o "$run/pointer-fixture" "${flags[@]}"
+  env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 180s \
+    node "$root/tools/test-linux-sway-dnd.cjs" "$package"
+else
+  [[ -z "${REFSHELF_TEST_DND-}" ]] || { echo 'Unknown drag-test mode' >&2; exit 2; }
+  env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 240s \
+    node "$root/tools/test-linux-wayland-smoke.cjs" "$package"
+fi
