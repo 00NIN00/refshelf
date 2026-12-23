@@ -1,7 +1,7 @@
 name: Niri native exchange exploratory (not full desktop)
 on:
   pull_request:
-    branches: [codex/p11-linux-next-review]
+    branches: [main]
     paths:
       - '.github/workflows/linux-niri-exchange.yml'
       - 'tools/run-linux-niri-smoke.sh'

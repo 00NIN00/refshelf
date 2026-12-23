@@ -384,7 +384,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "refshelf"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "refshelf-core",
  "rusqlite",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "refshelf-core"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "caseless",
  "image",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "refshelf-platform-linux"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "libc",
  "sha2",
