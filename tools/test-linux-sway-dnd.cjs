@@ -166,22 +166,65 @@ async function main(){
       swayWindowCommand(gtkView.id,'move position 1020 px 20 px');
       swayWindowCommand(appView.id,'focus');
     }
-    const layout=await until(async()=>{
-      gtk.healthy();
-      const av=appNativeView(),gv=gtkNativeView(),ar=contentRect(av,niri),gr=contentRect(gv,niri);
-      const event=gtkEvents().filter(x=>x.event==='layout').at(-1);
-      const viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
-      if(!event||event.backend!=='GdkWaylandDisplay'||event.pid!==gtk.child.pid||event.width!==gr.width||event.height!==gr.height||
-        viewport.width!==ar.width||viewport.height!==ar.height||!nonoverlap(ar,gr))return null;
-      return {ar,gr,gtk:event};
-    },'Independent window layouts did not settle with matching IPC/client geometry',12000);
+    let measured;
+    let layout;
+    try{
+      layout=await until(async()=>{
+        gtk.healthy();
+        const av=appNativeView(),gv=gtkNativeView(),ar=contentRect(av,niri),gr=contentRect(gv,niri);
+        const event=gtkEvents().filter(x=>x.event==='layout').at(-1);
+        const viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+        // Wayland prohibits window-global coordinates. Electron dimensions
+        // still describe its actual content and outer bounds; Niri supplies
+        // global window geometry, and the pointer later proves the origin.
+        const bounds=niri?await app.evaluate(({BrowserWindow})=>{
+          const win=BrowserWindow.getAllWindows()[0];
+          return {outer:win.getBounds(),content:win.getContentBounds()};
+        }):null;
+        measured={ar,gr,event,viewport,bounds};
+        const exactGeometry=niri?
+          bounds.outer.width===ar.width&&bounds.outer.height===ar.height&&
+          bounds.content.width===viewport.width&&bounds.content.height===viewport.height&&
+          viewport.width<=ar.width&&viewport.height<=ar.height:
+          viewport.width===ar.width&&viewport.height===ar.height;
+        if(!event||event.backend!=='GdkWaylandDisplay'||event.pid!==gtk.child.pid||event.width!==gr.width||event.height!==gr.height||
+          !exactGeometry||!nonoverlap(ar,gr))return null;
+        return {ar,gr,gtk:event,viewport,bounds};
+      },'Independent window layouts did not settle with matching IPC/client geometry',12000);
+    }catch(error){console.error('Last measured native geometry:',JSON.stringify(measured));throw error;}
     console.log('Verified native non-overlapping view geometry:',JSON.stringify(layout));
     await page.evaluate(()=>{
       window.__waylandDndEvents=[];
-      document.addEventListener('pointermove',e=>window.__waylandLastPointer={trusted:e.isTrusted,x:e.clientX,y:e.clientY},true);
+      document.addEventListener('pointermove',e=>window.__waylandLastPointer={seq:(window.__waylandLastPointer?.seq||0)+1,trusted:e.isTrusted,x:e.clientX,y:e.clientY},true);
       document.addEventListener('dragstart',e=>window.__waylandDndEvents.push({kind:'dragstart',trusted:e.isTrusted,card:!!e.target.closest?.('[data-rs-export-card]')}),true);
       document.addEventListener('drop',e=>window.__waylandDndEvents.push({kind:'drop',trusted:e.isTrusted,files:e.dataTransfer?.files?.length??0}),true);
     });
+    if(niri){
+      // A framed Wayland surface has non-client title/shadow pixels. Use two
+      // measured actual pointer events inside its outer rectangle to obtain
+      // the renderer content origin, rather than assuming decorations.
+      // No buttons (and no drag) are sent during calibration.
+      const outer=layout.ar;
+      async function sample(dx,dy){
+        const point={x:Math.floor(outer.x+outer.width/2)+dx,y:Math.floor(outer.y+outer.height/2)+dy};
+        const previous=await page.evaluate(()=>window.__waylandLastPointer?.seq||0);
+        await move(point);
+        const p=await until(async()=>{
+          const p=await page.evaluate(()=>window.__waylandLastPointer);
+          return p?.trusted&&p.seq>previous?p:null;
+        },'Actual Niri pointer calibration did not reach renderer',5000);
+        return {x:point.x-p.x,y:point.y-p.y};
+      }
+      const a=await sample(-40,-20),b=await sample(40,20);
+      assert.deepEqual(a,b,'Two genuine native pointer events did not yield one stable content origin');
+      const ar={...a,...layout.viewport};
+      assert.ok(Object.values(ar).every(Number.isInteger)&&ar.x>=outer.x&&ar.y>=outer.y&&
+        ar.x+ar.width<=outer.x+outer.width&&ar.y+ar.height<=outer.y+outer.height,
+        'Measured content rectangle escaped the native window');
+      assert.ok(nonoverlap(ar,layout.gr));
+      layout={...layout,outer,ar};
+      console.log('Verified native pointer content origin from two actual renderer events:',JSON.stringify({outer,content:ar}));
+    }
     const fromCard=center(layout.ar,await tile.boundingBox());
     // Native select and prepare the card, wait for the already existing
     // ticket-preparation path, then drag using the retained real pointer.
