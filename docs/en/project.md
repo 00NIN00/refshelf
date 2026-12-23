@@ -4,9 +4,9 @@
 
 ## Available today
 
-[RefShelf 0.1.0-alpha.1](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) is the published portable, unsigned Windows x64 alpha. It includes the local media library, import and duplicate detection, tags, favorites, notes, manual and smart collections, search, preview, and media exchange with compatible Windows apps. It is not a stable release or a guarantee for every file format or recipient app. The release page contains the downloadable ZIP and its checksum.
+[RefShelf 0.1.0-alpha.2](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) is the published portable, unsigned Windows x64 alpha. It includes the local media library, import and duplicate detection, tags, favorites, notes, manual and smart collections, search, preview, and media exchange with compatible Windows apps. It is not a stable release or a guarantee for every file format or recipient app. The release page contains the downloadable ZIP and its checksum.
 
-Use the [getting-started guide](getting-started.md) and [format reference](formats.md) before testing. Connected folders, catalog snapshots, and recovery are currently managed through the [CLI](cli.md); snapshots do not back up the media files.
+Use the [getting-started guide](getting-started.md) and [format reference](formats.md) before testing. Alpha.2 includes desktop connected-folder management, editable smart rules, improved previews and import progress, and bulk read notifications; see the [release notes](windows-alpha2.md). Manage sources in the desktop app or the [CLI](cli.md). Catalog snapshots and recovery use the CLI; snapshots do not back up media files.
 
 ## Planned work, not part of this alpha
 
@@ -14,11 +14,9 @@ Use the [getting-started guide](getting-started.md) and [format reference](forma
 | --- | --- |
 | Compatibility | [Verify codecs on a clean Windows environment (#27)](https://github.com/00NIN00/refshelf/issues/27) |
 | Accessibility | [Complete keyboard-only workflows and focus recovery (#28)](https://github.com/00NIN00/refshelf/issues/28) |
-| Smart collections | [Create and edit rules directly (#29)](https://github.com/00NIN00/refshelf/issues/29) |
 | Interface maintenance | [Consolidate desktop UI components and theme tokens (#30)](https://github.com/00NIN00/refshelf/issues/30) |
 | Interaction polish | [Improve interaction feedback and support reduced motion (#31)](https://github.com/00NIN00/refshelf/issues/31) |
 | Extension design | [Define a three-level extension architecture (#32)](https://github.com/00NIN00/refshelf/issues/32) |
-| Connected folders | [Manage connected folders directly in the desktop app (#34)](https://github.com/00NIN00/refshelf/issues/34) |
 
 [Linux/Wayland (#13)](https://github.com/00NIN00/refshelf/issues/13) is separate future work, not a supported platform for the published alpha. The issue tracker records proposals and priorities; it is not a release schedule. See [Contributing](contributing.md) if you would like to help.
 

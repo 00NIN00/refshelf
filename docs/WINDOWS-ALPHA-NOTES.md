@@ -2,7 +2,7 @@
 
 [English compatibility guide](en/formats.md) · [Форматы и совместимость на русском](ru/formats.md)
 
-**[Published Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1).** G6 approved the seventh candidate, source 8ca52e8. [Exact download and SHA-256](STATUS.md). Earlier build records below are historical and must not be used to verify this download.
+**Historical alpha.1:** [first public Windows x64 alpha](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1). G6 approved the seventh candidate, source 8ca52e8. [Exact historical download and SHA-256](STATUS.md#previous-published-alpha1-historical). Earlier build records below are historical and must not be used to verify this download. Current [alpha.2 release notes](en/windows-alpha2.md) cover the newer build.
 
 ## What it does · Что работает в приложении
 
