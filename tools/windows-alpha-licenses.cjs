@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const [stage, cargo] = process.argv.slice(2);
+const [stage, cargo, platform = 'x86_64-pc-windows-msvc'] = process.argv.slice(2);
+if (!['x86_64-pc-windows-msvc','x86_64-unknown-linux-gnu'].includes(platform)) throw Error('Unsupported runtime notice target');
 if (!stage || !cargo) throw Error('Usage: node tools/windows-alpha-licenses.cjs <fresh portable stage> <cargo.exe>');
 const root = path.resolve(__dirname, '..');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -14,6 +15,10 @@ const known = new Set([
   'MIT', 'MIT OR Apache-2.0', 'Apache-2.0 OR MIT', 'MIT/Apache-2.0',
   'Unlicense OR MIT', '(MIT OR Apache-2.0) AND Unicode-3.0', 'Zlib OR Apache-2.0 OR MIT', 'Zlib',
 ]);
+if (platform==='x86_64-unknown-linux-gnu') for (const expression of [
+  '0BSD OR MIT OR Apache-2.0', 'Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT',
+  'BSD-3-Clause OR Apache-2.0', 'MIT OR Apache-2.0 OR Zlib', 'MIT OR Zlib OR Apache-2.0',
+]) known.add(expression);
 const noticePattern = /^(?:licen[cs]e|copying|copyright|notice)(?:$|[-_.])/i;
 const inventory = [];
 function checkFile(file) {
@@ -62,7 +67,7 @@ for (const name of bundledJs) {
 }
 
 const graph=JSON.parse(execFileSync(cargo,
-  ['metadata','--locked','--offline','--format-version','1','--filter-platform','x86_64-pc-windows-msvc'],
+  ['metadata','--locked','--offline','--format-version','1','--filter-platform',platform],
   {cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:16*1024*1024}));
 const packages=new Map(graph.packages.map(p=>[p.id,p]));
 const nodes=new Map(graph.resolve.nodes.map(n=>[n.id,n]));

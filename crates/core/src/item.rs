@@ -34,11 +34,11 @@ pub struct ItemPreviewInfo {
 }
 
 impl Library {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub fn rename(&self, _id: &str, _new_name: &str) -> Result<ItemInfo, Error> {
         Err(Error::new(
             ErrorCode::UnsupportedPlatform,
-            "File rename requires Windows",
+            "Physical file rename is disabled in this platform preview until safe race-resistant moves are verified",
         ))
     }
 

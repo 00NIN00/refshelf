@@ -1,21 +1,29 @@
 use std::{
-    fs::{self, File, OpenOptions, TryLockError},
+    fs::{self, File, TryLockError},
     io,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Component, Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::{
+    fs::OpenOptions,
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::Prefix,
+};
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
-use crate::{Error, ErrorCode, ItemInfo, Library, db, identity, item, library::recovery};
+use crate::{Error, ErrorCode, Library, db, identity, library::recovery};
+#[cfg(windows)]
+use crate::{ItemInfo, item};
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[path = "file-operation-tests.rs"]
 mod tests;
 
@@ -66,8 +74,13 @@ pub(crate) enum Intent {
     Import(ImportIntent),
     Rename(RenameIntent),
     Trash(TrashIntent),
+    #[cfg(target_os = "linux")]
+    LinuxTrash(crate::trash::linux::LinuxTrashIntent),
+    #[cfg(target_os = "linux")]
+    LinuxMove(crate::linux_move::MoveIntent),
 }
 
+#[cfg(windows)]
 pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
     if path.has_root()
         && matches!(path.components().next(), Some(Component::Prefix(prefix))
@@ -78,6 +91,22 @@ pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
         Err(Error::new(
             ErrorCode::InvalidDestination,
             "A local Windows drive path is required",
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn require_windows_disk(path: &Path) -> Result<(), Error> {
+    if path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    {
+        Ok(())
+    } else {
+        Err(Error::new(
+            ErrorCode::InvalidDestination,
+            "An absolute Linux path is required",
         ))
     }
 }
@@ -136,6 +165,7 @@ pub(crate) fn lock(library: &Library) -> Result<File, Error> {
             "The library was opened read-only",
         ));
     }
+    #[cfg(windows)]
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -144,8 +174,14 @@ pub(crate) fn lock(library: &Library) -> Result<File, Error> {
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(staged(library)?.join("p03.lock"))?;
+    #[cfg(target_os = "linux")]
+    let file = refshelf_platform_linux::open_lock(&staged(library)?.join("p03.lock"))?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    #[cfg(windows)]
+    let alias = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    #[cfg(target_os = "linux")]
+    let alias = identity::is_alias(&metadata);
+    if !metadata.is_file() || alias {
         return Err(pending("Invalid file-operation lock"));
     }
     let started = Instant::now();
@@ -221,6 +257,31 @@ pub(crate) fn record(library: &Library, intent: &Intent) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn advance_linux_move(
+    library: &Library,
+    expected: &crate::linux_move::MoveIntent,
+    updated: &crate::linux_move::MoveIntent,
+) -> Result<(), Error> {
+    let mut connection = db::write(&library.root, &library.id)?;
+    let transaction = write_transaction(&mut connection, &library.id)?;
+    let Some(Intent::LinuxMove(saved)) = read_intent(&transaction)? else {
+        return Err(pending("Linux move journal missing"));
+    };
+    if saved != *expected {
+        return Err(pending("Linux move journal changed"));
+    }
+    let json = serde_json::to_string(&Intent::LinuxMove(updated.clone()))
+        .map_err(|error| pending(error.to_string()))?;
+    transaction.execute(
+        "UPDATE pending_file_operation SET intent=?1 WHERE singleton=1",
+        [json],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+#[cfg(windows)]
 pub(crate) fn observe_trash(
     library: &Library,
     expected: &TrashIntent,
@@ -248,6 +309,7 @@ pub(crate) fn observe_trash(
     transaction.commit()?;
     Ok(())
 }
+#[cfg(windows)]
 pub(crate) fn confirm_trash(
     library: &Library,
     expected: &TrashIntent,
@@ -377,6 +439,10 @@ fn paths(library: &Library, intent: &Intent) -> Result<(PathBuf, PathBuf), Error
             Ok((old, new))
         }
         Intent::Trash(_) => Err(pending("Trash does not have a publish destination")),
+        #[cfg(target_os = "linux")]
+        Intent::LinuxTrash(_) | Intent::LinuxMove(_) => Err(pending(
+            "Linux physical move does not use import publication",
+        )),
     }
 }
 
@@ -429,6 +495,33 @@ pub(crate) fn finalize(library: &Library, intent: Option<&Intent>) -> Result<(),
                 )?;
             }
         }
+        #[cfg(target_os = "linux")]
+        Some(Intent::LinuxTrash(change)) => {
+            let changed=transaction.execute("UPDATE cards SET last_own_path=own_path,last_own_fingerprint=?3,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3", params![change.id,change.original,change.fingerprint])?;
+            if changed != 1 {
+                return Err(pending("Card changed while recycle was pending"));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        Some(Intent::LinuxMove(change)) => {
+            if change.phase != crate::linux_move::Phase::Published {
+                return Err(pending("Linux move lacks durable published phase"));
+            }
+            use crate::linux_move::Destination;
+            let updated = match &change.destination {
+                Destination::Rename { target, name } => transaction.execute(
+                    "UPDATE cards SET own_path=?2,name=?3,modified_at=CURRENT_TIMESTAMP WHERE id=?1 AND own_path=?4 AND fingerprint=?5 AND state='available'",
+                    params![change.id,target,name,change.original,change.fingerprint],
+                )?,
+                Destination::Trash { .. } => transaction.execute(
+                    "UPDATE cards SET last_own_path=own_path,last_own_fingerprint=?3,own_path=NULL,external_path=NULL,state='archived',state_reason='trash',archived_fingerprint=fingerprint WHERE id=?1 AND own_path=?2 AND fingerprint=?3 AND state='available'",
+                    params![change.id,change.original,change.fingerprint],
+                )?,
+            };
+            if updated != 1 {
+                return Err(pending("Card changed during Linux move"));
+            }
+        }
         None => {}
     }
     if intent.is_some() {
@@ -469,6 +562,24 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return Ok(());
     };
     drop(connection);
+    #[cfg(target_os = "linux")]
+    if let Intent::LinuxTrash(change) = &intent {
+        return crate::trash::linux::reconcile(library, change);
+    }
+    #[cfg(target_os = "linux")]
+    if let Intent::LinuxMove(change) = &intent {
+        return crate::linux_move::reconcile(library, change).map_err(|error| {
+            pending(format!(
+                "Linux move recovery pending; preserve the journal and files: {error}"
+            ))
+        });
+    }
+    #[cfg(target_os = "linux")]
+    if !matches!(intent, Intent::Import(_)) {
+        return Err(pending(
+            "Finish the pending rename or recycle operation on its original platform",
+        ));
+    }
     if let Intent::Trash(change) = &intent {
         if change.receipt.as_deref().is_none_or(str::is_empty) {
             let original = if change.owned {
@@ -484,6 +595,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         return finalize(library, Some(&intent));
     }
     let (old, new) = paths(library, &intent)?;
+    #[cfg(windows)]
     let _rename_directories = if matches!(intent, Intent::Rename(_)) {
         Some(identity::directories(
             old.parent()
@@ -492,6 +604,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
     } else {
         None
     };
+    #[cfg(windows)]
     let check_rename_identity = |file: &File| -> Result<(), Error> {
         if let Intent::Rename(change) = &intent
             && let Some(file_id) = change.file_id
@@ -507,14 +620,20 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         Intent::Import(change) => (&change.fingerprint, change.size),
         Intent::Rename(change) => (&change.fingerprint, change.size),
         Intent::Trash(_) => unreachable!("trash was reconciled above"),
+        #[cfg(target_os = "linux")]
+        Intent::LinuxTrash(_) | Intent::LinuxMove(_) => {
+            unreachable!("Linux move was reconciled above")
+        }
     };
     match (exact_exists(&old)?, exact_exists(&new)?) {
         (true, false) => {
             let original = identity::verify(&old, fingerprint, size)
                 .map_err(|error| pending(format!("Cannot verify unpublished file: {error}")))?;
+            #[cfg(windows)]
             check_rename_identity(&original)?;
             finalize(library, None)?;
             drop(original);
+            #[cfg(windows)]
             if matches!(intent, Intent::Import(_)) {
                 fs::remove_file(old)?;
             }
@@ -522,8 +641,10 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
         (false, true) => {
             let published = identity::verify(&new, fingerprint, size)
                 .map_err(|error| pending(format!("Cannot verify published file: {error}")))?;
+            #[cfg(windows)]
             check_rename_identity(&published)?;
             finalize(library, Some(&intent))?;
+            drop(published);
         }
         _ => {
             return Err(pending(format!(
@@ -536,6 +657,7 @@ pub(crate) fn reconcile(library: &Library) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(windows)]
 pub(crate) fn run(
     library: &Library,
     intent: &Intent,
@@ -568,6 +690,99 @@ pub(crate) fn run(
     })
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn check_linux_directory(path: &Path, guard: &File) -> Result<(), Error> {
+    let held = identity::stamp(guard)?.id;
+    let current = identity::directories(path)?;
+    if current
+        .last()
+        .map(identity::stamp)
+        .transpose()?
+        .map(|s| s.id)
+        != Some(held)
+    {
+        return Err(pending(format!("Directory changed: {}", path.display())));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn run_import_anchored(
+    library: &Library,
+    intent: &Intent,
+    expected: &identity::Stamp,
+    root_guard: &File,
+    stage_guard: &File,
+    target_guard: &File,
+) -> Result<(), Error> {
+    use refshelf_platform_linux as platform;
+    let Intent::Import(change) = intent else {
+        return Err(pending("Linux publication requires an import intent"));
+    };
+    let (old, new) = paths(library, intent)?;
+    let old_name = old
+        .file_name()
+        .ok_or_else(|| pending("Missing staging filename"))?;
+    let new_name = new
+        .file_name()
+        .ok_or_else(|| pending("Missing media filename"))?;
+    let verify_parent_paths = || {
+        check_linux_directory(&library.root, root_guard)?;
+        check_linux_directory(
+            old.parent()
+                .ok_or_else(|| pending("Missing staging parent"))?,
+            stage_guard,
+        )?;
+        check_linux_directory(
+            new.parent()
+                .ok_or_else(|| pending("Missing media parent"))?,
+            target_guard,
+        )
+    };
+    verify_parent_paths()?;
+    let staged = platform::open_regular_at(stage_guard, old_name)?;
+    if identity::stamp(&staged)? != *expected {
+        return Err(pending("Staging file changed before publication"));
+    }
+    stage_guard.sync_all()?;
+    record(library, intent)?;
+    verify_parent_paths()?;
+    // Even if an ancestor changes after this check, the two open directory
+    // descriptors constrain the rename to the original directories. No
+    // replacement destination or symlink is followed.
+    if let Err(error) =
+        platform::publish_noreplace_at(stage_guard, old_name, target_guard, new_name)
+    {
+        // Preserve the intent and stage if a move failed: no path-based cleanup.
+        return Err(pending(format!(
+            "Import publication failed; preserve staging and journal: {error}"
+        )));
+    }
+    stage_guard.sync_all()?;
+    target_guard.sync_all()?;
+    let moved = platform::open_regular_at(target_guard, new_name)?;
+    if identity::stamp(&moved)?.id != expected.id {
+        return Err(pending(
+            "Unexpected staging identity moved; preserve both locations and journal",
+        ));
+    }
+    verify_parent_paths()?;
+    let published = identity::verify(&new, &change.fingerprint, change.size)
+        .map_err(|error| pending(format!("Cannot confirm published file: {error}")))?;
+    if identity::stamp(&published)?.id != expected.id {
+        return Err(pending(
+            "Published file identity changed; preserve both locations and journal",
+        ));
+    }
+    verify_parent_paths()?;
+    finalize(library, Some(intent)).map_err(|error| {
+        pending(format!(
+            "File moved but catalog commit needs recovery: {error}"
+        ))
+    })
+}
+
+#[cfg(windows)]
 pub(crate) fn require_external_primary_identity(
     connection: &Connection,
     id: &str,
@@ -601,6 +816,7 @@ pub(crate) fn require_external_primary_identity(
     }
 }
 
+#[cfg(windows)]
 fn run_rename(
     library: &Library,
     intent: &Intent,
@@ -639,12 +855,13 @@ fn run_rename(
     })
 }
 
+#[cfg(windows)]
 impl Library {
     pub fn rename(&self, id: &str, new_name: &str) -> Result<ItemInfo, Error> {
         if !recovery::valid_destination_name(new_name) {
             return Err(Error::new(
                 ErrorCode::InvalidName,
-                "Expected a valid Windows file name stem",
+                "Expected a valid portable file name stem",
             ));
         }
         let _guard = lock(self)?;
