@@ -7,6 +7,29 @@ pub(super) const USAGE: &str = "Backup commands (snapshots contain metadata, not
   refshelf backup list <library> [--json]
   refshelf backup restore <source-library> <snapshot-name> <new-destination> [--json]";
 
+fn list(root: &Path) -> Result<(Value, String), Error> {
+    let backups = Library::list_backups(root)?;
+    let mut text = String::from("Validated metadata snapshots:\n");
+    for info in &backups {
+        text.push_str(&format!(
+            "{} | revision {} | {} bytes\n",
+            info.name, info.catalog_revision, info.bytes
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let automatic_daily = Library::backup_daily_retention(root)?;
+        if automatic_daily.paused {
+            text.push_str("Automatic daily snapshots paused: retained-name limit reached. Review old snapshots and remove one deliberately to resume; RefShelf never auto-deletes Linux snapshots.\n");
+        }
+        Ok((
+            json!({"backups":backups,"automatic_daily":automatic_daily}),
+            text,
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok((json!({"backups":backups}), text))
+}
 fn run(args: &[OsString]) -> Option<Result<(Value, String), Error>> {
     match args {
         [op, root] if op == "create" => Some(
@@ -20,20 +43,7 @@ fn run(args: &[OsString]) -> Option<Result<(Value, String), Error>> {
                     (json!(info), text)
                 }),
         ),
-        [op, root] if op == "list" => Some(Library::list_backups(Path::new(root)).and_then(|backups| {
-            let mut text = String::from("Validated metadata snapshots:\n");
-            for info in &backups {
-                text.push_str(&format!("{} | revision {} | {} bytes\n",info.name, info.catalog_revision, info.bytes));
-            }
-            #[cfg(target_os="linux")]
-            {
-                let automatic_daily=Library::backup_daily_retention(Path::new(root))?;
-                if automatic_daily.paused {text.push_str("Automatic daily snapshots paused: retained-name limit reached. Review old snapshots and remove one deliberately to resume; RefShelf never auto-deletes Linux snapshots.\n");}
-                Ok((json!({"backups":backups,"automatic_daily":automatic_daily}),text))
-            }
-            #[cfg(not(target_os="linux"))]
-            Ok((json!({"backups":backups}),text))
-        })),
+        [op, root] if op == "list" => Some(list(Path::new(root))),
         [op, source, name, destination] if op == "restore" => Some(
             Library::restore_backup(Path::new(source), name.to_str()?, Path::new(destination))
                 .map(|report| {
