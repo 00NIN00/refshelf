@@ -59,10 +59,17 @@ pub(super) fn copy(root: &Path, ids: &[String], mode: CopyMode) -> Result<Clipbo
         name.strip_prefix(r"\\?\").unwrap_or(&name).to_owned()
     };
     let result = if one_static {
-        run_native(
-            "copy-pixels",
-            &json!({"path":path_for_native(&report.files[0].path)}),
-        )
+        #[cfg(target_os = "linux")]
+        {
+            refshelf_core::exchange_native::copy_export_pixels(&report.files[0])
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            run_native(
+                "copy-pixels",
+                &json!({"path":path_for_native(&report.files[0].path)}),
+            )
+        }
     } else {
         let paths: Vec<_> = report
             .files

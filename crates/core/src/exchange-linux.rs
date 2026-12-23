@@ -5,7 +5,7 @@ use crate::identity;
 use serde_json::{Value, json};
 use std::{
     env,
-    io::{BufReader, Cursor, Read, Write},
+    io::{Cursor, Read, Write},
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -213,13 +213,39 @@ fn wait(child: &mut Child) -> Result<(), String> {
     }
 }
 fn checked_png(path: &Path) -> Result<Vec<u8>, String> {
-    use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
-    let file = identity::open(path).map_err(|e| e.to_string())?;
+    // Raw-path helper is a trusted local-terminal operation, not a catalog export.
+    // Read one bounded snapshot of the requested current file before decoding it.
+    let mut file = identity::open(path).map_err(|e| e.to_string())?;
     let stamp = identity::stamp(&file).map_err(|e| e.to_string())?;
     if stamp.size > MAX_FILE as u64 {
         return Err("Clipboard file too large".into());
     }
-    let mut reader = ImageReader::new(BufReader::new(file.try_clone().map_err(|e| e.to_string())?))
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(stamp.size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != stamp.size {
+        return Err("Clipboard image changed while reading".into());
+    }
+    identity::unchanged(path, &file, &stamp).map_err(|e| e.to_string())?;
+    png_from_bytes(bytes)
+}
+
+/// Catalog clipboard pixels are decoded from immutable bytes obtained from the
+/// already verified descriptor, not from its live path.
+pub fn copy_export_pixels(file: &crate::ExportFile) -> Result<Value, String> {
+    let png = png_from_bytes(file.pixel_bytes(MAX_FILE).map_err(|e| e.to_string())?)?;
+    Transport::current()?.copy("image/png", png)?;
+    Ok(json!({"copied":1}))
+}
+
+fn png_from_bytes(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
+    if bytes.len() > MAX_FILE {
+        return Err("Clipboard file too large".into());
+    }
+    let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     if !matches!(
@@ -237,16 +263,26 @@ fn checked_png(path: &Path) -> Result<Vec<u8>, String> {
         return Err("Clipboard image exceeds pixel limit".into());
     }
     let image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    let mut output = Cursor::new(Vec::new());
-    image
-        .write_to(&mut output, ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    identity::unchanged(path, &file, &stamp).map_err(|e| e.to_string())?;
-    let data = output.into_inner();
-    if data.len() > MAX_FILE {
-        return Err("Clipboard PNG too large".into());
+    // Bound encoded output during writing as well as decoded pixel memory.
+    struct BoundedPng(Vec<u8>);
+    impl Write for BoundedPng {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if data.len() > MAX_FILE - self.0.len() {
+                return Err(std::io::Error::other("Clipboard PNG too large"));
+            }
+            self.0.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
-    Ok(data)
+    let mut output = BoundedPng(Vec::new());
+    image
+        .write_with_encoder(image::codecs::png::PngEncoder::new(&mut output))
+        .map_err(|e| e.to_string())?;
+    Ok(output.0)
 }
 pub fn run(op: &str, request: &Value) -> Result<Value, String> {
     let t = Transport::current()?;

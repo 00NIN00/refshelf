@@ -4,6 +4,8 @@ use std::{collections::HashSet, path::PathBuf, sync::atomic::AtomicBool};
 use crate::{Error, ErrorCode, Library};
 
 /// A verified original. Keep this value alive until the transfer has finished.
+/// On Linux the descriptor pins an inode, not its contents or its directory
+/// entry. A file URI is a live pathname, not a byte snapshot.
 #[derive(Debug, Serialize)]
 pub struct ExportFile {
     pub id: String,
@@ -16,6 +18,54 @@ pub struct ExportFile {
     #[cfg(any(windows, target_os = "linux"))]
     #[serde(skip)]
     _directories: Vec<std::fs::File>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    fingerprint: String,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    size: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl ExportFile {
+    /// Capture bounded bytes from the verified descriptor, and independently
+    /// verify the digest after reading. Never reopen the mutable pathname.
+    pub(crate) fn pixel_bytes(&self, limit: usize) -> Result<Vec<u8>, Error> {
+        use std::io::{Read, Seek};
+        let changed = || {
+            Error::new(
+                ErrorCode::SourceChanged,
+                "Original changed during clipboard capture",
+            )
+        };
+        if self.size > limit as u64 {
+            return Err(Error::new(
+                ErrorCode::UnsupportedMedia,
+                "Clipboard file too large",
+            ));
+        }
+        let mut file = self._file.try_clone()?;
+        let initial = crate::identity::stamp(&file)?;
+        if initial.size != self.size {
+            return Err(changed());
+        }
+        file.rewind()?;
+        let mut bytes = Vec::new();
+        // One extra byte detects growth without allocating beyond the input cap + 1.
+        let (digest, size) = refshelf_platform_linux::stream::<Error>(
+            &mut (&mut file).take(self.size + 1),
+            &mut bytes,
+            || Ok(()),
+            |_| {},
+        )?;
+        if digest != self.fingerprint
+            || size != self.size
+            || crate::identity::stamp(&file)? != initial
+        {
+            return Err(changed());
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -184,6 +234,10 @@ fn resolve(library: &Library, id: &str, cancel: Option<&AtomicBool>) -> Result<E
         media_type,
         _file: file,
         _directories: directories,
+        #[cfg(target_os = "linux")]
+        fingerprint: expected_hash.to_owned(),
+        #[cfg(target_os = "linux")]
+        size: expected_size,
     })
 }
 
@@ -263,5 +317,56 @@ mod tests {
         assert!(report.files.is_empty());
         assert_eq!(report.failed[0].code, "source_unavailable");
         assert_eq!(fs::read(path).unwrap(), fs::read(asset).unwrap());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+    use crate::ImportRequest;
+    use std::fs;
+
+    #[test]
+    fn pixel_capture_reads_verified_descriptor_not_replacement_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = Library::init(&temp.path().join("library")).unwrap();
+        let original = temp.path().join("original.png");
+        let replacement = temp.path().join("replacement.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]))
+            .save(&original)
+            .unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255]))
+            .save(&replacement)
+            .unwrap();
+        let original_bytes = fs::read(&original).unwrap();
+        let replacement_bytes = fs::read(&replacement).unwrap();
+        assert_ne!(original_bytes, replacement_bytes);
+        let imported = library.import(ImportRequest {
+            sources: vec![original.into()],
+            ..Default::default()
+        });
+        let id = imported.added[0].id.clone();
+        let mut report = library.resolve_export(&[id], None).unwrap();
+        assert!(report.failed.is_empty());
+        let file = report.files.pop().unwrap();
+        let moved = file.path.with_extension("old");
+        fs::rename(&file.path, &moved).unwrap();
+        fs::copy(&replacement, &file.path).unwrap();
+
+        // The catalog path now contains unrelated bytes. Capture must still use
+        // the pinned descriptor and verify the originally recorded fingerprint.
+        assert_eq!(file.pixel_bytes(1024 * 1024).unwrap(), original_bytes);
+        assert!(file.pixel_bytes(1).is_err());
+        assert_eq!(fs::read(&file.path).unwrap(), replacement_bytes);
+
+        // A write to the original inode invalidates capture even if its length
+        // and path have not changed. No clipboard I/O occurs in this test.
+        let mut changed = original_bytes;
+        changed[0] ^= 1;
+        fs::write(&moved, &changed).unwrap();
+        assert_eq!(
+            file.pixel_bytes(1024 * 1024).unwrap_err().code(),
+            ErrorCode::SourceChanged
+        );
     }
 }

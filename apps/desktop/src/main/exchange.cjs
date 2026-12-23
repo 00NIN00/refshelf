@@ -196,6 +196,7 @@ class Exchange {
   this.prepared=null;clearTimeout(p.timer);this.dragging=true;
   // On Windows startDrag enters the native OLE drag loop synchronously.
   // Retain original-file leases until it unwinds, without interpreting a drop result.
+  // Linux exports live paths; descriptor leases do not make those paths immutable.
   try{startDrag({files:p.paths,icon:p.icon});return {started:true,failed:[]};}
   catch{return {started:false,failed:[failed('drag_failed','Native file drag could not start')]};}
   finally{this.dragging=false;await this.release(p);}
