@@ -1,0 +1,59 @@
+name: Niri native exchange exploratory (not full desktop)
+on:
+  pull_request:
+    branches: [codex/p11-linux-next-review]
+    paths:
+      - '.github/workflows/linux-niri-exchange.yml'
+      - 'tools/run-linux-niri-smoke.sh'
+      - 'tools/test-linux-niri-smoke.cjs'
+      - 'tools/test-linux-wayland-smoke.cjs'
+      - 'tools/test-linux-sway-dnd.cjs'
+      - 'tools/linux-wayland-dnd-gtk.py'
+      - 'tools/linux-wayland-pointer-fixture.c'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-niri-exchange-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-exchange:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [clipboard, dnd]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Validate native test source
+        run: |
+          bash -n tools/run-linux-niri-smoke.sh
+          node --check tools/test-linux-niri-smoke.cjs
+          node --check tools/test-linux-wayland-smoke.cjs
+          node --check tools/test-linux-sway-dnd.cjs
+          node --test tools/test-linux-wayland-support.cjs
+          python3 -c 'import ast; ast.parse(open("tools/linux-wayland-dnd-gtk.py").read())'
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install host application test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y weston wtype dbus-x11 libgtk-3-0 libnss3 libasound2 libgbm1 wl-clipboard python3-gi gir1.2-gtk-3.0 libwayland-dev libwayland-bin pkg-config
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package exact Linux preview
+        run: tools/package-linux-preview.sh --install-dependencies
+      - name: Actual Niri native exchange
+        env:
+          REFSHELF_TEST_NIRI: disposable-niri
+          REFSHELF_NIRI_EXCHANGE: ${{ matrix.scope }}
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          bash tools/run-linux-niri-smoke.sh "$1"

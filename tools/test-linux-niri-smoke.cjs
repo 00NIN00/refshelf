@@ -39,9 +39,11 @@ function guard(){
   assert.ok(c.HostConfig.SecurityOpt.some(x=>x==='no-new-privileges'||x==='no-new-privileges=true'));
   assert.deepEqual(c.Mounts.filter(m=>m.Type==='bind').map(m=>[m.Source,m.Destination]),[[env.XDG_RUNTIME_DIR,'/runtime']]);
   assert.ok(!c.HostConfig.Devices?.length&&!c.HostConfig.DeviceRequests?.length);
-  const msg=what=>JSON.parse(cmd('/usr/bin/docker',['exec','-e','NIRI_SOCKET=/runtime/'+path.basename(env.NIRI_SOCKET),c.Id,'niri','msg','--json',what]));
+  const ipc=(...args)=>cmd('/usr/bin/docker',['exec','-e','NIRI_SOCKET=/runtime/'+path.basename(env.NIRI_SOCKET),c.Id,'niri','msg',...args]);
+  const msg=what=>JSON.parse(ipc('--json',what));
+  const action=(...args)=>ipc('action',...args);
   const outputs=msg('outputs');assert.ok(Object.keys(outputs).length===1,'Expected single nested Niri output');
-  return {run,msg};
+  return {run,msg,action,outputs};
 }
 async function main(){
   const {run,msg}=guard();
@@ -85,4 +87,5 @@ async function main(){
     console.log('PASS Niri nested: original and imported SHA-256 verified; library integrity ok. No keyboard, clipboard, drag/drop, GPU or real TTY acceptance claimed.');
   }finally{await app.close();}
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
+module.exports={guard};

@@ -1,4 +1,4 @@
-/* Test-only persistent pointer on a newly allocated disposable Sway seat. */
+/* Test-only persistent pointer on a newly allocated disposable Sway or Niri seat. */
 #define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
 #include <limits.h>
@@ -27,17 +27,19 @@ static bool private_directory(const char *path) {
         (s.st_mode & 0777) == 0700;
 }
 static bool guard(void) {
-    const char *base = getenv("REFSHELF_WAYLAND_TMP");
+    const bool niri = equal_env("REFSHELF_TEST_NIRI","disposable-niri") &&
+        equal_env("REFSHELF_NIRI_EXCHANGE","dnd") && equal_env("REFSHELF_WAYLAND_MODE","niri");
+    const bool sway = equal_env("REFSHELF_TEST_WAYLAND","disposable-sway") &&
+        equal_env("REFSHELF_TEST_DND","disposable-sway-pointer") && equal_env("REFSHELF_WAYLAND_MODE","sway");
+    const char *base = getenv(niri ? "REFSHELF_NIRI_TMP" : "REFSHELF_WAYLAND_TMP");
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     const char *temp = getenv("RUNNER_TEMP");
     const char *display = getenv("WAYLAND_DISPLAY");
     if (getuid() == 0 || !equal_env("CI","true") || !equal_env("GITHUB_ACTIONS","true") ||
-        !equal_env("REFSHELF_TEST_WAYLAND","disposable-sway") ||
-        !equal_env("REFSHELF_TEST_DND","disposable-sway-pointer") ||
-        !equal_env("REFSHELF_WAYLAND_MODE","sway") || getenv("DISPLAY") ||
+        niri == sway || getenv("DISPLAY") ||
         getenv("WAYLAND_SOCKET") || !base || !runtime || !temp || !display) return false;
     char prefix[PATH_MAX], expected[PATH_MAX], socket[PATH_MAX];
-    if (snprintf(prefix,sizeof prefix,"%s/refshelf-wayland-sway.",temp) >= (int)sizeof prefix ||
+    if (snprintf(prefix,sizeof prefix,"%s/%s",temp,niri ? "refshelf-niri." : "refshelf-wayland-sway.") >= (int)sizeof prefix ||
         strncmp(base,prefix,strlen(prefix)) || strlen(base) != strlen(prefix)+8 ||
         strspn(base+strlen(prefix),"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != 8 ||
         snprintf(expected,sizeof expected,"%s/runtime",base) >= (int)sizeof expected ||
@@ -78,6 +80,8 @@ static uint32_t now(void) {
 }
 int main(void) {
     if (!guard()) { fputs("Refusing non-disposable virtual pointer\n",stderr);return 1; }
+    const bool niri=equal_env("REFSHELF_WAYLAND_MODE","niri");
+    const unsigned width=niri?1280u:1400u, height=niri?800u:900u;
     struct wl_display *d=wl_display_connect(NULL);
     if (!d) return 2;
     struct wl_registry *r=wl_display_get_registry(d);
@@ -91,8 +95,8 @@ int main(void) {
     while (fgets(line,sizeof line,stdin)) {
         unsigned x,y;char extra;
         if (!strcmp(line,"quit\n")) break;
-        if (sscanf(line,"move %u %u %c",&x,&y,&extra)==2 && x<1400 && y<900)
-            zwlr_virtual_pointer_v1_motion_absolute(p,now(),x,y,1400,900);
+        if (sscanf(line,"move %u %u %c",&x,&y,&extra)==2 && x<width && y<height)
+            zwlr_virtual_pointer_v1_motion_absolute(p,now(),x,y,width,height);
         else if (!strcmp(line,"down\n") && !pressed) {
             zwlr_virtual_pointer_v1_button(p,now(),BTN_LEFT,WL_POINTER_BUTTON_STATE_PRESSED);pressed=true;
         } else if (!strcmp(line,"up\n") && pressed) {

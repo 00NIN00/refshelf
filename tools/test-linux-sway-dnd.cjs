@@ -54,7 +54,24 @@ function swayWindowCommand(id,cmd){
   const response=sway('[con_id='+id+'] '+cmd);
   assert.ok(Array.isArray(response)&&response.length>0&&response.every(x=>x.success===true),'Sway rejected '+cmd+': '+JSON.stringify(response));
 }
-function contentRect(v){
+function niriView(niri,appId){
+  const views=niri.msg('windows').filter(w=>w.app_id===appId);
+  assert.equal(views.length,1,'Expected one native Niri view for '+appId);
+  const v=views[0];assert.ok(Number.isInteger(v.id)&&v.id>0);
+  return v;
+}
+function niriRect(niri,v){
+  assert.equal(v.is_floating,true);
+  const workspaces=niri.msg('workspaces');
+  assert.ok(workspaces.some(w=>w.id===v.workspace_id&&w.is_active===true&&w.output==='winit'),'Niri view not on active output workspace');
+  const g=v.layout,origin=g.tile_pos_in_workspace_view;
+  assert.ok(origin&&g.window_offset_in_tile&&g.window_size);
+  return {x:origin[0]+g.window_offset_in_tile[0],y:origin[1]+g.window_offset_in_tile[1],width:g.window_size[0],height:g.window_size[1]};
+}
+function contentRect(v,niri){
+  if(niri){
+    const r=niriRect(niri,v);assert.ok(Object.values(r).every(Number.isInteger)&&r.x>=0&&r.y>=0&&r.width>0&&r.height>0&&r.x+r.width<=1280&&r.y+r.height<=800,'Niri view not wholly inside disposable output: '+JSON.stringify(r));return r;
+  }
   const a=v.rect,b=v.window_rect;
   const r={x:a.x+b.x,y:a.y+b.y,width:b.width,height:b.height};
   assert.ok(Object.values(r).every(Number.isInteger)&&r.x>=0&&r.y>=0&&r.width>0&&r.height>0&&r.x+r.width<=1400&&r.y+r.height<=900,'View not wholly inside disposable output: '+JSON.stringify(r));
@@ -66,8 +83,15 @@ function center(global,local){
 }
 function nonoverlap(a,b){return a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y;}
 async function main(){
-  const run=validateEnvironment();
-  assert.equal(process.env.REFSHELF_WAYLAND_MODE,'sway');assert.equal(process.env.REFSHELF_TEST_DND,'disposable-sway-pointer');
+  const niri=process.env.REFSHELF_WAYLAND_MODE==='niri'?require('./test-linux-niri-smoke.cjs').guard():null;
+  const run=niri?niri.run:validateEnvironment();
+  if(niri){
+    assert.equal(process.env.REFSHELF_NIRI_EXCHANGE,'dnd');
+    const o=niri.outputs.winit;assert.ok(o&&o.logical);
+    assert.deepEqual([o.logical.x,o.logical.y,o.logical.width,o.logical.height,o.logical.scale],[0,0,1280,800,1]);
+  }else{
+    assert.equal(process.env.REFSHELF_WAYLAND_MODE,'sway');assert.equal(process.env.REFSHELF_TEST_DND,'disposable-sway-pointer');
+  }
   const packageDir=await fs.realpath(process.argv[2]||'');
   assert.ok(packageDir.startsWith(path.join(root,'.local/p11-linux')+path.sep)&&/\/extracted\/RefShelf-[^/]+-linux-x64-preview$/u.test(packageDir));
   const build=JSON.parse(await fs.readFile(path.join(packageDir,'BUILD-INFO.json'),'utf8'));
@@ -90,7 +114,7 @@ async function main(){
   let gtk,app;
   try {
     await until(()=>{pointer.healthy();return pointer.lines.includes('READY');},'Native virtual pointer did not connect');
-    await until(()=>sway('-t','get_inputs').some(x=>x.type==='pointer'),'Compositor did not register a native virtual pointer');
+    if(!niri)await until(()=>sway('-t','get_inputs').some(x=>x.type==='pointer'),'Compositor did not register a native virtual pointer');
     const send=async line=>{
       pointer.healthy();const seen=pointer.lines.filter(x=>x==='OK').length;
       pointer.child.stdin.write(line+'\n');
@@ -120,18 +144,31 @@ async function main(){
     assertWaylandTrace(await fs.readFile(trace,'utf8'));
     gtk=linesChild('/usr/bin/python3',[path.join(root,'tools/linux-wayland-dnd-gtk.py'),b],path.join(run,'gtk-dnd.log'),{...process.env,GDK_BACKEND:'wayland',WAYLAND_DEBUG:'client'});
     const gtkEvents=()=>gtk.lines.map(line=>JSON.parse(line));
-    const appView=await until(()=>view(native.pid),'Native Electron view absent');
-    const gtkView=await until(()=>{gtk.healthy();return view(gtk.child.pid);},'Native GTK view absent');
+    const appNativeView=()=>niri?niriView(niri,'refshelf'):view(native.pid);
+    const gtkNativeView=()=>niri?niriView(niri,'refshelf-dnd-gtk'):view(gtk.child.pid);
+    const appView=await until(()=>appNativeView(),'Native Electron view absent');
+    const gtkView=await until(()=>{gtk.healthy();return gtkNativeView();},'Native GTK view absent');
     assert.notEqual(appView.id,gtkView.id);
     // Two exact independent compositor-managed windows, never use guessed
     // desktop coordinates or fake drag events.
-    swayWindowCommand(appView.id,'floating enable, border none, resize set width 980 px height 820 px, move position 15 px 20 px');
-    // GTK is fixed-size and floated by its initial map rule, never tiled first.
-    swayWindowCommand(gtkView.id,'move position 1020 px 20 px');
-    swayWindowCommand(appView.id,'focus');
+    if(niri){
+      const aid=String(appView.id),gid=String(gtkView.id);
+      niri.action('move-window-to-floating','--id',aid);
+      niri.action('set-window-width','--id',aid,'880');
+      niri.action('set-window-height','--id',aid,'720');
+      niri.action('move-floating-window','--id',aid,'-x','10','-y','20');
+      if(!gtkView.is_floating)niri.action('move-window-to-floating','--id',gid);
+      niri.action('move-floating-window','--id',gid,'-x','930','-y','20');
+      niri.action('focus-window','--id',aid);
+    }else{
+      swayWindowCommand(appView.id,'floating enable, border none, resize set width 980 px height 820 px, move position 15 px 20 px');
+      // GTK is fixed-size and floated by its initial map rule, never tiled first.
+      swayWindowCommand(gtkView.id,'move position 1020 px 20 px');
+      swayWindowCommand(appView.id,'focus');
+    }
     const layout=await until(async()=>{
       gtk.healthy();
-      const av=view(native.pid),gv=view(gtk.child.pid),ar=contentRect(av),gr=contentRect(gv);
+      const av=appNativeView(),gv=gtkNativeView(),ar=contentRect(av,niri),gr=contentRect(gv,niri);
       const event=gtkEvents().filter(x=>x.event==='layout').at(-1);
       const viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
       if(!event||event.backend!=='GdkWaylandDisplay'||event.pid!==gtk.child.pid||event.width!==gr.width||event.height!==gr.height||
@@ -141,13 +178,23 @@ async function main(){
     console.log('Verified native non-overlapping view geometry:',JSON.stringify(layout));
     await page.evaluate(()=>{
       window.__waylandDndEvents=[];
+      document.addEventListener('pointermove',e=>window.__waylandLastPointer={trusted:e.isTrusted,x:e.clientX,y:e.clientY},true);
       document.addEventListener('dragstart',e=>window.__waylandDndEvents.push({kind:'dragstart',trusted:e.isTrusted,card:!!e.target.closest?.('[data-rs-export-card]')}),true);
       document.addEventListener('drop',e=>window.__waylandDndEvents.push({kind:'drop',trusted:e.isTrusted,files:e.dataTransfer?.files?.length??0}),true);
     });
     const fromCard=center(layout.ar,await tile.boundingBox());
     // Native select and prepare the card, wait for the already existing
     // ticket-preparation path, then drag using the retained real pointer.
-    await move(fromCard);await send('down');await send('up');await wait(700);
+    await move(fromCard);
+    if(niri){
+      // Check the actual Wayland pointer reached the intended local point;
+      // Winit output may report a flip, never guess from host X coordinates.
+      await until(async()=>{
+        const p=await page.evaluate(()=>window.__waylandLastPointer);
+        return p?.trusted&&Math.abs(p.x-(fromCard.x-layout.ar.x))<=2&&Math.abs(p.y-(fromCard.y-layout.ar.y))<=2;
+      },'Native Niri pointer did not land on measured card coordinates',5000);
+    }
+    await send('down');await send('up');await wait(700);
     const sink=center(layout.gr,layout.gtk.sink);
     await drag(fromCard,sink);
     const out=await until(()=>{gtk.healthy();return gtkEvents().find(x=>x.event==='sink-data');},'GTK did not receive outgoing file URI',12000);

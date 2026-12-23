@@ -15,7 +15,7 @@ function command(exe,args,options={}){
 }
 function nativeKey(key,trace) {
   const offset=require('node:fs').statSync(trace).size;
-  if(process.env.REFSHELF_WAYLAND_MODE==='sway'){
+  if(['sway','niri'].includes(process.env.REFSHELF_WAYLAND_MODE)){
     const args={'ctrl+c':['-M','ctrl','-k','c','-m','ctrl'],'ctrl+shift+c':['-M','ctrl','-M','shift','-k','c','-m','shift','-m','ctrl'],'ctrl+v':['-M','ctrl','-k','v','-m','ctrl']}[key];
     assert.ok(args,'Unexpected test shortcut');
     const sent=require('node:child_process').spawnSync('/usr/bin/wtype',['-s','100',...args,'-s','120'],{
@@ -72,9 +72,11 @@ async function decodedPixels(app,bytes) {
   assert.ok(decoded,'Electron failed to decode clipboard PNG');return decoded;
 }
 async function run(){
-  const run=validateEnvironment(); // Before loading Playwright or touching media.
-  const {_electron}=require('playwright');
   const mode=process.env.REFSHELF_WAYLAND_MODE;
+  const niri=mode==='niri'?require('./test-linux-niri-smoke.cjs').guard():null;
+  if(niri)assert.equal(process.env.REFSHELF_NIRI_EXCHANGE,'clipboard');
+  const run=niri?niri.run:validateEnvironment(); // Before loading Playwright or touching media.
+  const {_electron}=require('playwright');
   const packageDir=await fs.realpath(process.argv[2]||'');
   const expectedPackageRoot=path.join(root,'.local/p11-linux');
   assert.ok(packageDir.startsWith(expectedPackageRoot+path.sep)&&/\/extracted\/RefShelf-[^/]+-linux-x64-preview$/u.test(packageDir),'Use the extracted package from this checkout');
@@ -181,6 +183,23 @@ async function run(){
     // GUI shortcut -> actual IPC -> native MIME. Unlike CDP keyboard emulation,
     // xdotool drives the private X11 host input seat; Weston delivers to the app.
     const focusApp=async()=>{
+      if(niri){
+        const view=()=>{const v=niri.msg('windows').filter(w=>w.app_id==='refshelf');assert.equal(v.length,1);assert.ok(Number.isInteger(v[0].id)&&v[0].id>0);return v[0];};
+        const candidate=view();
+        niri.action('focus-window','--id',String(candidate.id));
+        const deadline=Date.now()+8000;
+        let last;
+        do{
+          last={niri:view().is_focused,native:await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFocused()),renderer:await page.evaluate(()=>document.hasFocus())};
+          if(last.niri&&last.native&&last.renderer){
+            await tile.click(); // select real card; shortcut remains native wtype.
+            last={niri:view().is_focused,native:await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFocused()),renderer:await page.evaluate(()=>document.hasFocus())};
+            if(last.niri&&last.native&&last.renderer){console.log('Confirmed actual native Niri IPC focus:',JSON.stringify({id:candidate.id,last}));return;}
+          }
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }while(Date.now()<deadline);
+        assert.fail('Niri did not grant actual native focus: '+JSON.stringify(last));
+      }
       if(mode==='sway'){
         const pid=await app.evaluate(()=>process.pid);
         const view=()=>swayNativeView(swayMessage('-t','get_tree'),pid);
@@ -285,7 +304,7 @@ async function run(){
     assert.equal(hash(await fs.readFile(scopedRegularFile(path.join(library,'media'),original))),fixtureHashes.get(a));
     assert.equal(parse(['library','check',library]).integrity,'ok');
     assert.deepEqual(pageErrors,[]);
-    console.log('PASS '+mode+': actual native Wayland file URI and PNG clipboard round-trips via CLI and app shortcuts, imported bytes and originals verified. No file-manager drag/drop or Niri claim.');
+    console.log('PASS '+mode+': actual native Wayland file URI and PNG clipboard round-trips via CLI and app shortcuts, imported bytes and originals verified. No file-manager drag/drop, GPU or full-desktop acceptance claim.');
   } finally {await app.close();}
 }
 run().catch(error=>{console.error(error);console.error('Exploratory test did not pass; native desktop acceptance remains unverified.');process.exitCode=1;});

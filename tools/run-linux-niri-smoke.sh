@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 [[ "$(uname -s)" == Linux && "$(id -u)" != 0 && "${CI-}" == true && "${GITHUB_ACTIONS-}" == true && "${REFSHELF_TEST_NIRI-}" == disposable-niri ]] || { echo 'Refusing non-disposable Niri test' >&2; exit 1; }
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+[[ "${REFSHELF_NIRI_EXCHANGE-}" =~ ^(clipboard|dnd)?$ ]] || { echo 'Unknown Niri test scope' >&2; exit 2; }
 if [[ "${1-}" != --session ]]; then
   [[ $# == 1 ]]; package="$(realpath -e -- "$1")"
   [[ -x "$package/RefShelf" && -x "$package/resources/refshelf" ]]
@@ -57,7 +58,7 @@ cleanup() {
   fi
   if (( status != 0 )); then
     echo 'Nested Niri exploratory probe did not pass; no Niri acceptance.' >&2
-    for log in niri.log niri-outputs.json weston-info.log electron-wayland.log; do
+    for log in niri.log niri-outputs.json weston-info.log pointer.log gtk-dnd.log electron-wayland.log; do
       if [[ -f "$run/$log" ]]; then echo "--- $log ---"; tail -n 100 -- "$run/$log"; fi
     done
   fi
@@ -96,4 +97,23 @@ cat "$run/niri-outputs.json"
 env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=3s 10s weston-info >"$run/weston-info.log"
 grep -q "interface: 'wl_compositor'" "$run/weston-info.log"
 grep -q "interface: 'wl_seat'" "$run/weston-info.log"
-env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 120s node "$root/tools/test-linux-niri-smoke.cjs" "$package"
+case "${REFSHELF_NIRI_EXCHANGE-}" in
+  clipboard)
+    grep -q "interface: 'zwlr_data_control_manager_v1'" "$run/weston-info.log"
+    grep -q "interface: 'zwp_virtual_keyboard_manager_v1'" "$run/weston-info.log"
+    export REFSHELF_WAYLAND_MODE=niri
+    env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 240s node "$root/tools/test-linux-wayland-smoke.cjs" "$package"
+    ;;
+  dnd)
+    grep -q "interface: 'zwlr_virtual_pointer_manager_v1'" "$run/weston-info.log"
+    export REFSHELF_WAYLAND_MODE=niri
+    wayland-scanner client-header "$root/tools/wayland-virtual-pointer-v1.xml" "$run/virtual-pointer-client.h"
+    wayland-scanner private-code "$root/tools/wayland-virtual-pointer-v1.xml" "$run/virtual-pointer-protocol.c"
+    read -r -a flags <<<"$(pkg-config --cflags --libs wayland-client)"
+    cc -std=c11 -Wall -Wextra -Werror -I"$run" "$root/tools/linux-wayland-pointer-fixture.c" "$run/virtual-pointer-protocol.c" -o "$run/pointer-fixture" "${flags[@]}"
+    env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 180s node "$root/tools/test-linux-sway-dnd.cjs" "$package"
+    ;;
+  '')
+    env -u DISPLAY -u XAUTHORITY -u WAYLAND_SOCKET timeout --kill-after=5s 120s node "$root/tools/test-linux-niri-smoke.cjs" "$package"
+    ;;
+esac

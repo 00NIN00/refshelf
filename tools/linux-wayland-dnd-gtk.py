@@ -10,18 +10,22 @@ import sys
 def refuse(message):
     raise SystemExit(message)
 
+niri = (os.getenv('REFSHELF_TEST_NIRI') == 'disposable-niri'
+        and os.getenv('REFSHELF_NIRI_EXCHANGE') == 'dnd'
+        and os.getenv('REFSHELF_WAYLAND_MODE') == 'niri')
+sway = (os.getenv('REFSHELF_TEST_WAYLAND') == 'disposable-sway'
+        and os.getenv('REFSHELF_TEST_DND') == 'disposable-sway-pointer'
+        and os.getenv('REFSHELF_WAYLAND_MODE') == 'sway')
 if (len(sys.argv) != 2 or os.getuid() == 0 or os.getenv('CI') != 'true'
         or os.getenv('GITHUB_ACTIONS') != 'true'
-        or os.getenv('REFSHELF_TEST_WAYLAND') != 'disposable-sway'
-        or os.getenv('REFSHELF_TEST_DND') != 'disposable-sway-pointer'
-        or os.getenv('REFSHELF_WAYLAND_MODE') != 'sway'
+        or niri == sway
         or os.getenv('GDK_BACKEND') != 'wayland'
         or os.getenv('DISPLAY') is not None or os.getenv('WAYLAND_SOCKET') is not None):
     refuse('Refusing non-disposable native drag fixture')
-base = pathlib.Path(os.environ['REFSHELF_WAYLAND_TMP'])
+base = pathlib.Path(os.environ['REFSHELF_NIRI_TMP' if niri else 'REFSHELF_WAYLAND_TMP'])
 runtime = pathlib.Path(os.environ['XDG_RUNTIME_DIR'])
 if (base.resolve().parent != pathlib.Path(os.environ['RUNNER_TEMP']).resolve()
-        or not re.fullmatch(r'refshelf-wayland-sway\.[A-Za-z0-9]{8}',base.name)
+        or not re.fullmatch(r'refshelf-niri\.[A-Za-z0-9]{8}' if niri else r'refshelf-wayland-sway\.[A-Za-z0-9]{8}',base.name)
         or runtime != base / 'runtime'):
     refuse('Invalid private runtime')
 for directory in (base, runtime):
@@ -52,10 +56,10 @@ def emit(event, **fields):
 
 window=Gtk.Window(title='RefShelf synthetic GTK native drag')
 window.set_decorated(False)
-window.set_default_size(360,820)
+window.set_default_size(320 if niri else 360,720 if niri else 820)
 # Keep a fixed client geometry before the first xdg configure; a late
 # tiled-to-floating resize can retain the original maximized allocation.
-window.set_size_request(360,820)
+window.set_size_request(320 if niri else 360,720 if niri else 820)
 window.set_resizable(False)
 box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
 window.add(box)
