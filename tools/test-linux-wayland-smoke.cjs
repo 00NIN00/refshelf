@@ -23,7 +23,20 @@ function nativeKey(key) {
 function hostFocus() {
   const env={...process.env,DISPLAY:process.env.REFSHELF_WAYLAND_HOST_DISPLAY,XAUTHORITY:process.env.REFSHELF_WAYLAND_HOST_XAUTHORITY};
   delete env.WAYLAND_DISPLAY;
-  command('/usr/bin/xdotool',['mousemove','700','450','click','1'],{env});
+  const xdo=(args)=>command('/usr/bin/xdotool',args,{env,encoding:'utf8',timeout:3000}).trim();
+  // Xvfb has no window manager to assign X input focus automatically. Focus
+  // only its unique Weston output, then click INSIDE that output so Weston
+  // grants keyboard focus to a native Wayland client. No synthetic DOM input.
+  const ids=xdo(['search','--onlyvisible','--maxdepth','1','--name','.']).split(/\r?\n/u);
+  assert.equal(ids.length,1,'Expected a single named top-level Xvfb host window');
+  const id=ids[0];assert.match(id,/^\d+$/u);
+  const title=xdo(['getwindowname',id]);assert.match(title,/weston/iu,'Outer window is not Weston');
+  const geometry=xdo(['getwindowgeometry','--shell',id]);
+  assert.match(geometry,/^WIDTH=1400$/mu);assert.match(geometry,/^HEIGHT=900$/mu);
+  xdo(['windowfocus','--sync',id]);
+  assert.equal(xdo(['getwindowfocus','-f']),id,'Xvfb did not focus the Weston host');
+  xdo(['mousemove','--window',id,'700','450','click','1']);
+  return {id,title,geometry};
 }
 function externalCopy(mime,data) {
   // wl-copy is a separate real Wayland client. Redirect stdio so the serving
@@ -120,13 +133,17 @@ async function run(){
     // CLI -> external clients and external clients -> CLI.
     const copied=parse(['clipboard','copy',library,imported.id]);assert.deepEqual(copied.copied,[imported.id]);assert.deepEqual(copied.failed,[]);
     await checkFiles([original]);assert.equal(hash(await fs.readFile(original)),fixtureHashes.get(a));
+    console.log('PASS CLI to native wl-paste: exact file URI and original bytes verified.');
     externalCopy('text/uri-list',Buffer.from(`${pathToFileURL(b)}\r\n`));
     assert.deepEqual(await nativePaste('paste-uri'),[{path:b,kind:'file'}]);
+    console.log('PASS native wl-copy to CLI: exact Unicode file URI verified.');
     const copiedPixels=parse(['clipboard','copy',library,'--active-pixels',imported.id]);assert.deepEqual(copiedPixels.copied,[imported.id]);
     await checkPixels(aBytes);
+    console.log('PASS CLI to native wl-paste: PNG MIME and decoded pixels verified.');
     externalCopy('image/png',cBytes);
     const pastedPixels=await nativePaste('paste-png');assert.equal(pastedPixels.length,1);assert.equal(pastedPixels[0].kind,'pixels');
     assert.equal(hash(await fs.readFile(pastedPixels[0].path)),fixtureHashes.get(c));
+    console.log('PASS native wl-copy to CLI: PNG bytes and hash verified.');
     // Optional real GUI toolkit client (independent of wl-clipboard readers).
     if(mode==='nested-gtk'){
       parse(['clipboard','copy',library,imported.id]);
@@ -142,9 +159,32 @@ async function run(){
     // xdotool drives the private X11 host input seat; Weston delivers to the app.
     const focusApp=async()=>{
       await app.evaluate(({BrowserWindow})=>{const win=BrowserWindow.getAllWindows()[0];win.maximize();win.focus();});
-      hostFocus();await tile.click(); // select real card; not a simulated drag.
-      await page.waitForFunction(()=>document.hasFocus());
-      assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFocused()),true,'Compositor did not focus the native Electron window');
+      // Weston configures/resizes the native window asynchronously. Wait for
+      // its actual maximized client viewport before clicking the output.
+      await page.waitForFunction(()=>innerWidth>=1300&&innerHeight>=800,undefined,{timeout:10000});
+      const focusState=async()=>({
+        native:await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFocused()),
+        renderer:await page.evaluate(()=>document.hasFocus())
+      });
+      const deadline=Date.now()+8000;
+      let host,last;
+      do {
+        host=hostFocus();
+        const clickDeadline=Math.min(deadline,Date.now()+800);
+        do {
+          last=await focusState();
+          if(last.native&&last.renderer) {
+            await tile.click(); // select real card; native shortcuts remain external.
+            last=await focusState();
+            if(last.native&&last.renderer){
+              console.log('Confirmed compositor focus through private Xvfb host:',JSON.stringify(host));
+              return;
+            }
+          }
+          await new Promise(resolve=>setTimeout(resolve,100));
+        } while(Date.now()<clickDeadline);
+      } while(Date.now()<deadline);
+      assert.fail('Compositor did not focus the native Electron window: '+JSON.stringify({host,last}));
     };
     const toast=message=>page.locator('.toast').filter({hasText:message}).waitFor({state:'visible'});
     await focusApp();nativeKey('ctrl+c');await toast('Файлов в буфере: 1');await checkFiles([original]);
