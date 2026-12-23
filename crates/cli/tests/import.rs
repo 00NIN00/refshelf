@@ -168,30 +168,64 @@ fn rename_external_primary_file_preserves_links() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("lib");
     let lib = Library::init(&root).unwrap();
-    let source = dir.path().join("original.gif");
+    let folder = dir.path().join("source");
+    fs::create_dir(&folder).unwrap();
+    let source = folder.join("original.gif");
     let other = dir.path().join("identical.gif");
     fs::copy(fixture("orbit.gif"), &source).unwrap();
     fs::copy(&source, &other).unwrap();
+    lib.add_source(&folder).unwrap();
+    let scan = lib.update(Default::default()).unwrap();
+    assert!(scan.failures.is_empty(), "{:?}", scan.failures);
+    let id = lib
+        .search(&Default::default(), &Default::default())
+        .unwrap()
+        .items
+        .remove(0)
+        .id;
     let conn = seed_assignments(&root);
-    conn.execute(
-        "INSERT INTO cards(id,name,state,external_path) VALUES('outside','original.gif','available',?1)",
-        [source.to_str().unwrap()],
-    ).unwrap();
-    label_card(&conn, "outside");
-    let card = lib.rename("outside", "Птица 🦉").unwrap();
+    label_card(&conn, &id);
+    let card = lib.rename(&id, "Птица 🦉").unwrap();
     assert_eq!(card.tags, ["old"]);
     assert_eq!(card.collections, ["old"]);
     assert_eq!(card.note, "keep");
     assert!(card.favorite);
     assert_eq!(
-        card.external_path.as_deref(),
-        dir.path().join("Птица 🦉.gif").to_str()
+        Path::new(card.external_path.as_deref().unwrap()),
+        fs::canonicalize(folder.join("Птица 🦉.gif")).unwrap()
     );
     assert_eq!(
         fs::read(card.external_path.unwrap()).unwrap(),
         fs::read(&other).unwrap()
     );
     assert!(!source.exists());
+}
+
+#[test]
+fn rename_unbound_external_card_is_rejected_without_touching_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    let lib = Library::init(&root).unwrap();
+    let source = dir.path().join("original.gif");
+    fs::copy(fixture("orbit.gif"), &source).unwrap();
+    let before = fs::read(&source).unwrap();
+    let conn = seed_assignments(&root);
+    conn.execute(
+        "INSERT INTO cards(id,name,state,external_path) VALUES('outside','original.gif','available',?1)",
+        [source.to_str().unwrap()],
+    ).unwrap();
+    label_card(&conn, "outside");
+    let metadata = serde_json::to_value(lib.item_info("outside").unwrap()).unwrap();
+    assert_eq!(
+        lib.rename("outside", "new").unwrap_err().code().as_str(),
+        "conflict"
+    );
+    assert_eq!(fs::read(&source).unwrap(), before);
+    assert!(!source.with_file_name("new.gif").exists());
+    assert_eq!(
+        serde_json::to_value(lib.item_info("outside").unwrap()).unwrap(),
+        metadata
+    );
 }
 
 #[test]

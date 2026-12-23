@@ -634,7 +634,7 @@ function LibraryWorkspace({session,leave,connecting,connectionError,onLost}:{ses
   }catch(e){if(epoch===queryEpoch.current){if(stalePage(e))refreshStalePage();else setError(unknownError(e))}}
   finally{if(serial===boundarySerial.current){boundaryRunning.current=false;setMore(false)}}
  };
- const renameItem=(card:Card)=>canMoveCard(card)&&!bulkIds&&launch({kind:'name',title:'Переименовать файл',initial:stem(card.name),path:card.own_path??card.external_path??undefined,nameAction:async name=>{useSavedCard(await call<Card>('item.rename',{id:card.id,name}))}});
+ const renameItem=(card:Card)=>canMoveCard(card)&&!bulkIds&&launch({kind:'name',title:'Переименовать файл',initial:stem(card.name),path:card.own_path??card.external_path??undefined,help:!card.own_path&&card.external_path?"Будет переименован сам исходный файл в подключённой папке, а не только карточка.":undefined,nameAction:async name=>{useSavedCard(await call<Card>('item.rename',{id:card.id,name}))}});
  const editNote=(card:Card)=>{setMenu(null);setInspector(true);if(active!==card.id){setActive(card.id);setActiveExtra(card);setSelection(new Set([card.id]));setBulkCards(new Map());anchor.current=card.id}requestAnimationFrame(()=>document.getElementById('rs-file-note')?.focus())};
  const trash=(ids:string[])=>{if(!busy&&canMoveSelection(ids))launch({kind:'delete',title:'В системную корзину',ids})};
  const itemMenu=(ev:React.MouseEvent|React.KeyboardEvent,card:Card)=>showMenu(ev,'item',{card});
