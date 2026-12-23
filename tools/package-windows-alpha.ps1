@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSVersion.Major -lt 7) { throw 'Use PowerShell 7 on Windows x64.' }
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $utf8 = [Text.UTF8Encoding]::new($false)
-$version = '0.1.0-alpha.1'
+$version = '0.1.0-alpha.2'
 $baseName = "RefShelf-$version-windows-x64"
 $ordinal = [StringComparison]::OrdinalIgnoreCase
 

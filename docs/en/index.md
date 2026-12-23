@@ -7,6 +7,8 @@
 - [Getting started](getting-started.md): download, first library, import, search and working with your media.
 - [Formats and compatibility](formats.md): supported media, Windows requirements and known alpha limitations.
 
+- [Windows alpha.2 candidate notes](windows-alpha2.md): changes since alpha.1.
+
 ## Automation
 
 - [Command-line guide](cli.md): manage a library with the bundled CLI, including connected folders.
