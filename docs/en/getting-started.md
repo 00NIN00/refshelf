@@ -14,6 +14,8 @@
    Compare the entire result with the release checksum: `819a9197fefa1268fbe1db67fb1a7f0e3c3a53858560df1490cbb4c452759fa5`. Do not open a mismatched archive. The checksum identifies the bytes, not the publisher.
 3. Extract **everything** into a writable folder and run `RefShelf.exe` there. Keep its supporting files together. The build is unsigned. If Windows or organizational policy blocks it, stop; do not disable protections. See [security](security.md).
 
+For the next Windows build, see [0.1.0-alpha.2 candidate notes](windows-alpha2.md). This guide currently links to the last published archive.
+
 ## Make a small test library
 
 The interface is in Russian. Choose **Создать библиотеку** (Create library) and a new empty folder separate from your originals. For an existing RefShelf folder choose **Открыть библиотеку** (Open library).
