@@ -134,7 +134,7 @@ async function run(){
       console.log('Headless mode intentionally makes no clipboard, input, drag or Niri claim.');
       assert.deepEqual(pageErrors,[]);return;
     }
-    console.log('Probe native Wayland MIME in nested Weston using separate wl-clipboard clients.');
+    console.log('Probe native Wayland MIME in '+mode+' using separate wl-clipboard clients.');
     const checkFiles=async expected=>{
       const uris=parseLocalUriList(externalRead('text/uri-list').toString('utf8'));
       assert.deepEqual(uris,expected);
@@ -248,8 +248,26 @@ async function run(){
       const dlg=page.locator('dialog[open]');await dlg.getByRole('heading',{name:'Импорт медиа'}).waitFor();
       await verifyKey(pasteKey);
       await dlg.locator('.import-file-name').filter({hasText:expectedName}).waitFor();
+      const pixelWarning='Clipboard provided image pixels only, not the original file.';
+      const notes=dlg.locator('.rs-exchange-notes p');
+      if(mime==='image/png'){
+        await notes.first().waitFor();
+        assert.deepEqual(await notes.allTextContents(),[pixelWarning]);
+      }
       const before=await page.locator('[data-item-id]').count();
       await dlg.getByRole('button',{name:'Добавить',exact:true}).click();
+      if(mime==='image/png'){
+        // Unlike URI import, pixel-only paste intentionally retains the
+        // import report so the user sees the source-format warning. Require
+        // exact successful counters, no failed rows, and acknowledge it.
+        const report=dlg.locator('.rs-import-summary');
+        await report.waitFor({state:'visible',timeout:30000});
+        assert.equal((await report.textContent()).trim(),'\u0414\u043e\u0431\u0430\u0432\u043b\u0435\u043d\u043e: 1 \u00b7 \u041f\u0435\u0440\u0435\u043d\u0435\u0441\u0435\u043d\u043e \u0438\u0437 \u0432\u043d\u0435\u0448\u043d\u0438\u0445: 0 \u00b7 \u0414\u0443\u0431\u043b\u0438: 0 \u00b7 \u041e\u0448\u0438\u0431\u043a\u0438: 0');
+        assert.equal(await dlg.locator('.rs-warning').count(),0);
+        assert.deepEqual(await notes.allTextContents(),[pixelWarning]);
+        await dlg.locator('.dialog-actions').getByRole('button',{name:'\u0417\u0430\u043a\u0440\u044b\u0442\u044c',exact:true}).click();
+        console.log('PASS GUI PNG clipboard: import report confirmed one added, zero duplicate/failed, expected pixel-only warning acknowledged.');
+      }
       await dlg.waitFor({state:'hidden',timeout:30000});
       await page.waitForFunction(count=>document.querySelectorAll('[data-item-id]').length===count+1,before);
       const nextIds=await page.locator('[data-item-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.itemId));
@@ -257,6 +275,7 @@ async function run(){
       const details=parse(['item','info',library,newId]);
       assert.ok(details.own_path,'Imported GUI pick has no owned path');
       assert.equal(hash(await fs.readFile(path.join(library,details.own_path))),expectedHash);
+      console.log('PASS GUI native clipboard import:',mime,'owned SHA-256 matches source fixture.');
     }
     await pasteViaGui('text/uri-list',Buffer.from(`${pathToFileURL(b)}\r\n`),path.basename(b),fixtureHashes.get(b));
     await pasteViaGui('image/png',cBytes,'clipboard.png',fixtureHashes.get(c));
