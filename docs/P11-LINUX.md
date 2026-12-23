@@ -9,7 +9,7 @@ The owner authorized P11 after accepting the smart-collection and import improve
 - Native clipboard MIME transport uses explicit local Wayland/X11 utilities. URI and access validation are covered by tests. A real external application's receipt is not established by those tests.
 - Owned-file rename and same-device private home trash use the existing journal/revision and a Freedesktop receipt. A synthetic recovery test confirms a moved file is retained; the original and new journal cannot be silently discarded. External originals and cross-device trash are rejected without deletion.
 - Restoring a metadata snapshot into a new directory preserves metadata, disconnects external sources and copies only verified owned bytes; original catalog and snapshot remain unchanged.
-- Windows-specific tests remain Windows-specific. The existing Windows implementation is preserved; its CI must be green on the integrated branch.
+- Windows-specific tests remain Windows-specific. After integrating P11 into the Windows alpha.2 source baseline (`1d65d7f`), a local Windows run passed 124 Rust tests (8 intentionally ignored), 36 desktop Node tests, Rust formatting/clippy, TypeScript checking and renderer build. Windows CI must still be green on the integrated branch.
 - The packager verifies the archived and extracted checksums, enumerates runtime licenses, and runs an extracted CLI import/check. Linux CI additionally runs a real packaged desktop and clipboard smoke under disposable Xvfb. It must not be interpreted as a native Wayland/Niri test.
 
 ## Remaining acceptance
