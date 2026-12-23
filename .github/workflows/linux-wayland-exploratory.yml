@@ -1,0 +1,79 @@
+name: Linux Wayland exploratory (not Niri acceptance)
+on:
+  # Intentionally separate / non-required. A changed test is exercised on its PR;
+  # unrelated product PRs are not held up by an unvalidated test environment.
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/linux-wayland-exploratory.yml'
+      - 'tools/run-linux-wayland-smoke.sh'
+      - 'tools/test-linux-wayland-*.cjs'
+      - 'tools/linux-wayland-gtk-fixture.py'
+      - 'tools/lib/wayland-smoke-support.cjs'
+  workflow_dispatch:
+    inputs:
+      gtk_probe:
+        description: 'Also try a separate native GTK clipboard client in nested Weston'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: linux-wayland-exploratory-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exploratory:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Test-only support validation
+        run: |
+          bash -n tools/run-linux-wayland-smoke.sh
+          node --check tools/test-linux-wayland-smoke.cjs
+          node --test tools/test-linux-wayland-support.cjs
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Install disposable compositor and test dependencies
+        id: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool weston wayland-utils wl-clipboard dbus-x11 libgtk-3-0 libnss3 libasound2 libgbm1 python3-gi gir1.2-gtk-3.0
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package exact Linux preview
+        id: package
+        run: tools/package-linux-preview.sh --install-dependencies
+      - name: Native Wayland launch and gallery (Weston headless, no clipboard claim)
+        id: headless
+        env:
+          REFSHELF_TEST_WAYLAND: disposable-weston
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          tools/run-linux-wayland-smoke.sh headless "$1"
+      - name: Native Wayland clipboard and gallery (Weston nested in disposable Xvfb)
+        if: always() && steps.deps.outcome == 'success' && steps.package.outcome == 'success' && !cancelled()
+        env:
+          REFSHELF_TEST_WAYLAND: disposable-weston
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          tools/run-linux-wayland-smoke.sh nested "$1"
+      - name: Optional separate native GTK clipboard client
+        if: always() && steps.deps.outcome == 'success' && steps.package.outcome == 'success' && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.gtk_probe
+        env:
+          REFSHELF_TEST_WAYLAND: disposable-weston
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          tools/run-linux-wayland-smoke.sh nested-gtk "$1"
+      # An exploratory failure is reported as failure, not silently green.
+      # Actual Niri full desktop, file-manager drag/drop, and owner acceptance remain separate.

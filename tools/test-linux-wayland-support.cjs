@@ -1,0 +1,34 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {inflateSync} = require('node:zlib');
+const {pathToFileURL} = require('node:url');
+const {fixturePng, parseLocalUriList, validateEnvironment, assertWaylandTrace} = require('./lib/wayland-smoke-support.cjs');
+
+test('synthetic RGBA fixture decodes to the generated pixels', () => {
+  const png = fixturePng(2, 1, [12, 34, 56, 255]);
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16), 2);
+  assert.equal(png.readUInt32BE(20), 1);
+  const idatLength = png.readUInt32BE(33);
+  assert.equal(png.toString('ascii', 37, 41), 'IDAT');
+  assert.deepEqual(inflateSync(png.subarray(41, 41 + idatLength)), Buffer.from([0, 12, 34, 56, 255, 12, 34, 56, 255]));
+});
+test('URI list roundtrip distinguishes local Unicode paths and refuses remote hosts', () => {
+  const path = '/tmp/Сова #%.png';
+  assert.deepEqual(parseLocalUriList(`${pathToFileURL(path)}\r\n`), [path]);
+  assert.throws(() => parseLocalUriList('file://remote/tmp/test.png'), /local/);
+  assert.throws(() => parseLocalUriList('https://example.invalid/a.png'), /local/);
+  assert.throws(() => parseLocalUriList('file:///tmp/%2e%2e/test.png'), /canonical/);
+});
+test('native evidence requires both registry and an xdg surface commit, not a launch flag', () => {
+  assert.throws(() => assertWaylandTrace('ozone-platform=wayland'), /native Wayland/);
+  assert.throws(() => assertWaylandTrace('wl_display@1.get_registry(new id wl_registry@2)'), /native Wayland/);
+  assertWaylandTrace('wl_display@1.get_registry(new id wl_registry@2)\nxdg_wm_base@3.get_xdg_surface(new id xdg_surface@4, wl_surface@5)\nwl_surface@5.commit()');
+});
+test('refuses inherited X11, Wayland socket fd, and non-CI sessions', () => {
+  const base = {CI:'true',GITHUB_ACTIONS:'true',REFSHELF_TEST_WAYLAND:'disposable-weston',REFSHELF_WAYLAND_MODE:'headless'};
+  assert.throws(() => validateEnvironment({...base,CI:'false'}), /disposable/);
+  assert.throws(() => validateEnvironment({...base,DISPLAY:':0'}), /native Wayland/);
+  assert.throws(() => validateEnvironment({...base,WAYLAND_SOCKET:'3'}), /native Wayland/);
+});
