@@ -30,7 +30,11 @@ impl Library {
         {
             windows_restore::restore(source, snapshot_name, destination)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            linux_restore::restore(source, snapshot_name, destination)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = (source, snapshot_name, destination);
             Err(Error::new(
@@ -40,6 +44,10 @@ impl Library {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[path = "snapshot_restore_linux.rs"]
+mod linux_restore;
 
 #[cfg(windows)]
 mod windows_restore {
@@ -297,6 +305,6 @@ mod windows_restore {
         })
     }
 }
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 #[path = "snapshot_restore_tests.rs"]
 mod tests;

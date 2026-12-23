@@ -2,6 +2,8 @@
 
 mod primitives;
 pub use primitives::*;
+mod snapshot;
+pub use snapshot::*;
 
 #[cfg(test)]
 mod tests {

@@ -21,5 +21,6 @@ windows = { version = "=0.62.2", features = ["Win32_Graphics_Imaging", "Win32_Gr
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "=0.62.2", features = ["Win32_Security", "Win32_System_StationsAndDesktops","Win32_UI_WindowsAndMessaging"] }
 [target.'cfg(target_os = "linux")'.dependencies]
+rusqlite = { workspace = true, features = ["serialize"] }
 refshelf-platform-linux = { path = "../platform-linux" }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp"] }

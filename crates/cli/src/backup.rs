@@ -20,13 +20,19 @@ fn run(args: &[OsString]) -> Option<Result<(Value, String), Error>> {
                     (json!(info), text)
                 }),
         ),
-        [op, root] if op == "list" => Some(Library::list_backups(Path::new(root)).map(|backups| {
+        [op, root] if op == "list" => Some(Library::list_backups(Path::new(root)).and_then(|backups| {
             let mut text = String::from("Validated metadata snapshots:\n");
             for info in &backups {
-                text.push_str(&format!("{} | revision {} | {} bytes\n",
-                    info.name, info.catalog_revision, info.bytes));
+                text.push_str(&format!("{} | revision {} | {} bytes\n",info.name, info.catalog_revision, info.bytes));
             }
-            (json!({"backups":backups}), text)
+            #[cfg(target_os="linux")]
+            {
+                let automatic_daily=Library::backup_daily_retention(Path::new(root))?;
+                if automatic_daily.paused {text.push_str("Automatic daily snapshots paused: retained-name limit reached. Review old snapshots and remove one deliberately to resume; RefShelf never auto-deletes Linux snapshots.\n");}
+                Ok((json!({"backups":backups,"automatic_daily":automatic_daily}),text))
+            }
+            #[cfg(not(target_os="linux"))]
+            Ok((json!({"backups":backups}),text))
         })),
         [op, source, name, destination] if op == "restore" => Some(
             Library::restore_backup(Path::new(source), name.to_str()?, Path::new(destination))

@@ -23,14 +23,24 @@ pub struct BackupInfo {
     pub bytes: u64,
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug, Serialize)]
+pub struct BackupDailyRetention {
+    pub limit: usize,
+    pub retained: usize,
+    pub paused: bool,
+}
+
 pub(crate) struct VerifiedSnapshot {
     #[cfg(windows)]
     pub(crate) path: PathBuf,
     pub(crate) info: BackupInfo,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(windows)]
     _file: fs::File,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(windows)]
     _directories: Vec<fs::File>,
+    #[cfg(target_os = "linux")]
+    pub(crate) connection: rusqlite::Connection,
 }
 
 struct NamedBackup {
@@ -93,6 +103,15 @@ fn invalid_destination() -> Error {
 
 fn safe_folder(library: &Library, create: bool) -> Result<Option<PathBuf>, Error> {
     let folder = library.root.join("backups");
+    #[cfg(target_os = "linux")]
+    if create {
+        let guards = crate::identity::directories(&library.root)?;
+        return Ok(
+            crate::snapshot_linux::backup_dir(&library.root, guards.last().unwrap(), true)?
+                .map(|_| folder),
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
     if create {
         match fs::create_dir(&folder) {
             Ok(()) => (),
@@ -108,6 +127,7 @@ fn safe_folder(library: &Library, create: bool) -> Result<Option<PathBuf>, Error
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSnapshot, Error> {
     let expected = backup_name(name, &library.id).ok_or_else(invalid_destination)?;
     let folder = safe_folder(library, false)?
@@ -177,7 +197,7 @@ impl Library {
         catalog::ready(&transaction, self)?;
         let (revision, _) = db::metadata(&transaction)?;
         let prefix = format!("manual-{}-{revision}-", self.id);
-        let path = db::snapshot(&self.root, &folder, &prefix, None)?;
+        let path = db::snapshot(&self.root, &folder, &prefix, None, &transaction)?;
         drop(transaction);
 
         let name = path
@@ -185,6 +205,32 @@ impl Library {
             .and_then(|value| value.to_str())
             .ok_or_else(invalid_destination)?;
         Ok(open_snapshot(self, name)?.info)
+    }
+
+    /// On Linux retained names (including invalid snapshots) count toward the
+    /// cap; never delete them silently to make room for an automatic backup.
+    #[cfg(target_os = "linux")]
+    pub fn backup_daily_retention(path: &Path) -> Result<BackupDailyRetention, Error> {
+        let library = Self::from_manifest(path)?;
+        let guards = crate::identity::directories(&library.root)?;
+        let retained = match crate::snapshot_linux::backup_dir(
+            &library.root,
+            guards.last().unwrap(),
+            false,
+        )? {
+            Some(fd) => {
+                let count = db::retained_daily_count(&library.root.join("backups"), &library.id)?;
+                crate::snapshot_linux::checked_directory(&library.root.join("backups"), &fd)?;
+                count
+            }
+            None => 0,
+        };
+        let limit = db::DAILY_SNAPSHOT_LIMIT;
+        Ok(BackupDailyRetention {
+            limit,
+            retained,
+            paused: retained >= limit,
+        })
     }
 
     /// List only validated metadata snapshots of this library, without rotating them.
@@ -229,4 +275,46 @@ impl Library {
         });
         Ok(listed)
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn open_snapshot(library: &Library, name: &str) -> Result<VerifiedSnapshot, Error> {
+    let guards = crate::identity::directories(&library.root)?;
+    open_snapshot_at(library, name, guards.last().unwrap())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn open_snapshot_at(
+    library: &Library,
+    name: &str,
+    root: &fs::File,
+) -> Result<VerifiedSnapshot, Error> {
+    let expected = backup_name(name, &library.id).ok_or_else(invalid_destination)?;
+    let folder = crate::snapshot_linux::backup_dir(&library.root, root, false)?
+        .ok_or_else(|| Error::new(ErrorCode::NotFound, "Backup folder is missing"))?;
+    let (connection, bytes) = crate::snapshot_linux::memory_database(&folder, name)?;
+    let version = db::validate(&connection, &library.id, db::MIGRATIONS)?;
+    let (revision, settings) = db::metadata(&connection)?;
+    if expected.version.is_some_and(|v| v != version)
+        || expected.revision.is_some_and(|r| r != revision)
+        || revision < 0
+        || !serde_json::from_str::<serde_json::Value>(&settings).is_ok_and(|v| v.is_object())
+    {
+        return Err(Error::new(
+            ErrorCode::InvalidCatalog,
+            "Backup metadata does not match the catalog or its name",
+        ));
+    }
+    db::check(&connection)?;
+    crate::snapshot_linux::checked_directory(&library.root.join("backups"), &folder)?;
+    Ok(VerifiedSnapshot {
+        info: BackupInfo {
+            name: name.to_owned(),
+            kind: expected.kind,
+            schema_version: version,
+            catalog_revision: revision,
+            bytes,
+        },
+        connection,
+    })
 }

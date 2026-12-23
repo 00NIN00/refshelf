@@ -347,15 +347,66 @@ fn import_parent_swap_never_writes_to_redirected_directory() {
 }
 
 #[test]
-fn linux_snapshot_restore_is_disabled_without_writing_any_destination() {
+fn linux_snapshot_restore_creates_a_fresh_checked_library() {
     let area = tempfile::tempdir().unwrap();
     let root = area.path().join("library");
     let lib = Library::init(&root).unwrap();
     let snapshot = lib.create_backup().unwrap();
     let manifest = fs::read(root.join("library.json")).unwrap();
     let dest = area.path().join("dest");
-    let err = Library::restore_backup(&root, &snapshot.name, &dest).unwrap_err();
-    assert_eq!(err.code().as_str(), "unsupported_platform");
-    assert!(!dest.exists());
+    let report = cli(
+        &[
+            "backup".as_ref(),
+            "restore".as_ref(),
+            root.as_os_str(),
+            snapshot.name.as_ref(),
+            dest.as_os_str(),
+            "--json".as_ref(),
+        ],
+        0,
+    );
+    assert_eq!(
+        report["library"]["library_id"],
+        lib.info().unwrap().library_id
+    );
+    assert!(dest.exists());
+    assert_eq!(
+        Library::open_read_only(&dest)
+            .unwrap()
+            .check()
+            .unwrap()
+            .library_id,
+        report["library"]["library_id"].as_str().unwrap()
+    );
     assert_eq!(fs::read(root.join("library.json")).unwrap(), manifest);
+}
+
+#[test]
+fn linux_backup_list_reports_paused_automatic_daily_slots() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("library");
+    let lib = Library::init(&root).unwrap();
+    let id = lib.info().unwrap().library_id;
+    for i in 1..=10 {
+        fs::write(
+            root.join("backups")
+                .join(format!("daily-{id}-{i}-{i}.sqlite")),
+            b"unrelated invalid snapshot bytes",
+        )
+        .unwrap();
+    }
+    let list = cli(
+        &[
+            "backup".as_ref(),
+            "list".as_ref(),
+            root.as_os_str(),
+            "--json".as_ref(),
+        ],
+        0,
+    );
+    assert_eq!(list["automatic_daily"]["limit"], 10);
+    assert_eq!(list["automatic_daily"]["retained"], 10);
+    assert_eq!(list["automatic_daily"]["paused"], true);
+    assert_eq!(list["backups"].as_array().unwrap().len(), 0);
+    assert_eq!(fs::read_dir(root.join("backups")).unwrap().count(), 10);
 }
