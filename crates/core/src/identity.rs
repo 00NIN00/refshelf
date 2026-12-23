@@ -20,7 +20,8 @@ use windows_sys::Win32::{
         BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_WRITE_THROUGH,
         FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileRenameInfo,
-        GetFileInformationByHandle, GetVolumeInformationByHandleW, SetFileInformationByHandle,
+        GetDriveTypeW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+        GetVolumeInformationByHandleW, SetFileInformationByHandle, VOLUME_NAME_GUID,
     },
 };
 
@@ -108,7 +109,7 @@ fn stable_rename_file_id(filesystem: &str) -> bool {
     filesystem.eq_ignore_ascii_case("NTFS")
 }
 
-pub(crate) fn require_rename_volume(file: &File) -> Result<(), Error> {
+fn require_ntfs_identity_volume(file: &File, action: &str) -> Result<(), Error> {
     // Query the exact pinned file's volume, never a path that can be redirected.
     let mut name = [0u16; 261];
     // Other outputs are optional. The buffer remains valid for the call.
@@ -128,7 +129,7 @@ pub(crate) fn require_rename_volume(file: &File) -> Result<(), Error> {
         return Err(Error::new(
             ErrorCode::UnsupportedPlatform,
             format!(
-                "Safe file rename requires a verified NTFS volume; volume could not be identified ({}). File was not renamed.",
+                "Safe Windows {action} requires a verified NTFS volume; volume could not be identified ({}). No file mutation attempted.",
                 io::Error::last_os_error()
             ),
         ));
@@ -144,11 +145,57 @@ pub(crate) fn require_rename_volume(file: &File) -> Result<(), Error> {
         Err(Error::new(
             ErrorCode::UnsupportedPlatform,
             format!(
-                "Safe file rename requires NTFS. Detected filesystem: {}. File was not renamed.",
+                "Safe Windows {action} requires NTFS. Detected filesystem: {}. No file mutation attempted.",
                 filesystem.as_deref().unwrap_or("unknown")
             ),
         ))
     }
+}
+
+pub(crate) fn require_rename_volume(file: &File) -> Result<(), Error> {
+    require_ntfs_identity_volume(file, "rename")
+}
+
+fn supported_recycle_drive_type(drive_type: u32) -> bool {
+    const DRIVE_FIXED: u32 = 3; // documented GetDriveTypeW result
+    drive_type == DRIVE_FIXED
+}
+
+pub(crate) fn require_recycle_volume(file: &File) -> Result<(), Error> {
+    require_ntfs_identity_volume(file, "recycle")?;
+    // Resolve the pinned file to its volume GUID rather than trusting a
+    // potentially reassigned drive letter. Refuse non-local/unidentified volumes.
+    let mut name = vec![0u16; 32768];
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+            VOLUME_NAME_GUID,
+        )
+    } as usize;
+    let reject = || {
+        Error::new(
+            ErrorCode::UnsupportedPlatform,
+            "Windows recycle requires a local NTFS volume reported as fixed by Windows. File was not moved.",
+        )
+    };
+    if length == 0 || length >= name.len() {
+        return Err(reject());
+    }
+    let final_path = String::from_utf16(&name[..length]).map_err(|_| reject())?;
+    let rest = final_path.strip_prefix(r"\\?\Volume{").ok_or_else(reject)?;
+    let (guid, _) = rest.split_once("}\\").ok_or_else(reject)?;
+    let volume: Vec<u16> = format!(r"\\?\Volume{{{guid}}}\")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // Windows's DRIVE_FIXED classification does not prove a disk is physically
+    // non-removable (some USB drives report it). It is only an eligibility gate.
+    if !supported_recycle_drive_type(unsafe { GetDriveTypeW(volume.as_ptr()) }) {
+        return Err(reject());
+    }
+    Ok(())
 }
 
 /// Publish the already checked object, not whatever might now occupy its path.
@@ -401,6 +448,18 @@ mod rename_filesystem_tests {
             "FAT", "FAT32", "exFAT", "ReFS", "UDF", "CDFS", "", "NTFS ", "UNKNOWN",
         ] {
             assert!(!stable_rename_file_id(name), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod recycle_volume_policy_tests {
+    use super::*;
+    #[test]
+    fn only_windows_classified_fixed_drive_is_eligible_for_recycle() {
+        assert!(supported_recycle_drive_type(3));
+        for other in [0, 1, 2, 4, 5, 6, 7, u32::MAX] {
+            assert!(!supported_recycle_drive_type(other), "{other}");
         }
     }
 }

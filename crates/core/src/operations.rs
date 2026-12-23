@@ -568,7 +568,7 @@ pub(crate) fn run(
     })
 }
 
-fn require_external_rename_identity(
+pub(crate) fn require_external_primary_identity(
     connection: &Connection,
     id: &str,
     original: &str,
@@ -713,7 +713,7 @@ impl Library {
         let expected = identity::stamp(&file)?;
         let (fingerprint, size) = identity::stream(&mut file, io::sink(), || Ok(()))?;
         if !owned {
-            require_external_rename_identity(&connection, id, original, parent, &expected)?;
+            require_external_primary_identity(&connection, id, original, parent, &expected)?;
         }
         if !identity::rename_path_matches(&old, &file, &expected) {
             return Err(Error::new(

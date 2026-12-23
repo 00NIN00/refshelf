@@ -17,7 +17,7 @@ use windows::{
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
         UI::Shell::{
             BHID_Transfer, FOLDERID_RecycleBinFolder, IShellItem, ITransferSource, KF_FLAG_DEFAULT,
-            SHCreateItemFromParsingName, SHGetKnownFolderItem, SIGDN_FILESYSPATH,
+            SHCreateItemFromParsingName, SHGetKnownFolderItem, SIGDN_FILESYSPATH, TSF_NORMAL,
         },
     },
     core::PCWSTR,
@@ -96,8 +96,10 @@ fn recycle(
                 format!("Primary changed before recycle: {error}"),
             ))
         })?;
+        // RecycleItem is distinct from RemoveItem; default flags do not
+        // request overwrite or copy-delete. Never fall back to permanent deletion.
         let receipt = transfer
-            .RecycleItem(&source, &bin, 0)
+            .RecycleItem(&source, &bin, TSF_NORMAL.0 as u32)
             .map_err(|e| RecycleError::Uncertain(shell_error("item", e), None))?;
         let raw = receipt
             .GetDisplayName(SIGDN_FILESYSPATH)
@@ -179,7 +181,19 @@ fn one(
             .ok_or_else(|| Error::new(ErrorCode::InvalidDestination, "Primary has no parent"))?;
         let _directories = identity::directories(parent)?;
         let mut file = identity::open_for_recycle(&path)?;
+        // A verified, eligible volume and external source identity are
+        // prerequisites to hashing, journaling, or invoking the shell.
+        identity::require_recycle_volume(&file)?;
         let stamp = identity::stamp(&file)?;
+        if !owned {
+            operations::require_external_primary_identity(
+                &connection,
+                id,
+                original,
+                parent,
+                &stamp,
+            )?;
+        }
         let fingerprint = current
             .fingerprint
             .as_deref()
@@ -309,6 +323,57 @@ mod tests {
         let path = library.root.join(&report.added[0].own_path);
         (area, library, id, path)
     }
+
+    #[test]
+    fn external_recycle_refuses_same_bytes_at_replaced_path_before_shell_or_journal() {
+        let area = tempfile::tempdir().unwrap();
+        let library = Library::init(&area.path().join("library")).unwrap();
+        let source = area.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        let path = source.join("photo.gif");
+        let saved = source.join("preserved.gif");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work/assets/orbit.gif");
+        std::fs::copy(fixture, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        library.add_source(&source).unwrap();
+        assert!(
+            library
+                .update(Default::default())
+                .unwrap()
+                .failures
+                .is_empty()
+        );
+        let id = library
+            .search(&Default::default(), &Default::default())
+            .unwrap()
+            .items
+            .remove(0)
+            .id;
+        std::fs::rename(&path, &saved).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let mut invoked = false;
+        let result = one(&library, &id, None, |_, _, _| {
+            invoked = true;
+            Err(RecycleError::Before(Error::new(
+                ErrorCode::Conflict,
+                "mock native call",
+            )))
+        });
+        assert!(!invoked, "replacement file must never reach shell recycle");
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read(&saved).unwrap(), bytes);
+        assert_eq!(library.item_info(&id).unwrap().state, "available");
+        let connection = db::read(&library.root).unwrap();
+        assert_eq!(
+            connection
+                .query_row("SELECT COUNT(*) FROM pending_file_operation", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
     #[test]
     fn failed_recycle_clears_intent_and_preserves_original() {
         let (_area, library, id, path) = setup();
