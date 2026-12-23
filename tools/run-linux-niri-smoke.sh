@@ -15,10 +15,18 @@ if [[ "${1-}" != --session ]]; then
   # No credentials, repo, host files or Docker socket are passed into build/run.
   cat >"$run/build/Dockerfile" <<'DOCKERFILE'
 FROM registry.fedoraproject.org/fedora@sha256:6f6a5b031b043e6fb49b8034eed2728ae6d9954bb776da574e37c9281cdf89f7
-RUN dnf -y install niri-25.11-3.fc44 xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers mesa-libEGL mesa-libGL dbus-daemon xkeyboard-config dejavu-sans-fonts && \
+RUN dnf -y install shadow-utils niri-25.11-3.fc44 xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers mesa-libEGL mesa-libGL dbus-daemon xkeyboard-config dejavu-sans-fonts && \
     test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' niri)" = 25.11-3.fc44 && dnf clean all
+ARG HOST_UID
+ARG HOST_GID
+# D-Bus requires a passwd entry for its real UID. This is only the image's
+# test identity; the compositor still runs nonroot with no capabilities.
+RUN test "$HOST_UID" -gt 0 && test "$HOST_GID" -gt 0 && \
+    (getent group "$HOST_GID" >/dev/null || groupadd -g "$HOST_GID" refshelf-ci) && \
+    (getent passwd "$HOST_UID" >/dev/null || useradd -M -u "$HOST_UID" -g "$HOST_GID" -d /tmp -s /sbin/nologin refshelf-ci) && \
+    getent passwd "$HOST_UID" >/dev/null
 DOCKERFILE
-  /usr/bin/docker build --platform linux/amd64 --iidfile "$run/image-id" "$run/build"
+  /usr/bin/docker build --platform linux/amd64 --build-arg HOST_UID="$(id -u)" --build-arg HOST_GID="$(id -g)" --iidfile "$run/image-id" "$run/build"
   export REFSHELF_NIRI_IMAGE="$(cat "$run/image-id")"
   [[ "$REFSHELF_NIRI_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
   export HOME="$run/home" XDG_CONFIG_HOME="$run/config" XDG_DATA_HOME="$run/data" XDG_CACHE_HOME="$run/cache" XDG_RUNTIME_DIR="$run/runtime" TMPDIR="$run/tmp"
