@@ -1,5 +1,7 @@
 # Releases · Публикация RefShelf
 
+Current public prerelease: [alpha.3 for Windows and Linux](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3), manually accepted and published 2026-12-29. Exact tag and artifact hashes are in [STATUS.md](STATUS.md). Prior releases remain unchanged. AppImage and tar.gz are Linux x86_64 portable packages; see [English](en/linux-preview.md) and [русский](ru/linux-preview.md) guides.
+
 The [published Windows x64 alpha.2](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) is the unsigned archive approved at G6, source `9cd4775`. The downloaded ZIP and checksum were independently verified after publication. See [artifact details](STATUS.md), [English release notes](en/windows-alpha2.md) and [русские примечания](ru/windows-alpha2.md). The [first public alpha.1](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.1) is historical and unchanged. The owner selected the Windows release before Linux on 2026-12-23. The checklist below is the process for each candidate; selecting a version does not replace the exact artifact approval at G6.
 
 ## Windows x64 alpha candidate · Подготовка

@@ -1,5 +1,17 @@
 # Current project status
 
+**Windows x64 and Linux x86_64 alpha 0.1.0-alpha.3 is [published](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3).** Windows accepted on 2026-12-23; Linux accepted on 2026-12-29. Published tag points to exact product build source `8990ae59016500fdb519e3f87317a92b59a53051`; packaging and CI follow-up merged via [PR #41](https://github.com/00NIN00/refshelf/pull/41) (`a73dc5763fbf67925dd613b210af46e2bdcc2f23`). All 13 final check runs passed. All five public assets were re-downloaded and their SHA-256 matched.
+
+| Asset | SHA-256 |
+| --- | --- |
+| [Windows ZIP](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.3/RefShelf-0.1.0-alpha.3-windows-x64.zip) | `7624d2b7d53cf38bf1bfcddaf41c68b18b4c07facc28eadd503b0428f417eca9` |
+| [Linux AppImage](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.3/RefShelf-0.1.0-alpha.3-linux-x64.AppImage) | `17d38821c912975a4c10120d3608627caf6f9b289cf79de173384cc994ffa27a` |
+| [Linux tar.gz](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.3/RefShelf-0.1.0-alpha.3-linux-x64-preview.tar.gz) | `fdcd2d216baf703db1363670ff5229a05505e9576f2989fb8b8d851436131cbb` |
+
+Unsigned portable prerelease. See [release notes](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3), [Linux guide](en/linux-preview.md), [руководство Linux](ru/linux-preview.md). Broader compatibility and remaining platform limitations are tracked in #13; no claim of support for every desktop environment. Old releases remain intact.
+
+## Previous published alpha.2 (historical)
+
 **Windows x64 alpha 0.1.0-alpha.2 is [published](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2).** The exact archive was approved at G6 on 2026-12-23. [PR #39](https://github.com/00NIN00/refshelf/pull/39) merged the candidate source tree into main; its release tag points to the exact build source, rather than the squash-merge commit or this later documentation update.
 
 | Published artifact | Value |

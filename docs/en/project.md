@@ -4,7 +4,7 @@
 
 ## Available today
 
-[RefShelf 0.1.0-alpha.2](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) is the published portable, unsigned Windows x64 alpha. It includes the local media library, import and duplicate detection, tags, favorites, notes, manual and smart collections, search, preview, and media exchange with compatible Windows apps. It is not a stable release or a guarantee for every file format or recipient app. The release page contains the downloadable ZIP and its checksum.
+[RefShelf 0.1.0-alpha.3](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3) is the published unsigned portable alpha for Windows x64 and Linux x86_64. Downloads: Windows ZIP and Linux AppImage/tar.gz, with SHA-256 files. The local media library, CLI, tags, collections and media exchange remain available within documented platform limits. This is not a stable release.
 
 Use the [getting-started guide](getting-started.md) and [format reference](formats.md) before testing. Alpha.2 includes desktop connected-folder management, editable smart rules, improved previews and import progress, and bulk read notifications; see the [release notes](windows-alpha2.md). Manage sources in the desktop app or the [CLI](cli.md). Catalog snapshots and recovery use the CLI; snapshots do not back up media files.
 
@@ -18,7 +18,7 @@ Use the [getting-started guide](getting-started.md) and [format reference](forma
 | Interaction polish | [Improve interaction feedback and support reduced motion (#31)](https://github.com/00NIN00/refshelf/issues/31) |
 | Extension design | [Define a three-level extension architecture (#32)](https://github.com/00NIN00/refshelf/issues/32) |
 
-[Linux/Wayland (#13)](https://github.com/00NIN00/refshelf/issues/13) is in development as a [Linux x64 preview](linux-preview.md), not a supported platform for the published Windows alpha. The issue tracker records proposals and priorities; it is not a release schedule. See [Contributing](contributing.md) if you would like to help.
+[Linux/Wayland (#13)](https://github.com/00NIN00/refshelf/issues/13) is available in alpha.3; see the [Linux guide](linux-preview.md). Broader desktop compatibility remains open. See [Contributing](contributing.md) if you would like to help.
 
 ## Original technical records
 

@@ -2,15 +2,16 @@
 
 **English** · [Русский](README.ru.md)
 
-A local, open-source reference library for Windows. Keep images, GIFs and videos organized in one place, find them by tags, and take your references into the apps you already use.
+A local, open-source reference library for Windows and Linux. Keep images, GIFs and videos organized in one place, find them by tags, and take your references into the apps you already use.
 
-## Download
+## Download — 0.1.0-alpha.3
 
-**[Download RefShelf 0.1.0-alpha.2 for Windows x64](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.2/RefShelf-0.1.0-alpha.2-windows-x64.zip)**
+- **[Windows x64 (ZIP)](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.3/RefShelf-0.1.0-alpha.3-windows-x64.zip)** — extract the entire ZIP and run `RefShelf.exe`.
+- **[Linux x86_64 (AppImage)](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.3/RefShelf-0.1.0-alpha.3-linux-x64.AppImage)** — make executable with `chmod +x` and run; [tar.gz fallback](https://github.com/00NIN00/refshelf/releases/download/v0.1.0-alpha.3/RefShelf-0.1.0-alpha.3-linux-x64-preview.tar.gz).
 
-[Official release and checksum](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2) · [What changed](docs/en/windows-alpha2.md)
+[Official release, checksums and changes](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3) · [Linux guide](docs/en/linux-preview.md)
 
-Extract the entire ZIP and run `RefShelf.exe`. No installer is needed. This is an unsigned alpha; try it with copies in a separate library first.
+These are unsigned portable alpha builds. Keep backups and try copies in a separate library first. Linux targets x86_64 glibc desktops (Ubuntu 22.04 baseline, Arch/Wayland priority); not every distribution or compositor is verified. For file/pixel clipboard use `wl-clipboard` on Wayland or `xclip` on X11.
 
 ![RefShelf gallery, collections and selected-item inspector](docs/media/refshelf-alpha-gallery.png)
 
@@ -18,7 +19,7 @@ Extract the entire ZIP and run `RefShelf.exe`. No installer is needed. This is a
 
 - **Organize:** add tags, notes, favorites and manual collections. Create and edit saved search rules as smart collections.
 - **Find:** search by filename or tag, combine AND/OR conditions and exclude tags.
-- **Preview and share:** open media previews, copy or drag references into compatible Windows apps.
+- **Preview and share:** open media previews, copy or drag references into compatible Windows and Linux apps.
 - **Automate:** use the standalone CLI and agent skill with the same local catalog. Connect existing folders directly in the desktop app or CLI to index files in place.
 
 [See tag filtering in action](docs/media/refshelf-alpha-search.png)
