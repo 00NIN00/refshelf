@@ -18,7 +18,7 @@ Use the [getting-started guide](getting-started.md) and [format reference](forma
 | Interaction polish | [Improve interaction feedback and support reduced motion (#31)](https://github.com/00NIN00/refshelf/issues/31) |
 | Extension design | [Define a three-level extension architecture (#32)](https://github.com/00NIN00/refshelf/issues/32) |
 
-[Linux/Wayland (#13)](https://github.com/00NIN00/refshelf/issues/13) is separate future work, not a supported platform for the published alpha. The issue tracker records proposals and priorities; it is not a release schedule. See [Contributing](contributing.md) if you would like to help.
+[Linux/Wayland (#13)](https://github.com/00NIN00/refshelf/issues/13) is in development as a [Linux x64 preview](linux-preview.md), not a supported platform for the published Windows alpha. The issue tracker records proposals and priorities; it is not a release schedule. See [Contributing](contributing.md) if you would like to help.
 
 ## Original technical records
 

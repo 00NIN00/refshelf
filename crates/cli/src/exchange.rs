@@ -59,10 +59,17 @@ pub(super) fn copy(root: &Path, ids: &[String], mode: CopyMode) -> Result<Clipbo
         name.strip_prefix(r"\\?\").unwrap_or(&name).to_owned()
     };
     let result = if one_static {
-        run_native(
-            "copy-pixels",
-            &json!({"path":path_for_native(&report.files[0].path)}),
-        )
+        #[cfg(target_os = "linux")]
+        {
+            refshelf_core::exchange_native::copy_export_pixels(&report.files[0])
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            run_native(
+                "copy-pixels",
+                &json!({"path":path_for_native(&report.files[0].path)}),
+            )
+        }
     } else {
         let paths: Vec<_> = report
             .files
@@ -91,11 +98,11 @@ pub(super) fn copy(root: &Path, ids: &[String], mode: CopyMode) -> Result<Clipbo
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn run_native(op: &str, input: &Value) -> Result<Value, String> {
     refshelf_core::exchange_native::run(op, input)
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn run_native(_op: &str, _input: &Value) -> Result<Value, String> {
     Err("Native media exchange requires Windows".into())
 }
@@ -177,10 +184,10 @@ pub(super) fn native(args: &[OsString]) -> ExitCode {
         Ok(input) if input.is_object() => input,
         _ => return super::failure(true, 3, "invalid_params", "Expected one JSON object"),
     };
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if op == "thumbnail" {
         use io::Write;
-        return match refshelf_core::exchange_native::thumbnail_png(&input) {
+        return match refshelf_core::thumbnail_png(&input) {
             Ok(png) if io::stdout().lock().write_all(&png).is_ok() => ExitCode::SUCCESS,
             Ok(_) => ExitCode::from(6),
             Err(_) => {
@@ -195,7 +202,7 @@ pub(super) fn native(args: &[OsString]) -> ExitCode {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn thumbnail_worker() -> ExitCode {
     use io::{BufRead, Write};
 
@@ -218,7 +225,7 @@ fn thumbnail_worker() -> ExitCode {
         };
         let png = serde_json::from_slice::<Value>(&frame[..size - 1])
             .ok()
-            .and_then(|request| refshelf_core::exchange_native::thumbnail_png(&request).ok())
+            .and_then(|request| refshelf_core::thumbnail_png(&request).ok())
             .filter(|png| png.len() <= OUTPUT_LIMIT)
             .unwrap_or_default();
         if output
@@ -232,7 +239,7 @@ fn thumbnail_worker() -> ExitCode {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn thumbnail_worker() -> ExitCode {
     ExitCode::from(6)
 }

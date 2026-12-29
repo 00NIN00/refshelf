@@ -151,7 +151,7 @@ test('desktop disconnect revokes a generation and reopens only the approved libr
   stop(){this.closed=true;}
  }
  const child=requireMain('./child.cjs');
- const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true},isPackaged:false,whenReady:()=>Promise.resolve(),quit(){quits++;}});
+ const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true,getSwitchValue:()=>''},isPackaged:false,whenReady:()=>Promise.resolve(),quit(){quits++;}});
  const electron={app,BrowserWindow,dialog:{showErrorBox:(...args)=>fatal.push(args),showMessageBox:async()=>({response:sourceConfirm}),showOpenDialog:async(_w,opt)=>{
   const choices=opt.properties.includes('openFile')?[file]:[s.dir];chooser.push(opt.properties);return {canceled:false,filePaths:choices};
  }},protocol:{registerSchemesAsPrivileged(){},handle:(name,fn)=>protocols.set(name,fn)},ipcMain:{handle:(ch,fn)=>handlers.set(ch,fn),on:(ch,fn)=>handlers.set(ch,fn)},
@@ -310,7 +310,7 @@ test('portable main rejects incomplete resources and never shows raw startup err
  function launch(failLoad=false){
   let windows=0,display;
   const quit=new Promise(resolve=>{
-   const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true},isPackaged:true,whenReady:()=>Promise.resolve(),quit:resolve});
+   const app=Object.assign(new EventEmitter(),{setAppUserModelId(id){assert.equal(id,'org.refshelf.RefShelf')},commandLine:{hasSwitch:()=>true,getSwitchValue:()=>''},isPackaged:true,whenReady:()=>Promise.resolve(),quit:resolve});
    class BrowserWindow extends EventEmitter{
     constructor(){super();windows++;this.webContents=Object.assign(new EventEmitter(),{setWindowOpenHandler(){}});}
     removeMenu(){} isDestroyed(){return false;}
@@ -349,7 +349,7 @@ test('last-library profile restores once, checks identity, and returns to a safe
  async function launch(picks=[]){
   const handlers=new Map(),connections=[],choices=[];
   let win;
-  const app=Object.assign(new EventEmitter(),{isPackaged:false,setAppUserModelId(){},commandLine:{hasSwitch:()=>true},getPath:key=>{assert.equal(key,'userData');return profile;},
+  const app=Object.assign(new EventEmitter(),{isPackaged:false,setAppUserModelId(){},commandLine:{hasSwitch:()=>true,getSwitchValue:()=>profile},setPath:(key,value)=>{assert.equal(key,'userData');assert.equal(value,profile);},getPath:key=>{assert.equal(key,'userData');return profile;},
    whenReady:()=>Promise.resolve(),quit(){}});
   class BrowserWindow extends EventEmitter{
    constructor(){super();win=this;this.gone=false;this.webContents=Object.assign(new EventEmitter(),{

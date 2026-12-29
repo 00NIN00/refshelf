@@ -70,10 +70,10 @@ fn overlaps(a: &Path, b: &Path) -> bool {
 
 impl Library {
     pub fn add_source(&self, path: &Path) -> Result<Source, Error> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let _directories = crate::identity::directories(&std::path::absolute(path)?)?;
         let path = regular_directory_chain(path)?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::operations::require_windows_disk(&path)?;
         if overlaps(&path, &self.root) {
             return Err(Error::new(
@@ -91,9 +91,10 @@ impl Library {
             })?
             .to_owned();
         self.catalog_write(|tx| {
+            let lookup = if cfg!(windows) { "SELECT id,enabled,generation,availability FROM sources WHERE path=?1 COLLATE NOCASE" } else { "SELECT id,enabled,generation,availability FROM sources WHERE path=?1" };
             let existing: Option<(String, bool, i64, String)> = tx
                 .query_row(
-                    "SELECT id,enabled,generation,availability FROM sources WHERE path=?1 COLLATE NOCASE",
+                    lookup,
                     [&path],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
@@ -153,7 +154,7 @@ impl Library {
             if changed == 0 { return Err(Error::new(ErrorCode::InvalidAssignment, "Unknown enabled source")); }
             tx.execute("UPDATE cards SET state='archived', state_reason='source_removed', archived_fingerprint=fingerprint WHERE own_path IS NULL AND state!='archived' AND id IN (SELECT card_id FROM source_files WHERE source_id=?1) AND NOT EXISTS (SELECT 1 FROM source_files f JOIN sources s ON s.id=f.source_id WHERE f.card_id=cards.id AND s.enabled=1)", [id])?;
             tx.execute("UPDATE cards SET state='source_unavailable', state_reason='source_removed' WHERE own_path IS NULL AND state!='archived' AND external_path IN (SELECT path FROM source_files WHERE source_id=?1) AND NOT EXISTS (SELECT 1 FROM source_files f JOIN sources s ON s.id=f.source_id WHERE f.card_id=cards.id AND f.path=cards.external_path AND s.enabled=1)", [id])?;
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             crate::sync::windows::switch_available(tx)?;
             Ok(())
         })

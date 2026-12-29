@@ -17,14 +17,14 @@ fn output(exe: &Path, args: &[&str]) -> String {
 fn version_aliases_and_independent_catalog_versions() {
     let exe = Path::new(env!("CARGO_BIN_EXE_refshelf"));
     for alias in ["--version", "-V"] {
-        assert_eq!(output(exe, &[alias]).trim_end(), "refshelf 0.1.0-alpha.2");
+        assert_eq!(output(exe, &[alias]).trim_end(), "refshelf 0.1.0-alpha.3");
     }
     let machine: Value = serde_json::from_str(&output(exe, &["--version", "--json"])).unwrap();
     assert_eq!(
         machine,
         json!({
             "name":"refshelf",
-            "version":"0.1.0-alpha.2",
+            "version":"0.1.0-alpha.3",
             "api_version":1,
             "format_version":1,
             "catalog_schema_version":6,

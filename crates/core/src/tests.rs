@@ -190,10 +190,19 @@ fn daily_snapshots_require_changes_and_keep_ten() {
     }
     let daily = daily();
     assert_eq!(daily.len(), 10);
+    #[cfg(not(target_os = "linux"))]
     for (path, expected) in daily.iter().zip(23..=32) {
         let copy = Connection::open(path).unwrap();
         db::check(&copy).unwrap();
         assert_eq!(revision(&copy), expected);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for path in &daily {
+            db::check(&Connection::open(path).unwrap()).unwrap();
+        }
+        assert!(store.join(format!("daily-{id}-20-1.sqlite")).exists());
+        assert!(!store.join(format!("daily-{id}-32-32.sqlite")).exists());
     }
     assert_eq!(
         fs::read_to_string(store.join("unrelated.txt")).unwrap(),
@@ -210,8 +219,16 @@ fn daily_snapshots_require_changes_and_keep_ten() {
         .unwrap();
     db::prepare(root, &id, &[], 33).unwrap();
     assert_eq!(fs::read(unrelated).unwrap(), b"unrelated data");
-    assert!(!store.join(format!("daily-{id}-23-23.sqlite")).exists());
-    assert!(store.join(format!("daily-{id}-33-33.sqlite")).exists());
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert!(!store.join(format!("daily-{id}-23-23.sqlite")).exists());
+        assert!(store.join(format!("daily-{id}-33-33.sqlite")).exists());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert!(store.join(format!("daily-{id}-23-23.sqlite")).exists());
+        assert!(!store.join(format!("daily-{id}-33-33.sqlite")).exists());
+    }
     assert_eq!(fs::read_dir(store).unwrap().count(), 13);
 }
 

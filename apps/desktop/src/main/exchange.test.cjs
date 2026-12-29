@@ -89,6 +89,7 @@ test('trusted paste and HTML drag each grant only one scoped preload action',asy
  let api,now=1,openGeneration=1;
  const windowStub={getSelection:()=>null,addEventListener:(event,fn)=>listeners.set(event,fn)};
  vm.runInNewContext(source,{
+  process:{platform:'linux'},
   require(name){assert.equal(name,'electron');return {
    contextBridge:{exposeInMainWorld(_name,value){api=value;}},
       ipcRenderer:{
@@ -267,6 +268,7 @@ test('preload binds import progress to one pending request and discards late/old
  const source=await fs.readFile(path.join(__dirname,'../preload/index.cjs'),'utf8');
  const listeners=new Map(),requests=[],updates=[];let api;
  vm.runInNewContext(source,{
+  process:{platform:'linux'},
   require(name){assert.equal(name,'electron');return {
    contextBridge:{exposeInMainWorld(_name,value){api=value;}},
    ipcRenderer:{on:(channel,fn)=>listeners.set(channel,fn),invoke:(channel,method,params,id)=>{
@@ -276,6 +278,7 @@ test('preload binds import progress to one pending request and discards late/old
   };},
   performance:{now:()=>1},window:{addEventListener(){}},
  });
+ assert.equal(api.platform,'linux');
  const remove=api.onImportProgress(data=>{updates.push(data);});
  const progress={phase:'copying',file_index:0,total_files:1,completed_files:0,bytes_done:1,bytes_total:4};
  const fire=id=>listeners.get('rs:import-progress')({},{id,data:progress});

@@ -1,7 +1,7 @@
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use crate::Library;
 use serde::Serialize;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Serialize)]
@@ -22,7 +22,7 @@ pub struct TrashReport {
     pub failed: Vec<TrashFailure>,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Library {
     pub fn trash(&self, ids: &[String], _: Option<&AtomicBool>) -> TrashReport {
         TrashReport {
@@ -43,3 +43,7 @@ impl Library {
 #[cfg(windows)]
 #[path = "trash-windows.rs"]
 mod windows;
+
+#[cfg(target_os = "linux")]
+#[path = "trash-linux.rs"]
+pub(crate) mod linux;

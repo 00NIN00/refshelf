@@ -1,0 +1,74 @@
+name: Linux x64 preview
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'apps/desktop/**'
+      - 'tools/package-linux-preview.sh'
+      - 'tools/package-linux-appimage.sh'
+      - 'tools/test-linux-appimage.sh'
+      - 'tools/test-linux-desktop-smoke.cjs'
+      - 'tools/windows-alpha-licenses.cjs'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/linux-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - name: Node checks
+        working-directory: apps/desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run typecheck
+          npm run build
+      - name: Package, extract and verify CLI
+        run: tools/package-linux-preview.sh --install-dependencies
+      - name: Install disposable X11 test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xclip libgtk-3-0 libnss3 libasound2 libgbm1 desktop-file-utils binutils curl squashfs-tools
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Real Linux X11 synthetic clipboard and desktop smoke
+        shell: bash
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          REFSHELF_TEST_X11=disposable-xvfb xvfb-run -a node tools/test-linux-desktop-smoke.cjs "$1"
+      - name: Wrap manifest-verified Jammy payload as AppImage
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview
+          test "$#" -eq 1
+          bash tools/package-linux-appimage.sh "$1"
+      - name: Launch AppImage with its extraction-and-run runtime on disposable X11
+        shell: bash
+        run: |
+          set -eu
+          set -- .local/p11-linux/*/extracted/RefShelf-*-linux-x64-preview .local/p11-linux-appimage/*/RefShelf-*-linux-x64.AppImage
+          test "$#" -eq 2
+          REFSHELF_TEST_X11=disposable-xvfb xvfb-run -a node tools/test-linux-desktop-smoke.cjs "$1" "$2"
+      # FUSE-mounted AppImage, real Wayland/Niri and owner acceptance are separate gates; no release upload.

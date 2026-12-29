@@ -9,9 +9,23 @@ use std::{
 
 use crate::{Error, ErrorCode, ImportRequest, VideoValidation, operations};
 
+#[cfg(windows)]
 #[path = "media-heif.rs"]
 mod heif;
+#[cfg(target_os = "linux")]
+mod heif {
+    use super::*;
+    pub(super) fn decode(_: &Path, _: &ImportRequest<'_>) -> Result<Media, Error> {
+        Err(unavailable(
+            "HEIC/HEIF decoder is not available in the Linux preview",
+        ))
+    }
+}
+#[cfg(windows)]
 #[path = "media-wic.rs"]
+mod wic;
+#[cfg(target_os = "linux")]
+#[path = "media-linux.rs"]
 mod wic;
 
 pub(crate) struct Media {
@@ -363,16 +377,21 @@ fn video(
     if mode == VideoValidation::Quick {
         return Ok(media);
     }
+    #[cfg(windows)]
     let default = std::env::current_exe()?.with_file_name("ffmpeg.exe");
+    #[cfg(target_os = "linux")]
+    let default = Path::new("/usr/bin/ffmpeg").to_path_buf();
     let exe = request.ffmpeg.as_deref().unwrap_or(&default);
     operations::require_windows_disk(exe)
         .map_err(|_| unavailable("FFmpeg must be configured by absolute local executable path"))?;
     operations::require_windows_disk(path)?;
-    if exe
+    #[cfg(windows)]
+    let bad_name = exe
         .extension()
-        .is_none_or(|extension| !extension.eq_ignore_ascii_case("exe"))
-        || !exe.is_file()
-    {
+        .is_none_or(|extension| !extension.eq_ignore_ascii_case("exe"));
+    #[cfg(target_os = "linux")]
+    let bad_name = false;
+    if bad_name || !exe.is_file() {
         return Err(unavailable(
             "FFmpeg executable is required for full MP4 and WebM validation",
         ));

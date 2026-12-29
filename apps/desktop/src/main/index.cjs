@@ -26,17 +26,22 @@ if(process.platform==='win32'){
   if(require('node:fs').existsSync(legacy))app.setPath('userData',legacy);
  }
 }
+if(process.platform==='linux'&&app.commandLine.hasSwitch('user-data-dir')){
+ const custom=app.commandLine.getSwitchValue('user-data-dir');
+ if(path.isAbsolute(custom))app.setPath('userData',custom);
+}
 const entry=APP_ORIGIN+'/index.html';
 const dist=path.resolve(__dirname,'../../dist');
 const preload=path.resolve(__dirname,'../preload/index.cjs');
-const exe=app.isPackaged?path.join(process.resourcesPath,'refshelf.exe'):path.resolve(__dirname,'../../../..','target','debug',process.platform==='win32'?'refshelf.exe':'refshelf');
+const cliName=process.platform==='win32'?'refshelf.exe':'refshelf';
+const exe=app.isPackaged?path.join(process.resourcesPath,cliName):path.resolve(__dirname,'../../../..','target','debug',cliName);
 const CSP=`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' rs-media: data: blob:; media-src rs-media:; font-src 'self'; connect-src 'self' ${THUMB_CONNECT}; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'`;
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 const HANDSHAKE_TIMEOUT=12000, HEALTH_TIMEOUT=12000;
 let win,core,openingCore,approvedLibrary,connectionProblem,connectionGeneration=0,selecting=false,mutating=0,dialogOpen=false,timer,polling=false,shuttingDown=false,restoreAttempted=false;
 const startupMessages=Object.freeze({
- incomplete:'В папке RefShelf не хватает файлов приложения. Распакуйте весь ZIP в новую папку и запустите RefShelf.exe оттуда.',
- startup:'Не удалось запустить окно RefShelf. Попробуйте заново распаковать весь ZIP в отдельную папку.',
+ incomplete:'В папке RefShelf не хватает файлов приложения. Распакуйте весь архив в новую папку и запустите RefShelf оттуда.',
+ startup:'Не удалось запустить окно RefShelf. Попробуйте заново распаковать весь архив в отдельную папку.',
  renderer:'Окно RefShelf неожиданно остановилось. Откройте приложение снова и проверьте результат незавершённых операций: они не повторятся автоматически.',
 });
 const files=new ImportGrants(),previews=new Map(),byItem=new Map(),streams=new Set(),reviewStreams=new Set();
@@ -278,7 +283,7 @@ async function openOriginalItem(input){
  try{
   let pickedExe;
   if(input.action==='custom'){
-   const picked=await dialog.showOpenDialog(owner,{title:'Выберите приложение (EXE)',properties:['openFile'],filters:[{name:'Приложения Windows',extensions:['exe']}]});
+   const picked=await dialog.showOpenDialog(owner,process.platform==='win32'?{title:'Выберите приложение (EXE)',properties:['openFile'],filters:[{name:'Приложения Windows',extensions:['exe']}]}:{title:'Выберите исполняемый файл приложения',properties:['openFile']});
    if(picked.canceled)return {cancelled:true};
    if(picked.filePaths.length!==1)throw new CoreError('invalid_params','Выберите одно приложение.');
    pickedExe=picked.filePaths[0];
@@ -398,7 +403,7 @@ async function request(method,params,progressId){
   if(method==='item.trash'){
    if(dialogOpen||!Array.isArray(params.ids)||!params.ids.length||params.ids.length>512||params.ids.some(i=>typeof i!=='string'))throw Error('Недопустимый выбор');
    const ids=[...new Set(params.ids)];dialogOpen=true;
-   try{const {response}=await dialog.showMessageBox(win,{type:'warning',title:'Корзина Windows',message:'Переместить выбранные файлы в системную корзину?',detail:'Карточек: '+ids.length+'. Если файл находится в подключённой папке, в корзину попадёт внешний оригинал.',buttons:['Отмена','В корзину'],defaultId:0,cancelId:0,noLink:true});
+   try{const {response}=await dialog.showMessageBox(win,{type:'warning',title:process.platform==='linux'?'Системная корзина Linux':'Корзина Windows',message:'Переместить выбранные файлы в системную корзину?',detail:'Карточек: '+ids.length+(process.platform==='linux'?'. Только собственные файлы библиотеки на той же файловой системе; подключённые оригиналы не перемещаются.':'. Если файл находится в подключённой папке, в корзину попадёт внешний оригинал.'),buttons:['Отмена','В корзину'],defaultId:0,cancelId:0,noLink:true});
    if(response!==1)throw Error('Операция отменена');}finally{dialogOpen=false;}
    params={ids};
   }

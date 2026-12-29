@@ -23,7 +23,8 @@ test('reveal, default association and one argv custom player use the verified me
   return child;
  };
  try{
-  await fs.writeFile(exe,'Not executed; spawn is mocked');
+  await fs.writeFile(exe,'Not executed; spawn is mocked',{mode:0o700});
+  if(process.platform!=='win32')await fs.chmod(exe,0o700);
   await openOriginal({shell},'reveal',media);
   await openOriginal({shell},'default',media);
   await openOriginal({shell,spawn},'custom',media,exe);
@@ -41,7 +42,7 @@ test('rejects unsafe input and player candidates, reports launch failures, and c
  const block=()=>assert.fail('Untrusted input must not reach the shell');
  const shell={showItemInFolder:block,openPath:block};
  const assertCurrent=()=>{throw Error('Library changed')};
- const validExe=async()=>({isFile:()=>true,isSymbolicLink:()=>false});
+ const validExe=async()=>({isFile:()=>true,isSymbolicLink:()=>false,mode:0o700});
  for(const value of [undefined,'relative.gif',media+'.exe',media+':other',media+'\0',
   path.dirname(media)+path.sep+'..'+path.sep+'other.gif',media+path.sep]){
   await assert.rejects(openOriginal({shell},'reveal',value),/Invalid original/);

@@ -104,7 +104,7 @@ impl Library {
             ));
         }
         // Share the P03 lock so removing an assignment cannot race a recorded file intent.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let _guard = crate::operations::lock(self)?;
         let mut connection = db::write(&self.root, &self.id)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

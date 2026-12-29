@@ -27,10 +27,10 @@ async function openOriginal({shell,spawn=spawnProcess,lstat=fs.lstat,assertCurre
  const original=safeOriginalPath(originalPath);
  if(!original)throw Error('Invalid original path');
  if(action==='custom'){
-  const exe=localPath(executable,exeExtension);
+  const exe=localPath(executable,process.platform==='win32'?exeExtension:/^.+$/u);
   if(!exe)throw Error('Invalid executable');
   const st=await lstat(exe).catch(()=>null);
-  if(!st?.isFile()||st.isSymbolicLink())throw Error('Invalid executable');
+  if(!st?.isFile()||st.isSymbolicLink()||(process.platform!=='win32'&&!(st.mode&0o111)))throw Error('Invalid executable');
   assertCurrent(); // The picker and asynchronous validation never authorize a stale generation.
   await new Promise((resolve,reject)=>{
    const failure=()=>reject(Error('Selected app could not start'));

@@ -6,18 +6,36 @@ mod db;
 mod error;
 #[cfg(windows)]
 pub mod exchange_native;
+#[cfg(target_os = "linux")]
+#[path = "exchange-linux.rs"]
+pub mod exchange_native;
+#[cfg(target_os = "linux")]
+#[path = "thumbnail-linux.rs"]
+mod thumbnail_linux;
+#[cfg(windows)]
+pub use exchange_native::thumbnail_png;
+#[cfg(target_os = "linux")]
+pub use thumbnail_linux::thumbnail_png;
 mod export;
 #[cfg(windows)]
+mod identity;
+#[cfg(target_os = "linux")]
+#[path = "identity-linux.rs"]
 mod identity;
 mod import;
 mod item;
 mod library;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+#[path = "move-linux.rs"]
+mod linux_move;
+#[cfg(any(windows, target_os = "linux"))]
 mod media;
 mod notifications;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod operations;
 mod query;
+#[cfg(target_os = "linux")]
+mod snapshot_linux;
 mod snapshot_restore;
 mod sources;
 mod sync;
@@ -27,6 +45,8 @@ mod trash;
 pub const CATALOG_SCHEMA_VERSION: i64 = db::SCHEMA_VERSION;
 
 pub use availability::CleanupResult;
+#[cfg(target_os = "linux")]
+pub use backup::BackupDailyRetention;
 pub use backup::{BackupInfo, BackupKind};
 pub use catalog::{
     AssignmentPatch, ItemMetadataEdit, ItemMetadataSummary, ItemNoteSummary, NamedEntity,

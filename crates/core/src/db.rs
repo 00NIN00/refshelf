@@ -5,12 +5,11 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, TransactionBehavior,
-    backup::{Backup, StepResult},
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use crate::{Error, ErrorCode};
+#[cfg(not(target_os = "linux"))]
+use rusqlite::backup::{Backup, StepResult};
 
 pub(crate) const CATALOG: &str = "catalog.sqlite";
 const APP_ID: i32 = i32::from_be_bytes(*b"RFSH");
@@ -208,7 +207,10 @@ pub(crate) fn prepare(root: &Path, id: &str, migrations: &[&str], day: u64) -> R
         if version == latest {
             let (revision, _) = metadata(&probe)?;
             let daily = daily_snapshots(&folder, id, migrations)?;
-            if !daily_due(&daily, day, revision) && daily.len() <= DAILY_LIMIT {
+            if (!daily_due(&daily, day, revision)
+                && (cfg!(target_os = "linux") || daily.len() <= DAILY_LIMIT))
+                || !daily_slot_available(&folder, id)?
+            {
                 return Ok(());
             }
         }
@@ -217,10 +219,16 @@ pub(crate) fn prepare(root: &Path, id: &str, migrations: &[&str], day: u64) -> R
     let mut connection = connect(&root.join(CATALOG), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version = validate(&transaction, id, migrations)?;
+    #[cfg(not(target_os = "linux"))]
     ensure_backup_folder(&folder)?;
+    #[cfg(target_os = "linux")]
+    {
+        let guards = crate::identity::directories(root)?;
+        crate::snapshot_linux::backup_dir(root, guards.last().unwrap(), true)?;
+    }
     if version < latest {
         let prefix = format!("pre-migration-{id}-{version}-to-{latest}-");
-        snapshot(root, &folder, &prefix, None)?;
+        snapshot(root, &folder, &prefix, None, &transaction)?;
         let migrate = || -> Result<(), Error> {
             for sql in &migrations[(version - INITIAL_SCHEMA) as usize..] {
                 apply_migration(&transaction, sql)?;
@@ -243,17 +251,19 @@ pub(crate) fn prepare(root: &Path, id: &str, migrations: &[&str], day: u64) -> R
 
     let (revision, _) = metadata(&transaction)?;
     let mut daily = daily_snapshots(&folder, id, migrations)?;
-    if daily_due(&daily, day, revision) {
+    if daily_due(&daily, day, revision) && daily_slot_available(&folder, id)? {
         let name = format!("daily-{id}-{day}-{revision}.sqlite");
-        let path = snapshot(root, &folder, "snapshot-", Some(&name))?;
+        let path = snapshot(root, &folder, "snapshot-", Some(&name), &transaction)?;
         daily.push((day, revision, path));
     }
+    #[cfg(not(target_os = "linux"))]
     for (_, _, path) in daily.iter().take(daily.len().saturating_sub(DAILY_LIMIT)) {
         fs::remove_file(path)?;
     }
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
 fn ensure_backup_folder(folder: &Path) -> Result<(), Error> {
     match fs::create_dir(folder) {
         Ok(()) => Ok(()),
@@ -321,7 +331,19 @@ fn valid_daily_snapshot(
     revision: i64,
 ) -> Result<bool, Error> {
     let inspect = || -> Result<bool, Error> {
+        #[cfg(not(target_os = "linux"))]
         let mut connection = read_file(path)?;
+        #[cfg(target_os = "linux")]
+        let mut connection = {
+            let dirs = crate::identity::directories(path.parent().ok_or_else(|| {
+                Error::new(ErrorCode::InvalidDestination, "Missing backup parent")
+            })?)?;
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| Error::new(ErrorCode::InvalidDestination, "Invalid backup name"))?;
+            crate::snapshot_linux::memory_database(dirs.last().unwrap(), name)?.0
+        };
         let transaction = connection.transaction()?;
         validate(&transaction, id, migrations)?;
         if metadata(&transaction)?.0 != revision {
@@ -360,39 +382,103 @@ pub(crate) fn snapshot(
     folder: &Path,
     prefix: &str,
     name: Option<&str>,
+    _reservation: &Connection,
 ) -> Result<PathBuf, Error> {
-    let temp = tempfile::Builder::new()
-        .prefix(prefix)
-        .suffix(".tmp")
-        .tempfile_in(folder)?;
-    // The calling transaction reserves the writer lock. Use a second connection for the committed view.
-    let source = read(root)?;
-    let mut destination = connect(temp.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    match Backup::new(&source, &mut destination)?.step(-1)? {
-        StepResult::Done => {}
-        _ => {
-            return Err(Error::new(
-                ErrorCode::Busy,
-                "Could not finish the SQLite snapshot",
-            ));
+    #[cfg(target_os = "linux")]
+    return crate::snapshot_linux::create_snapshot(root, folder, prefix, name, _reservation);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let temp = tempfile::Builder::new()
+            .prefix(prefix)
+            .suffix(".tmp")
+            .tempfile_in(folder)?;
+        // The calling transaction reserves the writer lock. Use a second connection for the committed view.
+        let source = read(root)?;
+        let mut destination = connect(temp.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        match Backup::new(&source, &mut destination)?.step(-1)? {
+            StepResult::Done => {}
+            _ => {
+                return Err(Error::new(
+                    ErrorCode::Busy,
+                    "Could not finish the SQLite snapshot",
+                ));
+            }
+        }
+        check(&destination)?;
+        drop(destination);
+        temp.as_file().sync_all()?;
+        let path = match name {
+            Some(name) => folder.join(name),
+            None => temp.path().with_extension("sqlite"),
+        };
+        temp.persist_noclobber(&path).map_err(|error| {
+            Error::new(
+                ErrorCode::BackupFailed,
+                format!(
+                    "Could not publish snapshot {} without replacing an existing file: {}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    error.error,
+                ),
+            )
+        })?;
+        Ok(path)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn migrate_memory(connection: &mut Connection, id: &str) -> Result<(), Error> {
+    let tx = connection.transaction()?;
+    let version = validate(&tx, id, MIGRATIONS)?;
+    for sql in &MIGRATIONS[(version - INITIAL_SCHEMA) as usize..] {
+        apply_migration(&tx, sql)?;
+    }
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    validate(&tx, id, MIGRATIONS)?;
+    metadata(&tx)?;
+    check(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+// Linux cannot inode-conditionally unlink old backup names. Cap automatic
+// creation by retained names, including invalid/corrupt snapshots, and never
+// delete them. Manual/pre-migration snapshots remain explicit operations.
+fn daily_slot_available(folder: &Path, id: &str) -> Result<bool, Error> {
+    #[cfg(target_os = "linux")]
+    return Ok(retained_daily_count(folder, id)? < DAILY_LIMIT);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (folder, id);
+        Ok(true)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn retained_daily_count(folder: &Path, id: &str) -> Result<usize, Error> {
+    let prefix = format!("daily-{id}-");
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let mut count = 0;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some((day, revision)) = name.to_str().and_then(|name| {
+            name.strip_prefix(&prefix)?
+                .strip_suffix(".sqlite")?
+                .split_once('-')
+        }) && let (Ok(day_num), Ok(rev_num)) = (day.parse::<u64>(), revision.parse::<i64>())
+            && day == day_num.to_string()
+            && revision == rev_num.to_string()
+            && rev_num > 0
+        {
+            count += 1;
         }
     }
-    check(&destination)?;
-    drop(destination);
-    temp.as_file().sync_all()?;
-    let path = match name {
-        Some(name) => folder.join(name),
-        None => temp.path().with_extension("sqlite"),
-    };
-    temp.persist_noclobber(&path).map_err(|error| {
-        Error::new(
-            ErrorCode::BackupFailed,
-            format!(
-                "Could not publish snapshot {} without replacing an existing file: {}",
-                path.file_name().unwrap_or_default().to_string_lossy(),
-                error.error,
-            ),
-        )
-    })?;
-    Ok(path)
+    Ok(count)
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) const DAILY_SNAPSHOT_LIMIT: usize = DAILY_LIMIT;
