@@ -4,17 +4,17 @@
 
 ## Download and verify
 
-1. Download `RefShelf-0.1.0-alpha.2-windows-x64.zip` and its matching `.sha256` from the [official release](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.2). This is the portable Windows x64 alpha, not an installer. Node.js and Rust are not needed to run it.
+1. Download `RefShelf-0.1.0-alpha.3-windows-x64.zip` and its matching `.sha256` from the [official release](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3). This is the portable Windows x64 alpha, not an installer. Node.js and Rust are not needed to run it.
 2. Open PowerShell in the download folder and run:
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\RefShelf-0.1.0-alpha.2-windows-x64.zip'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\RefShelf-0.1.0-alpha.3-windows-x64.zip'
    ```
 
-   Compare the entire result with the release checksum: `a85a57074c9ade39133f3705424e370256e6cb77e0682d5442f3da9275f0a6aa`. Do not open a mismatched archive. The checksum identifies the bytes, not the publisher.
+   Compare the entire result with the release checksum: `7624d2b7d53cf38bf1bfcddaf41c68b18b4c07facc28eadd503b0428f417eca9`. Do not open a mismatched archive. The checksum identifies the bytes, not the publisher.
 3. Extract **everything** into a writable folder and run `RefShelf.exe` there. Keep its supporting files together. The build is unsigned. If Windows or organizational policy blocks it, stop; do not disable protections. See [security](security.md).
 
-See [the alpha.2 release notes](windows-alpha2.md) for what changed since alpha.1.
+See [the alpha.3 release notes](https://github.com/00NIN00/refshelf/releases/tag/v0.1.0-alpha.3) and the [historical alpha.2 notes](windows-alpha2.md).
 
 ## Make a small test library
 
